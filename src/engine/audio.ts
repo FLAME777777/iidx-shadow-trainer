@@ -9,6 +9,7 @@ export class HandclapEngine {
   private notes: ChartNote[] = [];
   private nextIndex = 0;
   private playStartCtxTime = 0;
+  private targetStartMs = 0;
   private pausedTimeMs = 0;
   private playing = false;
 
@@ -19,8 +20,8 @@ export class HandclapEngine {
   private ensureContext(): AudioContext {
     if (!this.ctx) {
       this.ctx = new AudioContext();
-      this.keyBuffer = this.buildClapBuffer(this.ctx, 1350, 0.045);
-      this.scratchBuffer = this.buildClapBuffer(this.ctx, 2600, 0.038);
+      this.keyBuffer = this.buildKeyBuffer(this.ctx);
+      this.scratchBuffer = this.buildScratchBuffer(this.ctx);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -28,25 +29,73 @@ export class HandclapEngine {
     return this.ctx;
   }
 
-  // 鍵盤/皿用のキレの良いハンドクラップ音をプログラム合成
-  private buildClapBuffer(ctx: AudioContext, centerFreq: number, durationSec: number): AudioBuffer {
-    const length = Math.floor(ctx.sampleRate * durationSec);
-    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  // 鍵盤ノーツ用：軽く歯切れの良いハイクリック音（高密度でも聴き疲れしにくい）
+  private buildKeyBuffer(ctx: AudioContext): AudioBuffer {
+    const sr = ctx.sampleRate;
+    const durationSec = 0.032;
+    const length = Math.floor(sr * durationSec);
+    const buffer = ctx.createBuffer(1, length, sr);
     const data = buffer.getChannelData(0);
 
-    let prev = 0;
-    const alpha = Math.min(0.95, (2 * Math.PI * centerFreq) / ctx.sampleRate);
-
+    let prevNoise = 0;
     for (let i = 0; i < length; i++) {
-      const t = i / ctx.sampleRate;
+      const t = i / sr;
+      const tone =
+        Math.sin(2 * Math.PI * 2350 * t) * 0.42 +
+        Math.sin(2 * Math.PI * 4700 * t) * 0.22;
+      const toneEnv = Math.exp(-t * 175);
+
       const noise = Math.random() * 2 - 1;
-      // 簡易ハイパス＋急速減衰エンベロープで歯切れよいクラップ音を作成
-      const hp = noise - prev * (1 - alpha);
-      prev = noise;
-      const env = Math.exp(-t * 95);
-      data[i] = hp * env * 0.9;
+      const hiNoise = noise - prevNoise * 0.85;
+      prevNoise = noise;
+      const noiseEnv = Math.exp(-t * 230);
+
+      data[i] = Math.max(-0.9, Math.min(0.9, tone * toneEnv + hiNoise * noiseEnv * 0.32));
     }
     return buffer;
+  }
+
+  // スクラッチ用：低めのアタック＋厚めのパーカッシブ音で鍵盤と明確に差別化
+  private buildScratchBuffer(ctx: AudioContext): AudioBuffer {
+    const sr = ctx.sampleRate;
+    const durationSec = 0.085;
+    const length = Math.floor(sr * durationSec);
+    const buffer = ctx.createBuffer(1, length, sr);
+    const data = buffer.getChannelData(0);
+
+    let phase = 0;
+    let lpFast = 0;
+    let lpSlow = 0;
+
+    for (let i = 0; i < length; i++) {
+      const t = i / sr;
+      // 380Hz -> 115Hz のピッチドロップで重みと識別性を出す
+      const freq = 115 + 265 * Math.exp(-t * 60);
+      phase += (2 * Math.PI * freq) / sr;
+      const body = Math.sin(phase) * Math.exp(-t * 48) * 0.65;
+
+      // 中域バンドパス風ノイズで「ズッ／パッ」とした質感を追加
+      const noise = Math.random() * 2 - 1;
+      lpFast += 0.28 * (noise - lpFast);
+      lpSlow += 0.06 * (noise - lpSlow);
+      const bandNoise = (lpFast - lpSlow) * Math.exp(-t * 42) * 1.15;
+
+      data[i] = Math.max(-0.95, Math.min(0.95, body + bandNoise));
+    }
+    return buffer;
+  }
+
+  public playPreview(kind: 'key' | 'scratch'): void {
+    const ctx = this.ensureContext();
+    const buf = kind === 'scratch' ? this.scratchBuffer : this.keyBuffer;
+    if (!buf) return;
+    const src = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    src.buffer = buf;
+    gain.gain.value = Math.max(0.1, this.volume);
+    src.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(ctx.currentTime);
   }
 
   public updateAudioConfig(enabled: boolean, volume: number, offsetMs: number): void {
@@ -55,18 +104,19 @@ export class HandclapEngine {
     this.offsetMs = offsetMs;
   }
 
-  public start(notes: ChartNote[], startFromMs: number): void {
+  public start(notes: ChartNote[], startFromMs: number, preRollMs = 0): void {
     const ctx = this.ensureContext();
     this.stopSchedulerOnly();
 
     this.notes = notes;
-    this.pausedTimeMs = Math.max(0, startFromMs);
-    this.playStartCtxTime = ctx.currentTime - this.pausedTimeMs / 1000;
+    this.targetStartMs = Math.max(0, startFromMs);
+    this.pausedTimeMs = this.targetStartMs;
+    this.playStartCtxTime = ctx.currentTime + preRollMs / 1000 - this.targetStartMs / 1000;
     this.playing = true;
 
-    // 再生開始位置より後の最初のノーツ位置を検索
+    // 準備時間（プレロール）中の過去ノーツは鳴らさず、開始地点以降からスケジュール
     this.nextIndex = 0;
-    while (this.nextIndex < notes.length && notes[this.nextIndex].timeMs < this.pausedTimeMs - 5) {
+    while (this.nextIndex < notes.length && notes[this.nextIndex].timeMs < this.targetStartMs - 5) {
       this.nextIndex++;
     }
 
@@ -76,7 +126,9 @@ export class HandclapEngine {
 
   public pause(): number {
     if (!this.playing) return this.pausedTimeMs;
-    this.pausedTimeMs = this.getCurrentTimeMs();
+    const raw = this.getCurrentTimeMs();
+    // カウントダウン中に停止した場合は元の待機位置を維持
+    this.pausedTimeMs = raw < this.targetStartMs ? this.targetStartMs : Math.max(0, raw);
     this.playing = false;
     this.stopSchedulerOnly();
     return this.pausedTimeMs;
@@ -84,6 +136,7 @@ export class HandclapEngine {
 
   public reset(): void {
     this.playing = false;
+    this.targetStartMs = 0;
     this.pausedTimeMs = 0;
     this.nextIndex = 0;
     this.stopSchedulerOnly();
@@ -91,9 +144,10 @@ export class HandclapEngine {
 
   public seek(timeMs: number, notes: ChartNote[]): void {
     if (this.playing) {
-      this.start(notes, timeMs);
+      this.start(notes, timeMs, 0);
     } else {
       this.pausedTimeMs = Math.max(0, timeMs);
+      this.targetStartMs = this.pausedTimeMs;
     }
   }
 
@@ -101,9 +155,16 @@ export class HandclapEngine {
     return this.playing;
   }
 
+  // 準備時間中は startFromMs より手前の値（開始時は負の値）を返す
   public getCurrentTimeMs(): number {
     if (!this.playing || !this.ctx) return this.pausedTimeMs;
-    return Math.max(0, (this.ctx.currentTime - this.playStartCtxTime) * 1000);
+    return (this.ctx.currentTime - this.playStartCtxTime) * 1000;
+  }
+
+  public getCountdownMs(): number {
+    if (!this.playing || !this.ctx) return 0;
+    const rawMs = (this.ctx.currentTime - this.playStartCtxTime) * 1000;
+    return Math.max(0, this.targetStartMs - rawMs);
   }
 
   private stopSchedulerOnly(): void {
@@ -132,7 +193,6 @@ export class HandclapEngine {
       if (targetSec < this.ctx.currentTime - 0.015) continue;
 
       const isScratch = note.l === 0;
-      // 同時押しによる音割れを防ぐため2ms以内の同種発音は1回に統合
       if (isScratch) {
         if (Math.abs(targetSec - lastScratchTriggerSec) < 0.002) continue;
         lastScratchTriggerSec = targetSec;
@@ -147,7 +207,7 @@ export class HandclapEngine {
       const src = this.ctx.createBufferSource();
       const gain = this.ctx.createGain();
       src.buffer = buf;
-      gain.gain.value = isScratch ? this.volume * 0.85 : this.volume;
+      gain.gain.value = isScratch ? this.volume * 0.95 : this.volume * 0.85;
 
       src.connect(gain);
       gain.connect(this.ctx.destination);

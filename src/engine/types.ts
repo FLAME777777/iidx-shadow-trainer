@@ -46,6 +46,8 @@ export interface ChartData {
 
 export interface PlaySettings {
   side: PlaySide;
+  laneWidth: number;      // プレイレーン横幅 (220 ~ 640 px)
+  startDelaySec: number;  // スタート前の準備時間 (0 ~ 4.0 秒)
   greenNumber: number;    // 緑数字 (150 ~ 600)
   suddenPlus: number;     // SUDDEN+ 白数字 (0 ~ 850)
   suddenEnabled: boolean; // SUDDEN+ ON/OFF

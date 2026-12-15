@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import './App.css';
 import { HandclapEngine } from './engine/audio';
 import { beatToMs, generateChart } from './engine/generator';
@@ -14,6 +15,7 @@ const MODE_LABELS: { id: ChartMode; label: string }[] = [
 ];
 
 const MEASURE_PRESETS = [16, 32, 64, 128, 256, 512, 1024];
+const DEFAULT_LANE_WIDTH = 360;
 
 export default function App() {
   const [genConfig, setGenConfig] = useState<GeneratorConfig>({
@@ -34,6 +36,8 @@ export default function App() {
 
   const [settings, setSettings] = useState<PlaySettings>({
     side: '1P',
+    laneWidth: DEFAULT_LANE_WIDTH,
+    startDelaySec: 1.5,
     greenNumber: 280,
     suddenPlus: 250,
     suddenEnabled: true,
@@ -46,6 +50,7 @@ export default function App() {
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentMeasure, setCurrentMeasure] = useState(0);
+  const [isResizing, setIsResizing] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const audioRef = useRef<HandclapEngine | null>(null);
@@ -53,10 +58,8 @@ export default function App() {
     audioRef.current = new HandclapEngine();
   }
 
-  // パラメータ変更に応じて譜面を即座に生成
   const chart = useMemo(() => generateChart(genConfig), [genConfig]);
 
-  // 設定変更をオーディオエンジンに反映
   useEffect(() => {
     audioRef.current?.updateAudioConfig(
       settings.handclapEnabled,
@@ -65,14 +68,12 @@ export default function App() {
     );
   }, [settings.handclapEnabled, settings.handclapVolume, settings.audioOffsetMs]);
 
-  // 譜面が再生成されたら先頭へリセット
   useEffect(() => {
     audioRef.current?.reset();
     setIsPlaying(false);
     setCurrentMeasure(0);
   }, [chart]);
 
-  // 描画用 ref（60/120/240fps ループ内で最新値を遅延なく参照）
   const chartRef = useRef(chart);
   chartRef.current = chart;
   const settingsRef = useRef(settings);
@@ -101,6 +102,7 @@ export default function App() {
         if (ctx) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           const nowMs = engine.getCurrentTimeMs();
+          const countdownMs = engine.getCountdownMs();
           const currentChart = chartRef.current;
 
           if (engine.isPlaying() && nowMs >= currentChart.totalDurationMs) {
@@ -108,9 +110,16 @@ export default function App() {
             setIsPlaying(false);
           }
 
-          renderPlayfield(ctx, rect.width, rect.height, currentChart, settingsRef.current, nowMs);
+          renderPlayfield(
+            ctx,
+            rect.width,
+            rect.height,
+            currentChart,
+            settingsRef.current,
+            nowMs,
+            countdownMs
+          );
 
-          // 現在の小節番号を更新（変化時のみReact状態更新して負荷を最小化）
           const leadInMs = beatToMs(currentChart.leadInBeats, currentChart.config.bpm);
           const msPerMeasure = beatToMs(4, currentChart.config.bpm);
           const m = Math.floor((nowMs - leadInMs) / msPerMeasure) + 1;
@@ -128,6 +137,21 @@ export default function App() {
     return () => window.cancelAnimationFrame(rafId);
   }, []);
 
+  const togglePlay = () => {
+    const engine = audioRef.current;
+    if (!engine) return;
+    if (engine.isPlaying()) {
+      engine.pause();
+      setIsPlaying(false);
+    } else {
+      const curMs = engine.getCurrentTimeMs();
+      const startMs = curMs >= chartRef.current.totalDurationMs || curMs < 0 ? 0 : curMs;
+      const preRollMs = Math.round(settingsRef.current.startDelaySec * 1000);
+      engine.start(chartRef.current.notes, startMs, preRollMs);
+      setIsPlaying(true);
+    }
+  };
+
   // Spaceキーで再生・一時停止
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -138,21 +162,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  });
-
-  const togglePlay = () => {
-    const engine = audioRef.current;
-    if (!engine) return;
-    if (engine.isPlaying()) {
-      engine.pause();
-      setIsPlaying(false);
-    } else {
-      const startMs =
-        engine.getCurrentTimeMs() >= chart.totalDurationMs ? 0 : engine.getCurrentTimeMs();
-      engine.start(chart.notes, startMs);
-      setIsPlaying(true);
-    }
-  };
+  }, []);
 
   const handleReset = () => {
     audioRef.current?.reset();
@@ -166,14 +176,38 @@ export default function App() {
     setCurrentMeasure(measureIndexZeroBased + 1);
   };
 
-  // FHS ON/OFF を考慮した SUDDEN+ / LIFT 更新
-  const updateWhiteCover = (patch: Partial<Pick<PlaySettings, 'suddenPlus' | 'suddenEnabled' | 'lift'>>) => {
+  // マウスドラッグでレーン横幅をリアルタイム調整
+  const handleResizeStart = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = settings.laneWidth;
+    const dir = settings.side === '1P' ? 1 : -1;
+    setIsResizing(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const delta = (ev.clientX - startX) * dir;
+      const nextW = Math.max(220, Math.min(640, Math.round(startW + delta)));
+      setSettings((s) => ({ ...s, laneWidth: nextW }));
+    };
+
+    const onUp = () => {
+      setIsResizing(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const updateWhiteCover = (
+    patch: Partial<Pick<PlaySettings, 'suddenPlus' | 'suddenEnabled' | 'lift'>>
+  ) => {
     setSettings((prev) => {
       const oldW = computeEffectiveWhite(prev);
       const oldHs = computeHiSpeed(genConfig.bpm, prev.greenNumber, oldW);
 
       const next: PlaySettings = { ...prev, ...patch };
-      // SUDDEN+ と LIFT の合計が 950 を超えないように安全制限
       if (next.suddenPlus + next.lift > 950) {
         if (patch.suddenPlus !== undefined) {
           next.suddenPlus = Math.max(0, 950 - next.lift);
@@ -196,7 +230,7 @@ export default function App() {
   const maxMeasureNotes = Math.max(1, ...chart.measureStats.map((s) => s.total));
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${isResizing ? 'resizing' : ''}`}>
       <header className="topbar">
         <div className="topbar-title">
           <span>IIDX Shadow Trainer</span>
@@ -209,7 +243,7 @@ export default function App() {
               setSettings((s) => ({ ...s, side: s.side === '1P' ? '2P' : '1P' }))
             }
           >
-            サイド切替: {settings.side}（{settings.side === '1P' ? '左皿' : '右皿'}）
+            サイド切替: {settings.side}（{settings.side === '1P' ? '左レーン・左皿' : '右レーン・右皿'}）
           </button>
           <button className="btn btn-primary" onClick={togglePlay}>
             {isPlaying ? '一時停止 (Space)' : '再生スタート (Space)'}
@@ -220,8 +254,8 @@ export default function App() {
         </div>
       </header>
 
-      <main className="workspace">
-        {/* 左カラム：HUD + プレイレーン */}
+      <main className={`workspace ${settings.side === '2P' ? 'side-2p' : ''}`}>
+        {/* プレイレーン領域（1Pは左、2Pは右へ配置） */}
         <section className="play-section">
           <div className="hud-column">
             <div className="hud-box">
@@ -249,17 +283,27 @@ export default function App() {
                 TOTAL NOTES
               </div>
               <div className="hud-value small">{chart.notes.length}</div>
+              <div className="hud-label" style={{ marginTop: 8 }}>
+                LANE WIDTH
+              </div>
+              <div className="hud-value small">{settings.laneWidth}px</div>
             </div>
           </div>
 
-          <div className="canvas-frame">
+          <div className="canvas-frame" style={{ width: settings.laneWidth }}>
             <canvas ref={canvasRef} className="playfield-canvas" />
           </div>
+
+          <div
+            className={`resize-handle ${isResizing ? 'active' : ''}`}
+            title="左右にドラッグしてレーン幅を調整（ダブルクリックで初期幅に戻す）"
+            onPointerDown={handleResizeStart}
+            onDoubleClick={() => setSettings((s) => ({ ...s, laneWidth: DEFAULT_LANE_WIDTH }))}
+          />
         </section>
 
-        {/* 右カラム：棒グラフ + ジェネレーター + プレイ設定 */}
+        {/* 棒グラフ + ジェネレーター + プレイ設定 */}
         <section className="control-section">
-          {/* 小節ごとノーツ密度棒グラフ */}
           <div className="panel">
             <div className="panel-header">
               <h2 className="panel-title">小節別ノーツ分布（クリックでその小節へジャンプ）</h2>
@@ -306,7 +350,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* 自動譜面生成パネル */}
           <div className="panel">
             <div className="panel-header">
               <h2 className="panel-title">自動譜面生成エンジン</h2>
@@ -468,7 +511,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* モード固有オプション */}
             {genConfig.mode === 'stairs' && (
               <div className="sub-options">
                 <span className="panel-sub">階段オプション:</span>
@@ -521,11 +563,10 @@ export default function App() {
             )}
           </div>
 
-          {/* プレイ設定 & 音声設定 */}
           <div className="two-col-panels">
             <div className="panel">
               <div className="panel-header">
-                <h2 className="panel-title">緑数字・白数字・壁カバー設定</h2>
+                <h2 className="panel-title">緑数字・白数字・レーン幅設定</h2>
                 <label className="toggle-chip">
                   <input
                     type="checkbox"
@@ -575,7 +616,7 @@ export default function App() {
                 />
               </div>
 
-              <div className="field">
+              <div className="field" style={{ marginBottom: 10 }}>
                 <div className="field-head">
                   <span>LIFT</span>
                   <span className="field-val">{settings.lift}</span>
@@ -587,6 +628,23 @@ export default function App() {
                   step={5}
                   value={settings.lift}
                   onChange={(e) => updateWhiteCover({ lift: Number(e.target.value) })}
+                />
+              </div>
+
+              <div className="field">
+                <div className="field-head">
+                  <span>スタート準備時間（ワンテンポ）</span>
+                  <span className="field-val">{settings.startDelaySec.toFixed(1)} 秒</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={4}
+                  step={0.5}
+                  value={settings.startDelaySec}
+                  onChange={(e) =>
+                    setSettings((s) => ({ ...s, startDelaySec: Number(e.target.value) }))
+                  }
                 />
               </div>
             </div>
@@ -623,7 +681,7 @@ export default function App() {
                 />
               </div>
 
-              <div className="field">
+              <div className="field" style={{ marginBottom: 12 }}>
                 <div className="field-head">
                   <span>音声オフセット補正</span>
                   <span className="field-val">
@@ -643,6 +701,21 @@ export default function App() {
                     setSettings((s) => ({ ...s, audioOffsetMs: Number(e.target.value) }))
                   }
                 />
+              </div>
+
+              <div className="inline-row">
+                <button
+                  className="btn btn-sm"
+                  onClick={() => audioRef.current?.playPreview('key')}
+                >
+                  鍵盤音テスト（軽め）
+                </button>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => audioRef.current?.playPreview('scratch')}
+                >
+                  皿音テスト（低め・別音）
+                </button>
               </div>
             </div>
           </div>

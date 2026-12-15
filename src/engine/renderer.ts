@@ -17,18 +17,20 @@ export function renderPlayfield(
   height: number,
   chart: ChartData,
   settings: PlaySettings,
-  currentTimeMs: number
+  currentTimeMs: number,
+  countdownMs = 0
 ): void {
   // 1. 漆黒背景
   ctx.fillStyle = '#090b10';
   ctx.fillRect(0, 0, width, height);
 
-  const gutterLeft = 42;
-  const gutterRight = 14;
-  const playWidth = width - gutterLeft - gutterRight;
+  const is2P = settings.side === '2P';
+  const gutterLeft = is2P ? 12 : 40;
+  const gutterRight = is2P ? 40 : 12;
+  const playWidth = Math.max(120, width - gutterLeft - gutterRight);
 
-  // 1P: [皿, 1, 2, 3, 4, 5, 6, 7] / 2P: [1, 2, 3, 4, 5, 6, 7, 皿]
-  const laneOrder = settings.side === '1P' ? [0, 1, 2, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5, 6, 7, 0];
+  // 1P: [皿, 1..7] / 2P: [1..7, 皿]
+  const laneOrder = is2P ? [1, 2, 3, 4, 5, 6, 7, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
   const scratchRatio = 1.65;
   const totalUnits = 7 + scratchRatio;
   const unitW = playWidth / totalUnits;
@@ -47,7 +49,7 @@ export function renderPlayfield(
     if (lane === 0) {
       ctx.fillStyle = '#130b0e';
     } else if (lane % 2 === 0) {
-      ctx.fillStyle = '#0d111a'; // 黒鍵(2,4,6)レーンをわずかに色分け
+      ctx.fillStyle = '#0d111a';
     } else {
       ctx.fillStyle = '#101319';
     }
@@ -74,7 +76,7 @@ export function renderPlayfield(
   const timeToY = (targetMs: number): number =>
     judgeY - ((targetMs - currentTimeMs) / visibleTimeMs) * visibleHeight;
 
-  // 4. 小節線と拍線、左側の小節番号
+  // 4. 小節線と拍線、外側の小節番号（1Pは左、2Pは右）
   const bpm = chart.config.bpm;
   const msPerMeasure = beatToMs(4, bpm);
   const leadInMs = beatToMs(chart.leadInBeats, bpm);
@@ -88,8 +90,9 @@ export function renderPlayfield(
   );
 
   ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.textAlign = 'right';
+  ctx.textAlign = is2P ? 'left' : 'right';
   ctx.textBaseline = 'middle';
+  const measureNumX = is2P ? gutterLeft + playWidth + 8 : gutterLeft - 8;
 
   for (let m = firstMeasure; m <= lastMeasure; m++) {
     const mTimeMs = leadInMs + m * msPerMeasure;
@@ -104,11 +107,10 @@ export function renderPlayfield(
 
       if (m < chart.config.measures) {
         ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
-        ctx.fillText(String(m + 1), gutterLeft - 8, y);
+        ctx.fillText(String(m + 1), measureNumX, y);
       }
     }
 
-    // 4分拍の薄いガイド線
     if (m < chart.config.measures) {
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
       for (let b = 1; b <= 3; b++) {
@@ -123,7 +125,7 @@ export function renderPlayfield(
     }
   }
 
-  // 5. 判定ライン直上の薄い白ハイライト（参考UI準拠）
+  // 5. 判定ライン直上の薄い白ハイライト
   const glowH = 26;
   const glowGrad = ctx.createLinearGradient(0, judgeY - glowH, 0, judgeY);
   glowGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
@@ -131,7 +133,7 @@ export function renderPlayfield(
   ctx.fillStyle = glowGrad;
   ctx.fillRect(gutterLeft, judgeY - glowH, playWidth, glowH);
 
-  // 6. ノーツ描画（通常：白鍵=白 / 黒鍵=青 / 皿=赤、CN：帯＋キャップ）
+  // 6. ノーツ描画（本家準拠：白鍵=白 / 黒鍵=青 / 皿=赤、CN帯）
   const noteH = 8;
   const padX = 2;
 
@@ -144,7 +146,7 @@ export function renderPlayfield(
     if (!rect) continue;
 
     const x = rect.x + padX;
-    const w = rect.w - padX * 2;
+    const w = Math.max(4, rect.w - padX * 2);
     const yStart = timeToY(note.timeMs);
 
     const isScratch = note.l === 0;
@@ -157,16 +159,14 @@ export function renderPlayfield(
       const clampedTop = Math.max(yEnd, 0);
 
       if (clampedBottom > clampedTop) {
-        // CNの帯（視認性の高い発光ブルー系アクセント付き）
         ctx.fillStyle = isBlueKey ? 'rgba(56, 189, 248, 0.45)' : 'rgba(226, 232, 240, 0.42)';
-        ctx.fillRect(x + 3, clampedTop, w - 6, clampedBottom - clampedTop);
+        ctx.fillRect(x + 3, clampedTop, Math.max(2, w - 6), clampedBottom - clampedTop);
 
         ctx.strokeStyle = '#38bdf8';
         ctx.lineWidth = 1.5;
-        ctx.strokeRect(x + 3.5, clampedTop, w - 7, clampedBottom - clampedTop);
+        ctx.strokeRect(x + 3.5, clampedTop, Math.max(2, w - 7), clampedBottom - clampedTop);
       }
 
-      // CN 始点・終点キャップ
       if (yStart <= judgeY + 4) {
         ctx.fillStyle = fillColor;
         ctx.fillRect(x, yStart - noteH, w, noteH);
@@ -179,7 +179,6 @@ export function renderPlayfield(
       if (yStart < -noteH || yStart > judgeY + 6) continue;
       ctx.fillStyle = fillColor;
       ctx.fillRect(x, yStart - noteH, w, noteH);
-      // 上端ハイライトで視認性をさらに向上
       ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
       ctx.fillRect(x, yStart - noteH, w, 2);
     }
@@ -197,7 +196,6 @@ export function renderPlayfield(
     ctx.fillStyle = wallGrad;
     ctx.fillRect(gutterLeft, 0, playWidth, suddenPx);
 
-    // 壁下端の金属風エッジ
     ctx.fillStyle = '#38bdf8';
     ctx.fillRect(gutterLeft, suddenPx - 3, playWidth, 3);
 
@@ -223,5 +221,29 @@ export function renderPlayfield(
       ctx.textAlign = 'center';
       ctx.fillText(`LIFT  ${settings.lift}`, gutterLeft + playWidth / 2, judgeY + 18);
     }
+  }
+
+  // 10. スタート準備カウントダウン（READY表示）
+  if (countdownMs > 0) {
+    const centerX = gutterLeft + playWidth / 2;
+    const centerY = suddenPx + (judgeY - suddenPx) * 0.5;
+    const boxW = Math.min(180, playWidth * 0.78);
+    const boxH = 74;
+
+    ctx.fillStyle = 'rgba(9, 11, 16, 0.82)';
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(centerX - boxW / 2, centerY - boxH / 2, boxW, boxH);
+    ctx.strokeRect(centerX - boxW / 2, centerY - boxH / 2, boxW, boxH);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText('READY', centerX, centerY - 16);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 28px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(`${(countdownMs / 1000).toFixed(1)}s`, centerX, centerY + 14);
   }
 }
