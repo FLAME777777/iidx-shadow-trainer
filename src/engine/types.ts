@@ -1,10 +1,30 @@
-export type ChartMode = 'randa' | 'stairs' | 'gachi' | 'sran';
+export type ChartMode =
+  | 'randa'
+  | 'stairs'
+  | 'gachi'
+  | 'sran'
+  | 'zure'
+  | 'soflan'
+  | 'axis'
+  | 'mix';
+
+export type MixableMode = Exclude<ChartMode, 'mix'>;
+export type SoflanType = 'step-up' | 'rapid-ramp' | 'sudden-shift';
 export type PlaySide = '1P' | '2P';
 export type NoteType = 0 | 1; // 0: 通常ノーツ, 1: チャージノーツ(CN)
 
+export type KeySoundPreset = 'light-click' | 'crisp-clap' | 'wood-tick' | 'custom';
+export type ScratchSoundPreset = 'deep-perc' | 'vinyl-zip' | 'low-thud' | 'custom';
+
+export interface BpmSegment {
+  beat: number;
+  bpm: number;
+  timeMs: number;
+}
+
 export interface ChartNote {
   id: number;
-  t: number;          // 拍位置 (4/4拍子で1小節=4.0、先頭1小節は予備待機)
+  t: number;          // 拍位置 (4/4拍子で1小節=4.0)
   timeMs: number;     // 判定ライン到達時刻 (ms)
   l: number;          // 0: スクラッチ, 1-7: 鍵盤
   type: NoteType;
@@ -18,42 +38,103 @@ export interface MeasureStat {
   cn: number;      // CN数（棒グラフ: 青）
   scratch: number; // スクラッチ数（棒グラフ: 赤）
   total: number;
+  mode: MixableMode;
+  bpm: number;
 }
 
 export interface GeneratorConfig {
   mode: ChartMode;
-  bpm: number;              // 80 ~ 300
-  density: number;          // 目標密度 (notes/sec)
-  measures: number;         // 生成小節数 (4 ~ 1024)
-  sranGuardMs: number;      // 同一レーン最小間隔 (ms)
-  scratchRate: number;      // 皿混入率 (0 ~ 0.6)
-  cnEnabled: boolean;       // CN生成ON/OFF
-  cnRate: number;           // CN混入率 (0 ~ 0.25)
-  seed: number;             // 再現用シード値
+  bpm: number;
+  density: number;
+  measures: number;
+  infinite: boolean;
+  sranGuardMs: number;
+  scratchRate: number;
+  cnEnabled: boolean;
+  cnRate: number;
+  seed: number;
+  // 階段オプション
   stairsDivision: 16 | 24 | 32;
-  stairsTurn: boolean;      // 折り返し階段
-  stairsRandomize: boolean; // 崩し階段(RANDOM相当)
-  gachiSran: boolean;       // ガチ押しへの縦連(S乱要素)混入
+  stairsTurn: boolean;
+  stairsRandomize: boolean;
+  // ガチ押しオプション
+  gachiSran: boolean;
+  // ズレ・認識難オプション
+  zureDivision: 24 | 32 | 48;
+  zureRate: number;
+  // ソフランオプション
+  soflanType: SoflanType;
+  soflanMinBpm: number;
+  soflanMaxBpm: number;
+  // 軸・トリルオプション
+  axisCount: 1 | 2;
+  axisDivision: 8 | 16;
+  axisTrillRate: number;
+  // 総合Mixオプション
+  mixBlockMeasures: 4 | 8;
+  mixModes: MixableMode[];
 }
 
 export interface ChartData {
   config: GeneratorConfig;
   leadInBeats: number;
+  referenceBpm: number; // 緑数字・HSの基準となるBPM（ソフラン時は最大BPM）
+  bpmTimeline: BpmSegment[];
   notes: ChartNote[];
   measureStats: MeasureStat[];
+  totalMeasures: number;
   totalDurationMs: number;
+  // 無限モード継ぎ足し用の内部状態
+  _state: {
+    nextId: number;
+    chunkIndex: number;
+    lastLaneEndMs: number[];
+    activeCnEndMs: number[];
+    prevLanes: number[];
+  };
 }
 
 export interface PlaySettings {
   side: PlaySide;
-  laneWidth: number;      // プレイレーン横幅 (220 ~ 640 px)
-  startDelaySec: number;  // スタート前の準備時間 (0 ~ 4.0 秒)
-  greenNumber: number;    // 緑数字 (150 ~ 600)
-  suddenPlus: number;     // SUDDEN+ 白数字 (0 ~ 850)
-  suddenEnabled: boolean; // SUDDEN+ ON/OFF
-  lift: number;           // LIFT 白数字 (0 ~ 500)
-  fhs: boolean;           // フローティングハイスピード
-  handclapEnabled: boolean;
-  handclapVolume: number; // 0 ~ 1
-  audioOffsetMs: number;  // -100 ~ +100
+  laneWidth: number;
+  keyBeamLength: number; // 0(OFF) ~ 100(%)
+  startDelaySec: number;
+  greenNumber: number;
+  suddenPlus: number;
+  suddenEnabled: boolean;
+  lift: number;
+  fhs: boolean;
+  hsStep: 0.25 | 0.5;
+  keySoundEnabled: boolean;
+  scratchSoundEnabled: boolean;
+  keySoundPreset: KeySoundPreset;
+  scratchSoundPreset: ScratchSoundPreset;
+  handclapVolume: number;
+  audioOffsetMs: number;
 }
+
+export interface ControllerMapping {
+  keys: [number, number, number, number, number, number, number];
+  e1: number;
+  e2: number;
+  e3: number;
+  e4: number;
+  scratchAxis: number;
+  scratchSensitivity: number;
+  scratchInvert: boolean;
+}
+
+export type CaptureTarget =
+  | 'key1'
+  | 'key2'
+  | 'key3'
+  | 'key4'
+  | 'key5'
+  | 'key6'
+  | 'key7'
+  | 'e1'
+  | 'e2'
+  | 'e3'
+  | 'e4'
+  | 'scratchAxis'
+  | null;

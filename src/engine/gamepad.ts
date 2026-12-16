@@ -1,0 +1,342 @@
+import type { CaptureTarget, ControllerMapping } from './types';
+
+const STORAGE_KEY = 'iidx-shadow-trainer:controller-mapping-v1';
+
+export const DEFAULT_CONTROLLER_MAPPING: ControllerMapping = {
+  keys: [0, 1, 2, 3, 4, 5, 6],
+  e1: 8,
+  e2: 9,
+  e3: 10,
+  e4: 11,
+  scratchAxis: 0,
+  scratchSensitivity: 180,
+  scratchInvert: false,
+};
+
+export function loadControllerMapping(): ControllerMapping {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_CONTROLLER_MAPPING, keys: [...DEFAULT_CONTROLLER_MAPPING.keys] };
+    const parsed = JSON.parse(raw) as Partial<ControllerMapping>;
+    if (
+      !Array.isArray(parsed.keys) ||
+      parsed.keys.length !== 7 ||
+      !parsed.keys.every((n) => typeof n === 'number' && Number.isInteger(n) && n >= -1 && n < 64)
+    ) {
+      return { ...DEFAULT_CONTROLLER_MAPPING, keys: [...DEFAULT_CONTROLLER_MAPPING.keys] };
+    }
+    const validBtn = (v: unknown, fallback: number) =>
+      typeof v === 'number' && Number.isInteger(v) && v >= -1 && v < 64 ? v : fallback;
+    const validAxis = (v: unknown, fallback: number) =>
+      typeof v === 'number' && Number.isInteger(v) && v >= -1 && v < 16 ? v : fallback;
+
+    return {
+      keys: parsed.keys as [number, number, number, number, number, number, number],
+      e1: validBtn(parsed.e1, DEFAULT_CONTROLLER_MAPPING.e1),
+      e2: validBtn(parsed.e2, DEFAULT_CONTROLLER_MAPPING.e2),
+      e3: validBtn(parsed.e3, DEFAULT_CONTROLLER_MAPPING.e3),
+      e4: validBtn(parsed.e4, DEFAULT_CONTROLLER_MAPPING.e4),
+      scratchAxis: validAxis(parsed.scratchAxis, DEFAULT_CONTROLLER_MAPPING.scratchAxis),
+      scratchSensitivity:
+        typeof parsed.scratchSensitivity === 'number'
+          ? Math.max(40, Math.min(500, parsed.scratchSensitivity))
+          : DEFAULT_CONTROLLER_MAPPING.scratchSensitivity,
+      scratchInvert: Boolean(parsed.scratchInvert),
+    };
+  } catch {
+    return { ...DEFAULT_CONTROLLER_MAPPING, keys: [...DEFAULT_CONTROLLER_MAPPING.keys] };
+  }
+}
+
+export function saveControllerMapping(mapping: ControllerMapping): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(mapping));
+  } catch {
+    // プライベートモード等で保存不可の場合は無視
+  }
+}
+
+export interface ControllerActions {
+  isPlaying: () => boolean;
+  onTogglePlay: () => void;
+  onToggleSudden: () => void;
+  onToggleFhs: () => void;
+  onAdjustCoverByScratch: (deltaSteps: number) => void;
+  onAdjustHiSpeed: (direction: 1 | -1) => void; // +1: 黒鍵(速く), -1: 白鍵(遅く)
+  onRerollChart: () => void;
+  onConnectionChange: (name: string | null) => void;
+  onCaptureComplete: (target: Exclude<CaptureTarget, null>, index: number) => void;
+}
+
+export interface GamepadDebugSnapshot {
+  name: string | null;
+  pressedButtons: number[];
+  axes: number[];
+}
+
+export class ControllerManager {
+  private mapping: ControllerMapping;
+  private connectedName: string | null = null;
+  private captureTarget: CaptureTarget = null;
+  private captureBaselineAxes: number[] = [];
+  private captureBaselineButtons: boolean[] = [];
+
+  private prevButtons = new Map<number, boolean>();
+  private prevScratchValue: number | null = null;
+  private scratchAccum = 0;
+  private scratchActiveUntil = 0;
+
+  private lastModifierTapMs = 0;
+  private modifierComboUsed = false;
+  private e4IdleComboUsed = false;
+  private prevFhsChord = false;
+
+  private keyboardLanes = new Array<boolean>(8).fill(false);
+
+  public activeLanes = new Array<boolean>(8).fill(false);
+
+  constructor(initialMapping: ControllerMapping) {
+    this.mapping = initialMapping;
+  }
+
+  public setMapping(mapping: ControllerMapping): void {
+    this.mapping = mapping;
+    this.prevScratchValue = null;
+    this.scratchAccum = 0;
+  }
+
+  public setKeyboardLane(lane: number, pressed: boolean): void {
+    if (lane >= 0 && lane <= 7) {
+      this.keyboardLanes[lane] = pressed;
+    }
+  }
+
+  public startCapture(target: CaptureTarget): void {
+    this.captureTarget = target;
+    const gp = this.findPreferredGamepad();
+    this.captureBaselineAxes = gp ? Array.from(gp.axes) : [];
+    this.captureBaselineButtons = gp ? gp.buttons.map((b) => b.pressed) : [];
+  }
+
+  public getDebugSnapshot(): GamepadDebugSnapshot {
+    const gp = this.findPreferredGamepad();
+    if (!gp) return { name: null, pressedButtons: [], axes: [] };
+    const pressedButtons: number[] = [];
+    gp.buttons.forEach((b, idx) => {
+      if (b.pressed) pressedButtons.push(idx);
+    });
+    return {
+      name: gp.id,
+      pressedButtons,
+      axes: Array.from(gp.axes).map((a) => Number(a.toFixed(2))),
+    };
+  }
+
+  private findPreferredGamepad(): Gamepad | null {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+      return null;
+    }
+    const pads = navigator.getGamepads();
+    let fallback: Gamepad | null = null;
+    for (const pad of pads) {
+      if (!pad) continue;
+      if (!fallback) fallback = pad;
+      const idUpper = pad.id.toUpperCase();
+      if (
+        idUpper.includes('PHOENIXWAN') ||
+        idUpper.includes('DAO') ||
+        idUpper.includes('INFINITAS') ||
+        idUpper.includes('GAMO2') ||
+        idUpper.includes('IIDX')
+      ) {
+        return pad;
+      }
+    }
+    return fallback;
+  }
+
+  private isPressed(gp: Gamepad, btnIndex: number): boolean {
+    if (btnIndex < 0 || btnIndex >= gp.buttons.length) return false;
+    return Boolean(gp.buttons[btnIndex]?.pressed);
+  }
+
+  public poll(nowMs: number, actions: ControllerActions): void {
+    const gp = this.findPreferredGamepad();
+    const nextName = gp ? gp.id : null;
+    if (nextName !== this.connectedName) {
+      this.connectedName = nextName;
+      this.prevScratchValue = null;
+      this.scratchAccum = 0;
+      this.prevButtons.clear();
+      actions.onConnectionChange(nextName);
+    }
+
+    for (let i = 0; i < 8; i++) {
+      this.activeLanes[i] = this.keyboardLanes[i];
+    }
+
+    if (!gp) return;
+
+    if (this.captureTarget !== null) {
+      this.handleCapture(gp, actions);
+      return;
+    }
+
+    const rising = (btnIndex: number): boolean => {
+      if (btnIndex < 0) return false;
+      const cur = this.isPressed(gp, btnIndex);
+      const prev = this.prevButtons.get(btnIndex) ?? false;
+      return cur && !prev;
+    };
+
+    const falling = (btnIndex: number): boolean => {
+      if (btnIndex < 0) return false;
+      const cur = this.isPressed(gp, btnIndex);
+      const prev = this.prevButtons.get(btnIndex) ?? false;
+      return !cur && prev;
+    };
+
+    // 1. 鍵盤(1〜7)
+    for (let k = 0; k < 7; k++) {
+      if (this.isPressed(gp, this.mapping.keys[k])) {
+        this.activeLanes[k + 1] = true;
+      }
+    }
+
+    // 2. スクラッチ軸の回転検知
+    let scratchDelta = 0;
+    if (this.mapping.scratchAxis >= 0 && this.mapping.scratchAxis < gp.axes.length) {
+      const curAxis = gp.axes[this.mapping.scratchAxis];
+      if (this.prevScratchValue !== null) {
+        let diff = curAxis - this.prevScratchValue;
+        if (diff > 1.0) diff -= 2.0;
+        if (diff < -1.0) diff += 2.0;
+        if (Math.abs(diff) > 0.004) {
+          scratchDelta = this.mapping.scratchInvert ? -diff : diff;
+          this.scratchActiveUntil = nowMs + 95;
+        }
+      }
+      this.prevScratchValue = curAxis;
+    }
+    if (nowMs < this.scratchActiveUntil) {
+      this.activeLanes[0] = true;
+    }
+
+    // 3. E1〜E4（INFINITAS準拠）
+    const playing = actions.isPlaying();
+    const e1Down = this.isPressed(gp, this.mapping.e1);
+    const e2Down = this.isPressed(gp, this.mapping.e2);
+    const e4Down = this.isPressed(gp, this.mapping.e4);
+
+    const modifierDown = e1Down || (playing && e4Down);
+    const modifierRising = rising(this.mapping.e1) || (playing && rising(this.mapping.e4));
+
+    // FHS切替: E1+E2 または E4+E2
+    const fhsChord = (e1Down && e2Down) || (e4Down && e2Down);
+    if (fhsChord && !this.prevFhsChord) {
+      actions.onToggleFhs();
+      this.modifierComboUsed = true;
+      this.e4IdleComboUsed = true;
+    }
+    this.prevFhsChord = fhsChord;
+
+    // E1 (またはプレイ中 E4) 連打 -> SUDDEN+ ON/OFF
+    if (modifierRising && !fhsChord) {
+      if (nowMs - this.lastModifierTapMs <= 320 && !this.modifierComboUsed) {
+        actions.onToggleSudden();
+        this.lastModifierTapMs = 0;
+        this.modifierComboUsed = true;
+      } else {
+        this.lastModifierTapMs = nowMs;
+        this.modifierComboUsed = false;
+      }
+    }
+
+    // E1 (またはプレイ中 E4) 長押し + 皿 -> SUDDEN+ / LIFT 調整
+    if (modifierDown && !e2Down && scratchDelta !== 0) {
+      this.scratchAccum += scratchDelta * this.mapping.scratchSensitivity;
+      const steps = Math.trunc(this.scratchAccum);
+      if (steps !== 0) {
+        this.scratchAccum -= steps;
+        this.modifierComboUsed = true;
+        actions.onAdjustCoverByScratch(steps);
+      }
+    } else if (!modifierDown) {
+      this.scratchAccum = 0;
+    }
+
+    // E1 (またはプレイ中 E4) 長押し + 黒鍵(HS UP) / 白鍵(HS DOWN)
+    if (modifierDown && !e2Down) {
+      for (let k = 0; k < 7; k++) {
+        if (rising(this.mapping.keys[k])) {
+          const laneNum = k + 1;
+          const isBlackKey = laneNum % 2 === 0;
+          this.modifierComboUsed = true;
+          actions.onAdjustHiSpeed(isBlackKey ? 1 : -1);
+        }
+      }
+    }
+
+    // E3 -> 再生 / 一時停止
+    if (rising(this.mapping.e3)) {
+      actions.onTogglePlay();
+    }
+
+    // 非プレイ中の E4 単押し -> 新譜面生成
+    if (!playing) {
+      if (rising(this.mapping.e4) && !e2Down) {
+        this.e4IdleComboUsed = false;
+      }
+      if (falling(this.mapping.e4) && !this.e4IdleComboUsed) {
+        actions.onRerollChart();
+      }
+    }
+
+    const tracked = [
+      ...this.mapping.keys,
+      this.mapping.e1,
+      this.mapping.e2,
+      this.mapping.e3,
+      this.mapping.e4,
+    ];
+    for (const idx of tracked) {
+      if (idx >= 0) {
+        this.prevButtons.set(idx, this.isPressed(gp, idx));
+      }
+    }
+  }
+
+  private handleCapture(gp: Gamepad, actions: ControllerActions): void {
+    const target = this.captureTarget;
+    if (!target) return;
+
+    if (target === 'scratchAxis') {
+      for (let i = 0; i < gp.axes.length; i++) {
+        const base = this.captureBaselineAxes[i] ?? 0;
+        let diff = gp.axes[i] - base;
+        if (diff > 1.0) diff -= 2.0;
+        if (diff < -1.0) diff += 2.0;
+        if (Math.abs(diff) > 0.18) {
+          this.captureTarget = null;
+          actions.onCaptureComplete('scratchAxis', i);
+          return;
+        }
+      }
+      return;
+    }
+
+    for (let i = 0; i < gp.buttons.length; i++) {
+      const pressed = Boolean(gp.buttons[i]?.pressed);
+      const wasPressed = this.captureBaselineButtons[i] ?? false;
+      if (pressed && !wasPressed) {
+        this.captureTarget = null;
+        this.prevButtons.set(i, true);
+        actions.onCaptureComplete(target, i);
+        return;
+      }
+      if (!pressed && wasPressed) {
+        this.captureBaselineButtons[i] = false;
+      }
+    }
+  }
+}
