@@ -7,12 +7,15 @@ export class HandclapEngine {
   private keyPresets = new Map<KeySoundPreset, AudioBuffer>();
   private scratchPresets = new Map<ScratchSoundPreset, AudioBuffer>();
   private timerId: number | null = null;
+  private scheduledNodes = new Set<AudioBufferSourceNode>();
 
   private notes: ChartNote[] = [];
   private nextIndex = 0;
-  private playStartCtxTime = 0;
+  private anchorCtxTime = 0;
+  private anchorChartTimeMs = 0;
   private targetStartMs = 0;
   private pausedTimeMs = 0;
+  private playbackRate = 1.0;
   private playing = false;
 
   private keyEnabled = true;
@@ -199,26 +202,48 @@ export class HandclapEngine {
     this.offsetMs = offsetMs;
   }
 
-  // 無限モードで配列末尾にノーツが追加された際に参照を最新化
+  // 再生中でも音切れゼロ・ズレゼロで再生倍率を変更
+  public setPlaybackRate(rate: number): void {
+    const safeRate = Math.max(0.5, Math.min(2.0, Number(rate.toFixed(2))));
+    if (Math.abs(safeRate - this.playbackRate) < 0.001) return;
+
+    if (this.playing && this.ctx) {
+      const nowChartMs = this.getCurrentTimeMs();
+      this.anchorChartTimeMs = nowChartMs;
+      this.anchorCtxTime = this.ctx.currentTime;
+      this.playbackRate = safeRate;
+      this.cancelScheduledNodes();
+      this.rewindIndexTo(Math.max(this.targetStartMs, nowChartMs));
+      this.scheduleAhead();
+    } else {
+      this.playbackRate = safeRate;
+    }
+  }
+
+  public getPlaybackRate(): number {
+    return this.playbackRate;
+  }
+
   public updateNotes(notes: ChartNote[]): void {
     this.notes = notes;
   }
 
-  public start(notes: ChartNote[], startFromMs: number, preRollMs = 0): void {
+  public start(notes: ChartNote[], startFromMs: number, preRollMs = 0, rate?: number): void {
     const ctx = this.ensureContext();
-    this.stopSchedulerOnly();
+    this.stopSchedulerAndNodes();
+
+    if (rate !== undefined) {
+      this.playbackRate = Math.max(0.5, Math.min(2.0, Number(rate.toFixed(2))));
+    }
 
     this.notes = notes;
     this.targetStartMs = Math.max(0, startFromMs);
     this.pausedTimeMs = this.targetStartMs;
-    this.playStartCtxTime = ctx.currentTime + preRollMs / 1000 - this.targetStartMs / 1000;
+    this.anchorChartTimeMs = this.targetStartMs;
+    this.anchorCtxTime = ctx.currentTime + preRollMs / 1000;
     this.playing = true;
 
-    this.nextIndex = 0;
-    while (this.nextIndex < notes.length && notes[this.nextIndex].timeMs < this.targetStartMs - 5) {
-      this.nextIndex++;
-    }
-
+    this.rewindIndexTo(this.targetStartMs);
     this.scheduleAhead();
     this.timerId = window.setInterval(() => this.scheduleAhead(), 20);
   }
@@ -228,7 +253,7 @@ export class HandclapEngine {
     const raw = this.getCurrentTimeMs();
     this.pausedTimeMs = raw < this.targetStartMs ? this.targetStartMs : Math.max(0, raw);
     this.playing = false;
-    this.stopSchedulerOnly();
+    this.stopSchedulerAndNodes();
     return this.pausedTimeMs;
   }
 
@@ -236,16 +261,18 @@ export class HandclapEngine {
     this.playing = false;
     this.targetStartMs = 0;
     this.pausedTimeMs = 0;
+    this.anchorChartTimeMs = 0;
     this.nextIndex = 0;
-    this.stopSchedulerOnly();
+    this.stopSchedulerAndNodes();
   }
 
-  public seek(timeMs: number, notes: ChartNote[]): void {
+  public seek(timeMs: number, notes: ChartNote[], preRollMs = 0): void {
     if (this.playing) {
-      this.start(notes, timeMs, 0);
+      this.start(notes, timeMs, preRollMs);
     } else {
       this.pausedTimeMs = Math.max(0, timeMs);
       this.targetStartMs = this.pausedTimeMs;
+      this.anchorChartTimeMs = this.pausedTimeMs;
     }
   }
 
@@ -255,20 +282,43 @@ export class HandclapEngine {
 
   public getCurrentTimeMs(): number {
     if (!this.playing || !this.ctx) return this.pausedTimeMs;
-    return (this.ctx.currentTime - this.playStartCtxTime) * 1000;
+    const elapsedSec = this.ctx.currentTime - this.anchorCtxTime;
+    return this.anchorChartTimeMs + elapsedSec * 1000 * this.playbackRate;
   }
 
   public getCountdownMs(): number {
     if (!this.playing || !this.ctx) return 0;
-    const rawMs = (this.ctx.currentTime - this.playStartCtxTime) * 1000;
-    return Math.max(0, this.targetStartMs - rawMs);
+    const remainSec = this.anchorCtxTime - this.ctx.currentTime;
+    return remainSec > 0 && this.anchorChartTimeMs <= this.targetStartMs + 1
+      ? remainSec * 1000
+      : 0;
   }
 
-  private stopSchedulerOnly(): void {
+  private rewindIndexTo(chartTimeMs: number): void {
+    let idx = 0;
+    while (idx < this.notes.length && this.notes[idx].timeMs < chartTimeMs - 5) {
+      idx++;
+    }
+    this.nextIndex = idx;
+  }
+
+  private cancelScheduledNodes(): void {
+    for (const node of this.scheduledNodes) {
+      try {
+        node.stop();
+      } catch {
+        // すでに終了済み
+      }
+    }
+    this.scheduledNodes.clear();
+  }
+
+  private stopSchedulerAndNodes(): void {
     if (this.timerId !== null) {
       window.clearInterval(this.timerId);
       this.timerId = null;
     }
+    this.cancelScheduledNodes();
   }
 
   private scheduleAhead(): void {
@@ -281,7 +331,8 @@ export class HandclapEngine {
 
     while (this.nextIndex < this.notes.length) {
       const note = this.notes[this.nextIndex];
-      const targetSec = this.playStartCtxTime + (note.timeMs + this.offsetMs) / 1000;
+      const deltaChartSec = (note.timeMs + this.offsetMs - this.anchorChartTimeMs) / 1000;
+      const targetSec = this.anchorCtxTime + deltaChartSec / this.playbackRate;
 
       if (targetSec > horizonTimeSec) break;
       this.nextIndex++;
@@ -311,6 +362,10 @@ export class HandclapEngine {
 
       src.connect(gain);
       gain.connect(this.ctx.destination);
+      this.scheduledNodes.add(src);
+      src.onended = () => {
+        this.scheduledNodes.delete(src);
+      };
       src.start(Math.max(this.ctx.currentTime, targetSec));
     }
   }

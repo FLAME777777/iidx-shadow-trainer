@@ -1,0 +1,383 @@
+import { useState } from 'react';
+import type { ChangeEvent } from 'react';
+import { MIXABLE_MODE_LABELS } from '../engine/generator';
+import { DEFAULT_NOTE_COLORS, decodeShareCode, encodeShareCode } from '../engine/share';
+import type {
+  CoverMediaAsset,
+  GeneratorConfig,
+  NoteColors,
+  PlaySettings,
+  SavedChartItem,
+} from '../engine/types';
+
+interface HomeViewProps {
+  settings: PlaySettings;
+  savedCharts: SavedChartItem[];
+  connectedGamepad: string | null;
+  suddenMedia: CoverMediaAsset | null;
+  liftMedia: CoverMediaAsset | null;
+  mediaError: string | null;
+  onStartTraining: () => void;
+  onLoadConfigAndPlay: (config: GeneratorConfig) => void;
+  onDeleteSavedChart: (id: string) => void;
+  onUpdateSettings: (updater: (prev: PlaySettings) => PlaySettings) => void;
+  onOpenControllerModal: () => void;
+  onUploadCoverMedia: (slot: 'sudden' | 'lift', e: ChangeEvent<HTMLInputElement>) => void;
+  onClearCoverMedia: (slot: 'sudden' | 'lift') => void;
+}
+
+type HomeTab = 'hub' | 'saved' | 'config';
+
+export function HomeView({
+  settings,
+  savedCharts,
+  connectedGamepad,
+  suddenMedia,
+  liftMedia,
+  mediaError,
+  onStartTraining,
+  onLoadConfigAndPlay,
+  onDeleteSavedChart,
+  onUpdateSettings,
+  onOpenControllerModal,
+  onUploadCoverMedia,
+  onClearCoverMedia,
+}: HomeViewProps) {
+  const [tab, setTab] = useState<HomeTab>('hub');
+  const [importCode, setImportCode] = useState('');
+  const [importError, setImportError] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const handleImportSubmit = () => {
+    setImportError(null);
+    try {
+      const decoded = decodeShareCode(importCode);
+      onLoadConfigAndPlay(decoded.config);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : '共有コードの読み込みに失敗しました。');
+    }
+  };
+
+  const handleCopySavedCode = async (item: SavedChartItem) => {
+    const code = encodeShareCode(item.config, item.title, item.comment);
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedId(item.id);
+      window.setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      window.prompt('共有コードをコピーしてください:', code);
+    }
+  };
+
+  const updateColor = (key: keyof NoteColors, value: string) => {
+    onUpdateSettings((prev) => ({
+      ...prev,
+      colors: { ...prev.colors, [key]: value },
+    }));
+  };
+
+  return (
+    <div className="home-container">
+      <div className="home-hero">
+        <div>
+          <h1 className="home-title">IIDX Shadow Trainer</h1>
+          <p className="home-sub">
+            曲ファイル不要・☆12全傾向自動生成シャドートレーニング機（PHOENIXWAN+ / LMT 対応）
+          </p>
+        </div>
+        <div className="inline-row">
+          <button
+            className={`pill ${tab === 'hub' ? 'active' : ''}`}
+            onClick={() => setTab('hub')}
+          >
+            ホーム
+          </button>
+          <button
+            className={`pill ${tab === 'saved' ? 'active' : ''}`}
+            onClick={() => setTab('saved')}
+          >
+            保存・共有譜面 ({savedCharts.length})
+          </button>
+          <button
+            className={`pill ${tab === 'config' ? 'active' : ''}`}
+            onClick={() => setTab('config')}
+          >
+            全体コンフィグ
+          </button>
+        </div>
+      </div>
+
+      {tab === 'hub' && (
+        <div className="home-grid">
+          <div className="hub-card primary" onClick={onStartTraining}>
+            <div className="hub-badge">Phase 1 稼働中</div>
+            <h2>1. 自動生成トレーニング</h2>
+            <p>
+              乱打・階段・同時押し・皿複合・連皿・S乱・ズレ・ソフラン・軸・総合Mix・無限モードをリアルタイム生成して即練習します。
+            </p>
+            <div className="hub-cta">プレイ画面へ進む →</div>
+          </div>
+
+          <div className="hub-card" onClick={() => setTab('saved')}>
+            <div className="hub-badge">ローカル保存 ＆ コード共有</div>
+            <h2>2. 保存済み・共有譜面</h2>
+            <p>
+              お気に入り譜面の保存リストや、サーバー不要の軽量共有コード（IIDX1-...）を貼り付けて100%同じ譜面を即ロードできます。
+            </p>
+            <div className="hub-cta">マイ譜面・コード読込を開く →</div>
+          </div>
+
+          <div className="hub-card" onClick={() => setTab('config')}>
+            <div className="hub-badge">カスタマイズ</div>
+            <h2>3. 全体コンフィグ</h2>
+            <p>
+              1P/2P切替、PHOENIXWAN設定、壁カバー（SUDDEN+ / LIFT）への好きな画像・動画の貼付、ノーツ配色カスタムを行えます。
+            </p>
+            <div className="hub-cta">設定を開く →</div>
+          </div>
+
+          <div className="hub-card upcoming">
+            <div className="hub-badge muted">Phase 3 予定</div>
+            <h2>4. 譜面創作モード</h2>
+            <p>
+              ノーツをドラッグ＆ドロップで直感配置。YouTube公式埋め込み（0.001秒単位の開始同期）や手元音声からの自動生成にも対応予定です。
+            </p>
+            <div className="hub-cta muted">Phase 2（打鍵判定・分析）完了後に実装</div>
+          </div>
+
+          <div className="hub-card upcoming">
+            <div className="hub-badge muted">Phase 4 予定</div>
+            <h2>5. BMSモード</h2>
+            <p>
+              ローカルBMS / ZIPのドラッグ＆ドロップ即時再生と、公認オープン譜面カタログ検索（真横配置UI）を実装予定です。
+            </p>
+            <div className="hub-cta muted">Windowsアプリ化（Tauri）と合わせて展開</div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'saved' && (
+        <div className="home-stack">
+          <div className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">共有コード（IIDX1-...）から譜面を読み込む</h2>
+              <span className="panel-sub">個人情報・ログイン不要／URL不要で即再現</span>
+            </div>
+            <div className="inline-row">
+              <input
+                type="text"
+                className="text-input"
+                placeholder="IIDX1-... の共有コードをここに貼り付け"
+                value={importCode}
+                onChange={(e) => setImportCode(e.target.value)}
+              />
+              <button className="btn btn-primary" onClick={handleImportSubmit}>
+                読み込んでプレイ
+              </button>
+            </div>
+            {importError && <div className="error-text">{importError}</div>}
+          </div>
+
+          <div className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">保存済みマイ譜面一覧（ブラウザ内ローカル保存）</h2>
+              <button className="btn btn-sm btn-primary" onClick={onStartTraining}>
+                プレイ画面で新しく保存する
+              </button>
+            </div>
+            {savedCharts.length === 0 ? (
+              <p className="panel-sub">
+                まだ保存された譜面はありません。プレイ画面の「この譜面を保存・共有」から登録できます。
+              </p>
+            ) : (
+              <div className="saved-list">
+                {savedCharts.map((item) => (
+                  <div key={item.id} className="saved-item">
+                    <div>
+                      <div className="saved-title">{item.title}</div>
+                      {item.comment && <div className="saved-comment">{item.comment}</div>}
+                      <div className="saved-meta">
+                        系統:{' '}
+                        {item.config.mode === 'mix'
+                          ? '総合Mix'
+                          : MIXABLE_MODE_LABELS[item.config.mode]}{' '}
+                        / BPM {item.config.bpm} / 密度 {item.config.density} n/s / Seed{' '}
+                        {item.config.seed}
+                      </div>
+                    </div>
+                    <div className="inline-row">
+                      <button
+                        className="btn btn-sm btn-primary"
+                        onClick={() => onLoadConfigAndPlay(item.config)}
+                      >
+                        ロードして練習
+                      </button>
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => void handleCopySavedCode(item)}
+                      >
+                        {copiedId === item.id ? 'コピー完了!' : '共有コードコピー'}
+                      </button>
+                      <button
+                        className="btn btn-sm btn-danger"
+                        onClick={() => onDeleteSavedChart(item.id)}
+                      >
+                        削除
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === 'config' && (
+        <div className="home-stack">
+          <div className="two-col-panels">
+            {/* 基本＆コントローラー */}
+            <div className="panel">
+              <div className="panel-header">
+                <h2 className="panel-title">基本プレイ環境・コントローラー</h2>
+              </div>
+              <div className="sound-row">
+                <span>デフォルトプレイサイド</span>
+                <div className="inline-row">
+                  {(['1P', '2P'] as const).map((side) => (
+                    <button
+                      key={side}
+                      className={`pill ${settings.side === side ? 'active' : ''}`}
+                      style={{ padding: '5px 14px' }}
+                      onClick={() => onUpdateSettings((s) => ({ ...s, side }))}
+                    >
+                      {side}（{side === '1P' ? '左レーン' : '右レーン'}）
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="sound-row">
+                <div>
+                  <div>PHOENIXWAN+ / LMT 接続</div>
+                  <div className="bind-desc">
+                    {connectedGamepad ?? '未接続（USB接続後にどれかボタンを押すと自動認識）'}
+                  </div>
+                </div>
+                <button className="btn btn-sm btn-primary" onClick={onOpenControllerModal}>
+                  ボタン設定を開く
+                </button>
+              </div>
+            </div>
+
+            {/* 壁カバー画像・動画設定 */}
+            <div className="panel">
+              <div className="panel-header">
+                <h2 className="panel-title">壁型 SUDDEN+ / LIFT 背景（画像・動画対応）</h2>
+                <span className="panel-sub">ローカル IndexedDB 保存</span>
+              </div>
+
+              <div className="sound-row">
+                <div>
+                  <div>SUDDEN+ 壁カバー</div>
+                  <div className="bind-desc">
+                    {suddenMedia
+                      ? `${suddenMedia.kind === 'video' ? '[動画]' : '[画像]'} ${suddenMedia.name}`
+                      : '標準ダークシャッター'}
+                  </div>
+                </div>
+                <div className="inline-row">
+                  <label className="btn btn-sm file-btn">
+                    画像/動画を選択
+                    <input
+                      type="file"
+                      accept="image/*,video/mp4,video/webm"
+                      onChange={(e) => onUploadCoverMedia('sudden', e)}
+                    />
+                  </label>
+                  {suddenMedia && (
+                    <button
+                      className="btn btn-sm btn-danger"
+                      onClick={() => onClearCoverMedia('sudden')}
+                    >
+                      解除
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="sound-row">
+                <div>
+                  <div>LIFT 壁カバー</div>
+                  <div className="bind-desc">
+                    {liftMedia
+                      ? `${liftMedia.kind === 'video' ? '[動画]' : '[画像]'} ${liftMedia.name}`
+                      : '標準ダーク土台'}
+                  </div>
+                </div>
+                <div className="inline-row">
+                  <label className="btn btn-sm file-btn">
+                    画像/動画を選択
+                    <input
+                      type="file"
+                      accept="image/*,video/mp4,video/webm"
+                      onChange={(e) => onUploadCoverMedia('lift', e)}
+                    />
+                  </label>
+                  {liftMedia && (
+                    <button
+                      className="btn btn-sm btn-danger"
+                      onClick={() => onClearCoverMedia('lift')}
+                    >
+                      解除
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {mediaError && <div className="error-text">{mediaError}</div>}
+            </div>
+          </div>
+
+          {/* ノーツ配色カスタマイズ */}
+          <div className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">ノーツ配色カスタマイズ（リアルタイム反映・自動保存）</h2>
+              <button
+                className="btn btn-sm"
+                onClick={() =>
+                  onUpdateSettings((s) => ({ ...s, colors: { ...DEFAULT_NOTE_COLORS } }))
+                }
+              >
+                本家デフォルト配色に戻す
+              </button>
+            </div>
+            <div className="color-grid">
+              {(
+                [
+                  { key: 'whiteKey', label: '白鍵 (1,3,5,7)' },
+                  { key: 'blueKey', label: '黒鍵 (2,4,6)' },
+                  { key: 'scratch', label: 'スクラッチ (皿)' },
+                  { key: 'cnBody', label: 'チャージノーツ (CN帯)' },
+                  { key: 'judgeLine', label: '判定ライン' },
+                ] as { key: keyof NoteColors; label: string }[]
+              ).map((item) => (
+                <label key={item.key} className="color-item">
+                  <span>{item.label}</span>
+                  <div className="inline-row">
+                    <input
+                      type="color"
+                      value={settings.colors[item.key]}
+                      onChange={(e) => updateColor(item.key, e.target.value)}
+                    />
+                    <span className="bind-code">{settings.colors[item.key]}</span>
+                  </div>
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

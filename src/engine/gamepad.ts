@@ -62,6 +62,7 @@ export interface ControllerActions {
   onToggleSudden: () => void;
   onToggleFhs: () => void;
   onAdjustCoverByScratch: (deltaSteps: number) => void;
+  onScratchScroll?: (scaledDelta: number) => void;
   onAdjustHiSpeed: (direction: 1 | -1) => void; // +1: 黒鍵(速く), -1: 白鍵(遅く)
   onRerollChart: () => void;
   onConnectionChange: (name: string | null) => void;
@@ -253,6 +254,7 @@ export class ControllerManager {
     }
 
     // E1 (またはプレイ中 E4) 長押し + 皿 -> SUDDEN+ / LIFT 調整
+    // それ以外の停止中（設定操作中）の皿回転 -> 設定画面スクロール
     if (modifierDown && !e2Down && scratchDelta !== 0) {
       this.scratchAccum += scratchDelta * this.mapping.scratchSensitivity;
       const steps = Math.trunc(this.scratchAccum);
@@ -261,8 +263,11 @@ export class ControllerManager {
         this.modifierComboUsed = true;
         actions.onAdjustCoverByScratch(steps);
       }
-    } else if (!modifierDown) {
+    } else {
       this.scratchAccum = 0;
+      if (!playing && !modifierDown && !e2Down && !e4Down && scratchDelta !== 0) {
+        actions.onScratchScroll?.(scratchDelta * this.mapping.scratchSensitivity);
+      }
     }
 
     // E1 (またはプレイ中 E4) 長押し + 黒鍵(HS UP) / 白鍵(HS DOWN)

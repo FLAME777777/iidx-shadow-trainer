@@ -1,0 +1,403 @@
+import type {
+  ChartMode,
+  CnStyle,
+  DifficultyLevel,
+  DrillPatternId,
+  GachiDivision,
+  GeneratorConfig,
+  MixableMode,
+  NoteColors,
+  PlacementOption,
+  PlaySettings,
+  ReliefLevel,
+  SavedChartItem,
+  ScratchRhythmMode,
+  ScratchStyle,
+  SoflanType,
+  StairsDivision,
+} from './types';
+
+const SETTINGS_KEY = 'iidx-shadow-trainer:play-settings-v1';
+const SAVED_CHARTS_KEY = 'iidx-shadow-trainer:saved-charts-v1';
+const SHARE_PREFIX = 'IIDX1-';
+
+export const DEFAULT_NOTE_COLORS: NoteColors = {
+  whiteKey: '#f8fafc',
+  blueKey: '#3b82f6',
+  scratch: '#ff3b4e',
+  cnBody: '#38bdf8',
+  judgeLine: '#ef4444',
+};
+
+export const DEFAULT_PLAY_SETTINGS: PlaySettings = {
+  side: '1P',
+  laneWidth: 360,
+  keyBeamLength: 45,
+  startDelaySec: 1.5,
+  greenNumber: 280,
+  suddenPlus: 250,
+  suddenEnabled: true,
+  lift: 100,
+  fhs: true,
+  hsStep: 0.5,
+  placement: 'regular',
+  placementSeed: 7777,
+  playbackRate: 1.0,
+  autoStepUpEnabled: false,
+  autoStepUpMeasures: 8,
+  autoStepUpDelta: 0.05,
+  theaterMode: false,
+  theaterAutoOnPlay: false,
+  keySoundEnabled: true,
+  scratchSoundEnabled: true,
+  keySoundPreset: 'light-click',
+  scratchSoundPreset: 'deep-perc',
+  handclapVolume: 0.75,
+  audioOffsetMs: 0,
+  colors: { ...DEFAULT_NOTE_COLORS },
+};
+
+export const DEFAULT_GENERATOR_CONFIG: GeneratorConfig = {
+  mode: 'randa',
+  level: 5, // 初期値: Lv.5 (☆12上 / sl4-5 / ★6-9)
+  bpm: 180,
+  density: 15.5,
+  measures: 32,
+  infinite: false,
+  sranGuardMs: 60,
+  scratchRate: 0.1,
+  cnEnabled: false,
+  cnRate: 0.08,
+  reliefLevel: 'standard',
+  handBalance: 0,
+  seed: 1234567,
+  stairsDivision: 16,
+  stairsTurn: true,
+  stairsRandomize: false,
+  gachiDivision: 'auto',
+  gachiSran: true,
+  chordAvgCount: 3.6,
+  scratchStyle: 'complex',
+  scratchRhythm: 'musical-mix',
+  cnStyle: 'mixed',
+  cnMaxHolds: 2,
+  zureDivision: 48,
+  zureRate: 0.22,
+  soflanType: 'step-up',
+  soflanMinBpm: 100,
+  soflanMaxBpm: 200,
+  axisCount: 1,
+  axisDivision: 8,
+  axisTrillRate: 0.25,
+  drillPattern: 'double-trill',
+  drillMirrorAlternate: true,
+  mixBlockMeasures: 4,
+  mixModes: ['randa', 'stairs', 'gachi', 'chord', 'cn', 'zure', 'axis'],
+};
+
+const VALID_MODES: ChartMode[] = [
+  'randa',
+  'stairs',
+  'gachi',
+  'chord',
+  'scratch',
+  'cn',
+  'sran',
+  'zure',
+  'soflan',
+  'axis',
+  'drill',
+  'mix',
+];
+const VALID_MIX_MODES: MixableMode[] = VALID_MODES.filter(
+  (m): m is MixableMode => m !== 'mix' && m !== 'drill'
+);
+const VALID_DRILLS: DrillPatternId[] = [
+  'double-trill',
+  'denim',
+  'adjacent',
+  'double-stairs',
+  'onehand-drill',
+  'scratch-pattern',
+  'jack-pattern',
+  'cn-stairs',
+];
+const VALID_PLACEMENTS: PlacementOption[] = [
+  'regular',
+  'mirror',
+  'random',
+  'r-random',
+  's-random',
+  'h-random',
+  's-random-pure',
+  'all-scratch',
+  'no-scratch',
+  'alt-mirror',
+];
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function clampNum(v: unknown, min: number, max: number, fallback: number): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
+  return Math.max(min, Math.min(max, v));
+}
+
+function safeHex(v: unknown, fallback: string): string {
+  return typeof v === 'string' && HEX_COLOR_RE.test(v) ? v : fallback;
+}
+
+export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
+  const obj = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+  const d = DEFAULT_GENERATOR_CONFIG;
+
+  const mode = VALID_MODES.includes(obj.mode as ChartMode) ? (obj.mode as ChartMode) : d.mode;
+  const rawLevel = Math.round(clampNum(obj.level, 1, 16, d.level)) as DifficultyLevel;
+  const stairsDivision: StairsDivision =
+    obj.stairsDivision === 12 ||
+    obj.stairsDivision === 16 ||
+    obj.stairsDivision === 24 ||
+    obj.stairsDivision === 32 ||
+    obj.stairsDivision === 'mix'
+      ? obj.stairsDivision
+      : d.stairsDivision;
+  const gachiDivision: GachiDivision =
+    obj.gachiDivision === 'auto' ||
+    obj.gachiDivision === 8 ||
+    obj.gachiDivision === 12 ||
+    obj.gachiDivision === 16
+      ? obj.gachiDivision
+      : d.gachiDivision;
+  const reliefLevel: ReliefLevel =
+    obj.reliefLevel === 'standard' || obj.reliefLevel === 'hard' || obj.reliefLevel === 'none'
+      ? obj.reliefLevel
+      : d.reliefLevel;
+  const zureDivision =
+    obj.zureDivision === 24 || obj.zureDivision === 32 || obj.zureDivision === 48
+      ? obj.zureDivision
+      : d.zureDivision;
+  const soflanType: SoflanType =
+    obj.soflanType === 'step-up' ||
+    obj.soflanType === 'rapid-ramp' ||
+    obj.soflanType === 'sudden-shift'
+      ? obj.soflanType
+      : d.soflanType;
+  const scratchStyle: ScratchStyle =
+    obj.scratchStyle === 'complex' || obj.scratchStyle === 'rensara'
+      ? obj.scratchStyle
+      : d.scratchStyle;
+  const scratchRhythm: ScratchRhythmMode =
+    obj.scratchRhythm === '16' ||
+    obj.scratchRhythm === '12' ||
+    obj.scratchRhythm === '24' ||
+    obj.scratchRhythm === 'musical-mix'
+      ? obj.scratchRhythm
+      : d.scratchRhythm;
+  const cnStyle: CnStyle =
+    obj.cnStyle === 'hold-and-tap' ||
+    obj.cnStyle === 'complex-swap' ||
+    obj.cnStyle === 'mixed'
+      ? obj.cnStyle
+      : d.cnStyle;
+  const cnMaxHolds: 1 | 2 | 3 =
+    obj.cnMaxHolds === 1 || obj.cnMaxHolds === 2 || obj.cnMaxHolds === 3
+      ? obj.cnMaxHolds
+      : d.cnMaxHolds;
+  const axisCount = obj.axisCount === 1 || obj.axisCount === 2 ? obj.axisCount : d.axisCount;
+  const axisDivision =
+    obj.axisDivision === 8 || obj.axisDivision === 16 ? obj.axisDivision : d.axisDivision;
+  const drillPattern: DrillPatternId = VALID_DRILLS.includes(obj.drillPattern as DrillPatternId)
+    ? (obj.drillPattern as DrillPatternId)
+    : d.drillPattern;
+  const mixBlockMeasures =
+    obj.mixBlockMeasures === 4 || obj.mixBlockMeasures === 8
+      ? obj.mixBlockMeasures
+      : d.mixBlockMeasures;
+
+  const rawMix = Array.isArray(obj.mixModes)
+    ? obj.mixModes.filter((m): m is MixableMode => VALID_MIX_MODES.includes(m as MixableMode))
+    : d.mixModes;
+  const mixModes = rawMix.length > 0 ? Array.from(new Set(rawMix)) : [...d.mixModes];
+
+  return {
+    mode,
+    level: rawLevel,
+    bpm: Math.round(clampNum(obj.bpm, 60, 360, d.bpm)),
+    density: Number(clampNum(obj.density, 4, 70, d.density).toFixed(1)),
+    measures: Math.round(clampNum(obj.measures, 4, 1024, d.measures)),
+    infinite: Boolean(obj.infinite),
+    sranGuardMs: Math.round(clampNum(obj.sranGuardMs, 20, 120, d.sranGuardMs)),
+    scratchRate: Number(clampNum(obj.scratchRate, 0, 0.85, d.scratchRate).toFixed(2)),
+    cnEnabled: Boolean(obj.cnEnabled),
+    cnRate: Number(clampNum(obj.cnRate, 0.02, 0.25, d.cnRate).toFixed(2)),
+    reliefLevel,
+    handBalance: Number(clampNum(obj.handBalance, -1, 1, d.handBalance).toFixed(2)),
+    seed: Math.round(clampNum(obj.seed, 0, 2_147_483_647, d.seed)),
+    stairsDivision,
+    stairsTurn: obj.stairsTurn === undefined ? d.stairsTurn : Boolean(obj.stairsTurn),
+    stairsRandomize: Boolean(obj.stairsRandomize),
+    gachiDivision,
+    gachiSran: obj.gachiSran === undefined ? d.gachiSran : Boolean(obj.gachiSran),
+    chordAvgCount: Number(clampNum(obj.chordAvgCount, 2.0, 6.0, d.chordAvgCount).toFixed(1)),
+    scratchStyle,
+    scratchRhythm,
+    cnStyle,
+    cnMaxHolds,
+    zureDivision,
+    zureRate: Number(clampNum(obj.zureRate, 0.05, 0.5, d.zureRate).toFixed(2)),
+    soflanType,
+    soflanMinBpm: Math.round(clampNum(obj.soflanMinBpm, 60, 300, d.soflanMinBpm)),
+    soflanMaxBpm: Math.round(clampNum(obj.soflanMaxBpm, 60, 340, d.soflanMaxBpm)),
+    axisCount,
+    axisDivision,
+    axisTrillRate: Number(clampNum(obj.axisTrillRate, 0, 0.8, d.axisTrillRate).toFixed(2)),
+    drillPattern,
+    drillMirrorAlternate:
+      obj.drillMirrorAlternate === undefined
+        ? d.drillMirrorAlternate
+        : Boolean(obj.drillMirrorAlternate),
+    mixBlockMeasures,
+    mixModes,
+  };
+}
+
+export function loadPlaySettings(): PlaySettings {
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_PLAY_SETTINGS, colors: { ...DEFAULT_NOTE_COLORS } };
+    const obj = JSON.parse(raw) as Partial<PlaySettings>;
+    const d = DEFAULT_PLAY_SETTINGS;
+    const rawColors = (obj.colors ?? {}) as Partial<NoteColors>;
+    const safeKeyPreset =
+      obj.keySoundPreset === 'light-click' ||
+      obj.keySoundPreset === 'crisp-clap' ||
+      obj.keySoundPreset === 'wood-tick'
+        ? obj.keySoundPreset
+        : d.keySoundPreset;
+    const safeScratchPreset =
+      obj.scratchSoundPreset === 'deep-perc' ||
+      obj.scratchSoundPreset === 'vinyl-zip' ||
+      obj.scratchSoundPreset === 'low-thud'
+        ? obj.scratchSoundPreset
+        : d.scratchSoundPreset;
+    const placement = VALID_PLACEMENTS.includes(obj.placement as PlacementOption)
+      ? (obj.placement as PlacementOption)
+      : d.placement;
+
+    return {
+      side: obj.side === '2P' ? '2P' : '1P',
+      laneWidth: Math.round(clampNum(obj.laneWidth, 220, 640, d.laneWidth)),
+      keyBeamLength: Math.round(clampNum(obj.keyBeamLength, 0, 100, d.keyBeamLength)),
+      startDelaySec: Number(clampNum(obj.startDelaySec, 0, 4, d.startDelaySec).toFixed(1)),
+      greenNumber: Math.round(clampNum(obj.greenNumber, 100, 800, d.greenNumber)),
+      suddenPlus: Math.round(clampNum(obj.suddenPlus, 0, 850, d.suddenPlus)),
+      suddenEnabled: obj.suddenEnabled === undefined ? d.suddenEnabled : Boolean(obj.suddenEnabled),
+      lift: Math.round(clampNum(obj.lift, 0, 500, d.lift)),
+      fhs: obj.fhs === undefined ? d.fhs : Boolean(obj.fhs),
+      hsStep: obj.hsStep === 0.25 ? 0.25 : 0.5,
+      placement,
+      placementSeed: Math.round(clampNum(obj.placementSeed, 1, 2_147_483_647, d.placementSeed)),
+      playbackRate: Number(clampNum(obj.playbackRate, 0.5, 1.5, d.playbackRate).toFixed(2)),
+      autoStepUpEnabled: Boolean(obj.autoStepUpEnabled),
+      autoStepUpMeasures: obj.autoStepUpMeasures === 16 ? 16 : 8,
+      autoStepUpDelta: Number(clampNum(obj.autoStepUpDelta, 0.02, 0.15, d.autoStepUpDelta).toFixed(2)),
+      theaterMode: Boolean(obj.theaterMode),
+      theaterAutoOnPlay: Boolean(obj.theaterAutoOnPlay),
+      keySoundEnabled:
+        obj.keySoundEnabled === undefined ? d.keySoundEnabled : Boolean(obj.keySoundEnabled),
+      scratchSoundEnabled:
+        obj.scratchSoundEnabled === undefined
+          ? d.scratchSoundEnabled
+          : Boolean(obj.scratchSoundEnabled),
+      keySoundPreset: safeKeyPreset,
+      scratchSoundPreset: safeScratchPreset,
+      handclapVolume: Number(clampNum(obj.handclapVolume, 0, 1, d.handclapVolume).toFixed(2)),
+      audioOffsetMs: Math.round(clampNum(obj.audioOffsetMs, -100, 100, d.audioOffsetMs)),
+      colors: {
+        whiteKey: safeHex(rawColors.whiteKey, DEFAULT_NOTE_COLORS.whiteKey),
+        blueKey: safeHex(rawColors.blueKey, DEFAULT_NOTE_COLORS.blueKey),
+        scratch: safeHex(rawColors.scratch, DEFAULT_NOTE_COLORS.scratch),
+        cnBody: safeHex(rawColors.cnBody, DEFAULT_NOTE_COLORS.cnBody),
+        judgeLine: safeHex(rawColors.judgeLine, DEFAULT_NOTE_COLORS.judgeLine),
+      },
+    };
+  } catch {
+    return { ...DEFAULT_PLAY_SETTINGS, colors: { ...DEFAULT_NOTE_COLORS } };
+  }
+}
+
+export function savePlaySettings(settings: PlaySettings): void {
+  try {
+    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // 無視
+  }
+}
+
+export function loadSavedCharts(): SavedChartItem[] {
+  try {
+    const raw = window.localStorage.getItem(SAVED_CHARTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+      .slice(0, 100)
+      .map((item) => ({
+        id: typeof item.id === 'string' ? item.id.slice(0, 32) : String(Date.now()),
+        title: typeof item.title === 'string' ? item.title.slice(0, 60) : '無題の練習譜面',
+        comment: typeof item.comment === 'string' ? item.comment.slice(0, 140) : '',
+        createdAt: typeof item.createdAt === 'string' ? item.createdAt : '',
+        config: sanitizeGeneratorConfig(item.config),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveSavedCharts(items: SavedChartItem[]): void {
+  try {
+    window.localStorage.setItem(SAVED_CHARTS_KEY, JSON.stringify(items.slice(0, 100)));
+  } catch {
+    // 無視
+  }
+}
+
+export function encodeShareCode(config: GeneratorConfig, title: string, comment: string): string {
+  const payload = {
+    t: title.trim().slice(0, 60),
+    c: comment.trim().slice(0, 140),
+    g: config,
+  };
+  const bytes = new TextEncoder().encode(JSON.stringify(payload));
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  const b64 = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `${SHARE_PREFIX}${b64}`;
+}
+
+export function decodeShareCode(
+  code: string
+): { title: string; comment: string; config: GeneratorConfig } {
+  const trimmed = code.trim();
+  if (!trimmed.startsWith(SHARE_PREFIX)) {
+    throw new Error('共有コードは「IIDX1-」で始まる形式を入力してください。');
+  }
+  const body = trimmed.slice(SHARE_PREFIX.length).replace(/-/g, '+').replace(/_/g, '/');
+  const padded = body + '='.repeat((4 - (body.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const parsed = JSON.parse(new TextDecoder().decode(bytes)) as {
+    t?: unknown;
+    c?: unknown;
+    g?: unknown;
+  };
+  return {
+    title: typeof parsed.t === 'string' && parsed.t.trim() ? parsed.t.slice(0, 60) : '共有譜面',
+    comment: typeof parsed.c === 'string' ? parsed.c.slice(0, 140) : '',
+    config: sanitizeGeneratorConfig(parsed.g),
+  };
+}

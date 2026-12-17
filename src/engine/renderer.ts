@@ -1,5 +1,5 @@
 import { timeMsToBeatAndBpm } from './generator';
-import type { ChartData, PlaySettings } from './types';
+import type { ChartData, CoverMediaAsset, PlaySettings } from './types';
 
 export function computeEffectiveWhite(settings: PlaySettings): number {
   const sudden = settings.suddenEnabled ? settings.suddenPlus : 0;
@@ -11,17 +11,80 @@ export function computeHiSpeed(bpm: number, greenNumber: number, effectiveWhite:
   return (174.75 * (1000 - effectiveWhite)) / denom;
 }
 
+export function computeGreenFromHiSpeed(
+  bpm: number,
+  hiSpeed: number,
+  effectiveWhite: number
+): number {
+  const denom = Math.max(0.01, bpm * hiSpeed);
+  return Math.max(1, Math.round((174.75 * (1000 - effectiveWhite)) / denom));
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  const r = parseInt(clean.slice(0, 2), 16) || 255;
+  const g = parseInt(clean.slice(2, 4), 16) || 255;
+  const b = parseInt(clean.slice(4, 6), 16) || 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function drawCoverMedia(
+  ctx: CanvasRenderingContext2D,
+  asset: CoverMediaAsset | null,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): boolean {
+  if (!asset || w <= 2 || h <= 2) return false;
+
+  let srcW = 0;
+  let srcH = 0;
+  if (asset.kind === 'image') {
+    const img = asset.element as HTMLImageElement;
+    if (!img.complete || img.naturalWidth === 0) return false;
+    srcW = img.naturalWidth;
+    srcH = img.naturalHeight;
+  } else {
+    const video = asset.element as HTMLVideoElement;
+    if (video.readyState < 2 || video.videoWidth === 0) return false;
+    srcW = video.videoWidth;
+    srcH = video.videoHeight;
+  }
+
+  const scale = Math.max(w / srcW, h / srcH);
+  const drawW = srcW * scale;
+  const drawH = srcH * scale;
+  const drawX = x + (w - drawW) / 2;
+  const drawY = y + (h - drawH) / 2;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.drawImage(asset.element, drawX, drawY, drawW, drawH);
+  ctx.fillStyle = 'rgba(9, 11, 16, 0.25)';
+  ctx.fillRect(x, y, w, h);
+  ctx.restore();
+  return true;
+}
+
 export function renderPlayfield(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
   chart: ChartData,
   settings: PlaySettings,
+  currentHiSpeed: number,
   currentTimeMs: number,
+  playbackRate = 1.0,
   countdownMs = 0,
-  activeLanes?: boolean[]
+  activeLanes?: boolean[],
+  suddenMedia: CoverMediaAsset | null = null,
+  liftMedia: CoverMediaAsset | null = null
 ): { currentBeat: number; currentBpm: number; effectiveGreen: number } {
-  // 1. 漆黒背景
+  const colors = settings.colors;
+
   ctx.fillStyle = '#090b10';
   ctx.fillRect(0, 0, width, height);
 
@@ -30,7 +93,6 @@ export function renderPlayfield(
   const gutterRight = is2P ? 40 : 12;
   const playWidth = Math.max(120, width - gutterLeft - gutterRight);
 
-  // 本家準拠のレーン幅比率（白鍵1.22 : 黒鍵1.00 : 皿2.00）
   const laneOrder = is2P ? [1, 2, 3, 4, 5, 6, 7, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
   const laneUnitWeight = (lane: number): number => {
     if (lane === 0) return 2.0;
@@ -47,7 +109,6 @@ export function renderPlayfield(
     cursorX += w;
   }
 
-  // 2. レーン背景と極細仕切り線
   for (const lane of laneOrder) {
     const rect = laneRects.get(lane)!;
     if (lane === 0) {
@@ -69,28 +130,25 @@ export function renderPlayfield(
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
   ctx.strokeRect(gutterLeft + 0.5, 0, playWidth - 1, height);
 
-  // 3. 拍ベース座標変換（ソフランのBPM変化に本家と同じ挙動で完全追従）
-  const { beat: currentBeat, bpm: currentBpm } = timeMsToBeatAndBpm(
+  const { beat: currentBeat, bpm: rawBpm } = timeMsToBeatAndBpm(
     chart.bpmTimeline,
     currentTimeMs
   );
+  const effectiveBpm = Math.max(1, Math.round(rawBpm * playbackRate));
+
   const effectiveWhite = computeEffectiveWhite(settings);
   const liftPx = height * (Math.min(500, settings.lift) / 1000);
   const suddenPx = settings.suddenEnabled ? height * (Math.min(850, settings.suddenPlus) / 1000) : 0;
   const judgeY = height - liftPx;
   const visibleHeight = Math.max(20, height * ((1000 - effectiveWhite) / 1000));
 
-  const visibleTimeAtRefMs = Math.max(60, settings.greenNumber * (5 / 3));
-  const visibleBeats = (visibleTimeAtRefMs / 60_000) * chart.referenceBpm;
-  const effectiveGreen = Math.max(
-    1,
-    Math.round(settings.greenNumber * (chart.referenceBpm / Math.max(1, currentBpm)))
-  );
+  const safeHs = Math.max(0.25, currentHiSpeed);
+  const visibleBeats = Math.max(0.15, (291.25 * (1000 - effectiveWhite)) / (60_000 * safeHs));
+  const effectiveGreen = computeGreenFromHiSpeed(effectiveBpm, safeHs, effectiveWhite);
 
   const beatToY = (targetBeat: number): number =>
     judgeY - ((targetBeat - currentBeat) / visibleBeats) * visibleHeight;
 
-  // 3.5 キービーム（長さスライダー対応）
   if (activeLanes && settings.keyBeamLength > 0) {
     const beamH = Math.max(12, (judgeY - suddenPx) * (settings.keyBeamLength / 100));
     for (const lane of laneOrder) {
@@ -98,22 +156,15 @@ export function renderPlayfield(
       const rect = laneRects.get(lane);
       if (!rect) continue;
       const grad = ctx.createLinearGradient(0, judgeY - beamH, 0, judgeY);
-      if (lane === 0) {
-        grad.addColorStop(0, 'rgba(255, 59, 78, 0)');
-        grad.addColorStop(1, 'rgba(255, 59, 78, 0.45)');
-      } else if (lane % 2 === 0) {
-        grad.addColorStop(0, 'rgba(59, 130, 246, 0)');
-        grad.addColorStop(1, 'rgba(59, 130, 246, 0.48)');
-      } else {
-        grad.addColorStop(0, 'rgba(248, 250, 252, 0)');
-        grad.addColorStop(1, 'rgba(248, 250, 252, 0.36)');
-      }
+      const baseHex =
+        lane === 0 ? colors.scratch : lane % 2 === 0 ? colors.blueKey : colors.whiteKey;
+      grad.addColorStop(0, hexToRgba(baseHex, 0));
+      grad.addColorStop(1, hexToRgba(baseHex, 0.44));
       ctx.fillStyle = grad;
       ctx.fillRect(rect.x + 1, judgeY - beamH, rect.w - 2, beamH);
     }
   }
 
-  // 4. 小節線・拍線・BPM変化線
   const minVisibleBeat = currentBeat - visibleBeats * 0.25;
   const maxVisibleBeat = currentBeat + visibleBeats * 1.25;
 
@@ -159,7 +210,6 @@ export function renderPlayfield(
     }
   }
 
-  // BPM変化ポイントの緑マーカー（ソフラン視認用）
   if (chart.bpmTimeline.length > 1) {
     for (let i = 1; i < chart.bpmTimeline.length; i++) {
       const seg = chart.bpmTimeline[i];
@@ -176,11 +226,10 @@ export function renderPlayfield(
       ctx.fillStyle = '#4ade80';
       ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'right';
-      ctx.fillText(`BPM ${seg.bpm}`, gutterLeft + playWidth - 6, y - 7);
+      ctx.fillText(`BPM ${Math.round(seg.bpm * playbackRate)}`, gutterLeft + playWidth - 6, y - 7);
     }
   }
 
-  // 5. 判定ライン直上の薄い白ハイライト
   const glowH = 26;
   const glowGrad = ctx.createLinearGradient(0, judgeY - glowH, 0, judgeY);
   glowGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
@@ -188,7 +237,6 @@ export function renderPlayfield(
   ctx.fillStyle = glowGrad;
   ctx.fillRect(gutterLeft, judgeY - glowH, playWidth, glowH);
 
-  // 6. ノーツ描画
   const noteH = 8;
   const padX = 2;
 
@@ -206,7 +254,11 @@ export function renderPlayfield(
 
     const isScratch = note.l === 0;
     const isBlueKey = !isScratch && note.l % 2 === 0;
-    const fillColor = isScratch ? '#ff3b4e' : isBlueKey ? '#3b82f6' : '#f8fafc';
+    const fillColor = isScratch
+      ? colors.scratch
+      : isBlueKey
+        ? colors.blueKey
+        : colors.whiteKey;
 
     if (note.type === 1 && note.end !== undefined) {
       const yEnd = beatToY(note.end);
@@ -214,10 +266,10 @@ export function renderPlayfield(
       const clampedTop = Math.max(yEnd, 0);
 
       if (clampedBottom > clampedTop) {
-        ctx.fillStyle = isBlueKey ? 'rgba(56, 189, 248, 0.45)' : 'rgba(226, 232, 240, 0.42)';
+        ctx.fillStyle = hexToRgba(colors.cnBody, 0.42);
         ctx.fillRect(x + 3, clampedTop, Math.max(2, w - 6), clampedBottom - clampedTop);
 
-        ctx.strokeStyle = '#38bdf8';
+        ctx.strokeStyle = colors.cnBody;
         ctx.lineWidth = 1.5;
         ctx.strokeRect(x + 3.5, clampedTop, Math.max(2, w - 7), clampedBottom - clampedTop);
       }
@@ -227,29 +279,30 @@ export function renderPlayfield(
         ctx.fillRect(x, yStart - noteH, w, noteH);
       }
       if (yEnd <= judgeY + 4) {
-        ctx.fillStyle = '#38bdf8';
+        ctx.fillStyle = colors.cnBody;
         ctx.fillRect(x, yEnd - noteH, w, noteH);
       }
     } else {
       if (yStart < -noteH || yStart > judgeY + 6) continue;
       ctx.fillStyle = fillColor;
       ctx.fillRect(x, yStart - noteH, w, noteH);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
       ctx.fillRect(x, yStart - noteH, w, 2);
     }
   }
 
-  // 7. 赤い判定ライン
-  ctx.fillStyle = '#ef4444';
+  ctx.fillStyle = colors.judgeLine;
   ctx.fillRect(gutterLeft, judgeY - 2, playWidth, 3);
 
-  // 8. 壁型 SUDDEN+（白数字の横に緑数字を緑文字で併記）
   if (settings.suddenEnabled && suddenPx > 0) {
-    const wallGrad = ctx.createLinearGradient(0, 0, 0, suddenPx);
-    wallGrad.addColorStop(0, '#141923');
-    wallGrad.addColorStop(1, '#1e2636');
-    ctx.fillStyle = wallGrad;
-    ctx.fillRect(gutterLeft, 0, playWidth, suddenPx);
+    const drewMedia = drawCoverMedia(ctx, suddenMedia, gutterLeft, 0, playWidth, suddenPx);
+    if (!drewMedia) {
+      const wallGrad = ctx.createLinearGradient(0, 0, 0, suddenPx);
+      wallGrad.addColorStop(0, '#141923');
+      wallGrad.addColorStop(1, '#1e2636');
+      ctx.fillStyle = wallGrad;
+      ctx.fillRect(gutterLeft, 0, playWidth, suddenPx);
+    }
 
     ctx.fillStyle = '#38bdf8';
     ctx.fillRect(gutterLeft, suddenPx - 3, playWidth, 3);
@@ -257,6 +310,9 @@ export function renderPlayfield(
     if (suddenPx >= 26) {
       const textY = suddenPx - 14;
       const centerX = gutterLeft + playWidth / 2;
+      ctx.fillStyle = 'rgba(9, 11, 16, 0.58)';
+      ctx.fillRect(gutterLeft, suddenPx - 25, playWidth, 22);
+
       ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textBaseline = 'middle';
 
@@ -270,17 +326,22 @@ export function renderPlayfield(
     }
   }
 
-  // 9. 壁型 LIFT（白数字の横に緑数字を緑文字で併記）
   if (liftPx > 0) {
-    const liftGrad = ctx.createLinearGradient(0, judgeY, 0, height);
-    liftGrad.addColorStop(0, '#1c2230');
-    liftGrad.addColorStop(1, '#10141c');
-    ctx.fillStyle = liftGrad;
-    ctx.fillRect(gutterLeft, judgeY + 1, playWidth, liftPx);
+    const drewMedia = drawCoverMedia(ctx, liftMedia, gutterLeft, judgeY + 1, playWidth, liftPx);
+    if (!drewMedia) {
+      const liftGrad = ctx.createLinearGradient(0, judgeY, 0, height);
+      liftGrad.addColorStop(0, '#1c2230');
+      liftGrad.addColorStop(1, '#10141c');
+      ctx.fillStyle = liftGrad;
+      ctx.fillRect(gutterLeft, judgeY + 1, playWidth, liftPx);
+    }
 
     if (liftPx >= 26) {
       const textY = judgeY + 18;
       const centerX = gutterLeft + playWidth / 2;
+      ctx.fillStyle = 'rgba(9, 11, 16, 0.58)';
+      ctx.fillRect(gutterLeft, judgeY + 4, playWidth, 24);
+
       ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textBaseline = 'middle';
 
@@ -294,7 +355,6 @@ export function renderPlayfield(
     }
   }
 
-  // 10. スタート準備カウントダウン
   if (countdownMs > 0) {
     const centerX = gutterLeft + playWidth / 2;
     const centerY = suddenPx + (judgeY - suddenPx) * 0.5;
@@ -318,5 +378,5 @@ export function renderPlayfield(
     ctx.fillText(`${(countdownMs / 1000).toFixed(1)}s`, centerX, centerY + 14);
   }
 
-  return { currentBeat, currentBpm, effectiveGreen };
+  return { currentBeat, currentBpm: effectiveBpm, effectiveGreen };
 }
