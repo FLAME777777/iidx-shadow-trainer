@@ -1,4 +1,4 @@
-import type { CaptureTarget, ControllerMapping } from './types';
+import type { CaptureTarget, ControllerMapping, InputEdgeKind } from './types';
 
 const STORAGE_KEY = 'iidx-shadow-trainer:controller-mapping-v1';
 
@@ -63,10 +63,16 @@ export interface ControllerActions {
   onToggleFhs: () => void;
   onAdjustCoverByScratch: (deltaSteps: number) => void;
   onScratchScroll?: (scaledDelta: number) => void;
-  onAdjustHiSpeed: (direction: 1 | -1) => void; // +1: 黒鍵(速く), -1: 白鍵(遅く)
+  onAdjustHiSpeed: (direction: 1 | -1) => void;
   onRerollChart: () => void;
   onConnectionChange: (name: string | null) => void;
   onCaptureComplete: (target: Exclude<CaptureTarget, null>, index: number) => void;
+  onLaneInput?: (
+    lane: number,
+    kind: InputEdgeKind,
+    perfTimeMs: number,
+    frameDeltaMs: number
+  ) => void;
 }
 
 export interface GamepadDebugSnapshot {
@@ -86,6 +92,10 @@ export class ControllerManager {
   private prevScratchValue: number | null = null;
   private scratchAccum = 0;
   private scratchActiveUntil = 0;
+  private scratchWasActive = false;
+  private prevScratchSign = 0;
+  private lastScratchEmitMs = -1e9;
+  private prevPollPerfMs: number | null = null;
 
   private lastModifierTapMs = 0;
   private modifierComboUsed = false;
@@ -162,12 +172,19 @@ export class ControllerManager {
   }
 
   public poll(nowMs: number, actions: ControllerActions): void {
+    const pollPerfMs = performance.now();
+    const frameDeltaMs =
+      this.prevPollPerfMs !== null ? Math.max(0.5, pollPerfMs - this.prevPollPerfMs) : 16.67;
+    this.prevPollPerfMs = pollPerfMs;
+
     const gp = this.findPreferredGamepad();
     const nextName = gp ? gp.id : null;
     if (nextName !== this.connectedName) {
       this.connectedName = nextName;
       this.prevScratchValue = null;
       this.scratchAccum = 0;
+      this.scratchWasActive = false;
+      this.prevScratchSign = 0;
       this.prevButtons.clear();
       actions.onConnectionChange(nextName);
     }
@@ -197,14 +214,12 @@ export class ControllerManager {
       return !cur && prev;
     };
 
-    // 1. 鍵盤(1〜7)
     for (let k = 0; k < 7; k++) {
       if (this.isPressed(gp, this.mapping.keys[k])) {
         this.activeLanes[k + 1] = true;
       }
     }
 
-    // 2. スクラッチ軸の回転検知
     let scratchDelta = 0;
     if (this.mapping.scratchAxis >= 0 && this.mapping.scratchAxis < gp.axes.length) {
       const curAxis = gp.axes[this.mapping.scratchAxis];
@@ -219,11 +234,11 @@ export class ControllerManager {
       }
       this.prevScratchValue = curAxis;
     }
-    if (nowMs < this.scratchActiveUntil) {
+    const scratchActive = nowMs < this.scratchActiveUntil;
+    if (scratchActive) {
       this.activeLanes[0] = true;
     }
 
-    // 3. E1〜E4（INFINITAS準拠）
     const playing = actions.isPlaying();
     const e1Down = this.isPressed(gp, this.mapping.e1);
     const e2Down = this.isPressed(gp, this.mapping.e2);
@@ -232,7 +247,36 @@ export class ControllerManager {
     const modifierDown = e1Down || (playing && e4Down);
     const modifierRising = rising(this.mapping.e1) || (playing && rising(this.mapping.e4));
 
-    // FHS切替: E1+E2 または E4+E2
+    // Phase 2 入力計測フック（修飾ボタン押下中の設定操作は打鍵イベントに含めない）
+    if (!modifierDown && !e2Down) {
+      for (let k = 0; k < 7; k++) {
+        const btn = this.mapping.keys[k];
+        if (rising(btn)) {
+          actions.onLaneInput?.(k + 1, 'press', pollPerfMs, frameDeltaMs);
+        } else if (falling(btn)) {
+          actions.onLaneInput?.(k + 1, 'release', pollPerfMs, frameDeltaMs);
+        }
+      }
+
+      // スクラッチ入力（新規回転開始 or 逆転切り返しで press、停止で release）
+      if (playing) {
+        const curSign = scratchDelta > 0 ? 1 : scratchDelta < 0 ? -1 : 0;
+        const reversed = curSign !== 0 && this.prevScratchSign !== 0 && curSign !== this.prevScratchSign;
+        if (
+          (!this.scratchWasActive && scratchActive) ||
+          (reversed && pollPerfMs - this.lastScratchEmitMs >= 32)
+        ) {
+          this.lastScratchEmitMs = pollPerfMs;
+          actions.onLaneInput?.(0, 'press', pollPerfMs, frameDeltaMs);
+        } else if (this.scratchWasActive && !scratchActive) {
+          actions.onLaneInput?.(0, 'release', pollPerfMs, frameDeltaMs);
+        }
+        if (curSign !== 0) this.prevScratchSign = curSign;
+        if (!scratchActive) this.prevScratchSign = 0;
+      }
+    }
+    this.scratchWasActive = scratchActive;
+
     const fhsChord = (e1Down && e2Down) || (e4Down && e2Down);
     if (fhsChord && !this.prevFhsChord) {
       actions.onToggleFhs();
@@ -241,7 +285,6 @@ export class ControllerManager {
     }
     this.prevFhsChord = fhsChord;
 
-    // E1 (またはプレイ中 E4) 連打 -> SUDDEN+ ON/OFF
     if (modifierRising && !fhsChord) {
       if (nowMs - this.lastModifierTapMs <= 320 && !this.modifierComboUsed) {
         actions.onToggleSudden();
@@ -253,8 +296,6 @@ export class ControllerManager {
       }
     }
 
-    // E1 (またはプレイ中 E4) 長押し + 皿 -> SUDDEN+ / LIFT 調整
-    // それ以外の停止中（設定操作中）の皿回転 -> 設定画面スクロール
     if (modifierDown && !e2Down && scratchDelta !== 0) {
       this.scratchAccum += scratchDelta * this.mapping.scratchSensitivity;
       const steps = Math.trunc(this.scratchAccum);
@@ -270,7 +311,6 @@ export class ControllerManager {
       }
     }
 
-    // E1 (またはプレイ中 E4) 長押し + 黒鍵(HS UP) / 白鍵(HS DOWN)
     if (modifierDown && !e2Down) {
       for (let k = 0; k < 7; k++) {
         if (rising(this.mapping.keys[k])) {
@@ -282,12 +322,10 @@ export class ControllerManager {
       }
     }
 
-    // E3 -> 再生 / 一時停止
     if (rising(this.mapping.e3)) {
       actions.onTogglePlay();
     }
 
-    // 非プレイ中の E4 単押し -> 新譜面生成
     if (!playing) {
       if (rising(this.mapping.e4) && !e2Down) {
         this.e4IdleComboUsed = false;

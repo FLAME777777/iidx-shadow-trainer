@@ -1,5 +1,7 @@
 import {
   GENERATOR_VERSION,
+  JUDGE_OFFSET_MAX,
+  JUDGE_OFFSET_MIN,
   RATE_MAX,
   RATE_MIN,
   SHARE_CODE_MAX_LEN,
@@ -65,6 +67,12 @@ export const DEFAULT_PLAY_SETTINGS: PlaySettings = {
   scratchSoundPreset: 'deep-perc',
   handclapVolume: 0.75,
   audioOffsetMs: 0,
+  judgeOffsetMs: 0,
+  autoLatencyCompensation: true,
+  metronomeEnabled: false,
+  metronomeQuarterVolume: 0.7,
+  metronomeEighthVolume: 0.0,
+  metronomeOffbeatVolume: 0.0,
   colors: { ...DEFAULT_NOTE_COLORS },
 };
 
@@ -356,6 +364,23 @@ export function loadPlaySettings(): PlaySettings {
       scratchSoundPreset: safeScratchPreset,
       handclapVolume: Number(clampNum(obj.handclapVolume, 0, 1, d.handclapVolume).toFixed(2)),
       audioOffsetMs: Math.round(clampNum(obj.audioOffsetMs, -100, 100, d.audioOffsetMs)),
+      judgeOffsetMs: Math.round(
+        clampNum(obj.judgeOffsetMs, JUDGE_OFFSET_MIN, JUDGE_OFFSET_MAX, d.judgeOffsetMs)
+      ),
+      autoLatencyCompensation:
+        obj.autoLatencyCompensation === undefined
+          ? d.autoLatencyCompensation
+          : Boolean(obj.autoLatencyCompensation),
+      metronomeEnabled: Boolean(obj.metronomeEnabled),
+      metronomeQuarterVolume: Number(
+        clampNum(obj.metronomeQuarterVolume, 0, 1, d.metronomeQuarterVolume).toFixed(2)
+      ),
+      metronomeEighthVolume: Number(
+        clampNum(obj.metronomeEighthVolume, 0, 1, d.metronomeEighthVolume).toFixed(2)
+      ),
+      metronomeOffbeatVolume: Number(
+        clampNum(obj.metronomeOffbeatVolume, 0, 1, d.metronomeOffbeatVolume).toFixed(2)
+      ),
       colors: {
         whiteKey: safeHex(rawColors.whiteKey, DEFAULT_NOTE_COLORS.whiteKey),
         blueKey: safeHex(rawColors.blueKey, DEFAULT_NOTE_COLORS.blueKey),

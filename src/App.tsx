@@ -1,10 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, PointerEvent as ReactPointerEvent } from 'react';
 import './App.css';
+import { CalibrationModal } from './components/CalibrationModal';
+import type { CalibrationTapHandler } from './components/CalibrationModal';
 import { ControllerModal } from './components/ControllerModal';
 import { HomeView } from './components/HomeView';
 import { InlineNumberInput } from './components/InlineNumberInput';
 import { HandclapEngine } from './engine/audio';
+import {
+  ClockMap,
+  FrameRateMonitor,
+  InputRecorder,
+  normalizeEventTimestamp,
+} from './engine/clock';
 import {
   ControllerManager,
   DEFAULT_CONTROLLER_MAPPING,
@@ -28,7 +36,13 @@ import {
   rebuildMeasureStats,
 } from './engine/generator';
 import type { PlacementProcessor } from './engine/generator';
-import { RATE_MAX, RATE_MIN, STEP_UP_MAX } from './engine/limits';
+import {
+  JUDGE_OFFSET_MAX,
+  JUDGE_OFFSET_MIN,
+  RATE_MAX,
+  RATE_MIN,
+  STEP_UP_MAX,
+} from './engine/limits';
 import {
   deleteCoverMedia,
   deleteCustomSoundFile,
@@ -75,6 +89,7 @@ import type {
   ScratchStyle,
   SoflanType,
   StairsDivision,
+  TimingDiagnosticsSnapshot,
 } from './engine/types';
 
 type ControlTab = 'generator' | 'display' | 'sound' | 'share';
@@ -181,24 +196,35 @@ export default function App() {
   const [mapping, setMapping] = useState<ControllerMapping>(() => loadControllerMapping());
   const [connectedGamepad, setConnectedGamepad] = useState<string | null>(null);
   const [showControllerModal, setShowControllerModal] = useState(false);
+  const [showCalibrationModal, setShowCalibrationModal] = useState(false);
   const [captureTarget, setCaptureTarget] = useState<CaptureTarget>(null);
   const [debugSnapshot, setDebugSnapshot] = useState<GamepadDebugSnapshot>({
     name: null,
     pressedButtons: [],
     axes: [],
   });
+  const [timingDiagnostics, setTimingDiagnostics] = useState<TimingDiagnosticsSnapshot>({
+    estimatedHz: 60,
+    medianFrameMs: 16.67,
+    isLowRefreshWarning: true,
+    outputLatencyMs: 0,
+    clockMode: 'uninitialized',
+    recordedPressCount: 0,
+  });
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const controlSectionRef = useRef<HTMLElement | null>(null);
   const audioRef = useRef<HandclapEngine | null>(null);
-  if (!audioRef.current) {
-    audioRef.current = new HandclapEngine();
-  }
+  if (!audioRef.current) audioRef.current = new HandclapEngine();
 
   const controllerRef = useRef<ControllerManager | null>(null);
-  if (!controllerRef.current) {
-    controllerRef.current = new ControllerManager(mapping);
-  }
+  if (!controllerRef.current) controllerRef.current = new ControllerManager(mapping);
+
+  // Phase 2-1: 計測・同期基盤（useRef で保持して rAF 内の再描画負荷をゼロに）
+  const clockMapRef = useRef<ClockMap | null>(null);
+  const frameMonitorRef = useRef<FrameRateMonitor>(new FrameRateMonitor(30));
+  const inputRecorderRef = useRef<InputRecorder>(new InputRecorder());
+  const calibrationTapRef = useRef<CalibrationTapHandler | null>(null);
 
   const baseChart = useMemo(() => generateChart(genConfig), [genConfig]);
 
@@ -214,13 +240,8 @@ export default function App() {
       settings.placement === 'all-scratch' || settings.placement === 'no-scratch'
         ? rebuildMeasureStats(baseChart.measureStats, transformedNotes, baseChart.leadInBeats)
         : baseChart.measureStats.map((s) => ({ ...s }));
-
     return {
-      chart: {
-        ...baseChart,
-        notes: transformedNotes,
-        measureStats: nextStats,
-      },
+      chart: { ...baseChart, notes: transformedNotes, measureStats: nextStats },
       placementProcessor: proc,
     };
   }, [baseChart, settings.placement, settings.placementSeed]);
@@ -317,6 +338,20 @@ export default function App() {
   ]);
 
   useEffect(() => {
+    audioRef.current?.updateMetronomeConfig(
+      settings.metronomeEnabled,
+      settings.metronomeQuarterVolume,
+      settings.metronomeEighthVolume,
+      settings.metronomeOffbeatVolume
+    );
+  }, [
+    settings.metronomeEnabled,
+    settings.metronomeQuarterVolume,
+    settings.metronomeEighthVolume,
+    settings.metronomeOffbeatVolume,
+  ]);
+
+  useEffect(() => {
     controllerRef.current?.setMapping(mapping);
     saveControllerMapping(mapping);
   }, [mapping]);
@@ -331,6 +366,8 @@ export default function App() {
   viewRef.current = view;
   const showControllerModalRef = useRef(showControllerModal);
   showControllerModalRef.current = showControllerModal;
+  const showCalibrationModalRef = useRef(showCalibrationModal);
+  showCalibrationModalRef.current = showCalibrationModal;
   const suddenMediaRef = useRef(suddenMedia);
   suddenMediaRef.current = suddenMedia;
   const liftMediaRef = useRef(liftMedia);
@@ -346,6 +383,22 @@ export default function App() {
   const liveRateRef = useRef(liveRate);
   const lastStepUpBlockRef = useRef(0);
 
+  // 現在の「スピーカーから聞こえている」譜面時刻を返す共通ヘルパー
+  const getAudibleChartMs = (perfMs = performance.now()): number => {
+    const engine = audioRef.current;
+    if (!engine) return 0;
+    const cm = clockMapRef.current;
+    if (
+      settingsRef.current.autoLatencyCompensation &&
+      engine.isPlaying() &&
+      cm &&
+      cm.isReady()
+    ) {
+      return cm.perfToChartMs(perfMs, (ctxSec) => engine.chartMsAtCtxSec(ctxSec));
+    }
+    return engine.getCurrentTimeMs();
+  };
+
   useEffect(() => {
     liveRateRef.current = settings.playbackRate;
     setLiveRate(settings.playbackRate);
@@ -355,6 +408,8 @@ export default function App() {
 
   useEffect(() => {
     audioRef.current?.reset();
+    audioRef.current?.setChartTiming(chart.bpmTimeline);
+    inputRecorderRef.current.clear();
     setIsPlaying(false);
     setCurrentMeasure(0);
     setInfiniteTick(0);
@@ -400,9 +455,7 @@ export default function App() {
     });
   };
 
-  const toggleFhsMode = () => {
-    setFhsMode(!settingsRef.current.fhs);
-  };
+  const toggleFhsMode = () => setFhsMode(!settingsRef.current.fhs);
 
   const handleTargetGreenChange = (nextTargetGreen: number) => {
     const clamped = Math.max(100, Math.min(800, Math.round(nextTargetGreen)));
@@ -425,15 +478,10 @@ export default function App() {
       const next: PlaySettings = { ...prev, ...patch };
       next.suddenPlus = Math.max(0, Math.min(850, Math.round(next.suddenPlus)));
       next.lift = Math.max(0, Math.min(500, Math.round(next.lift)));
-
       if (next.suddenPlus + next.lift > 950) {
-        if (patch.suddenPlus !== undefined) {
-          next.suddenPlus = Math.max(0, 950 - next.lift);
-        } else if (patch.lift !== undefined) {
-          next.lift = Math.max(0, 950 - next.suddenPlus);
-        }
+        if (patch.suddenPlus !== undefined) next.suddenPlus = Math.max(0, 950 - next.lift);
+        else if (patch.lift !== undefined) next.lift = Math.max(0, 950 - next.suddenPlus);
       }
-
       const newW = computeEffectiveWhite(next);
       if (next.fhs) {
         const syncBpm =
@@ -445,8 +493,7 @@ export default function App() {
         setLiveHiSpeed(nextHs);
         setLiveGreen(computeGreenFromHiSpeed(liveBpmRef.current, nextHs, newW));
       } else {
-        const newG = computeGreenFromHiSpeed(liveBpmRef.current, liveHiSpeedRef.current, newW);
-        setLiveGreen(newG);
+        setLiveGreen(computeGreenFromHiSpeed(liveBpmRef.current, liveHiSpeedRef.current, newW));
       }
       return next;
     });
@@ -457,26 +504,21 @@ export default function App() {
     const effW = computeEffectiveWhite(prev);
     const currentHs = liveHiSpeedRef.current;
     const step = prev.fhs ? prev.hsStep : 0.25;
-
     let nextHs: number;
     if (!prev.fhs) {
       const nearest = Math.round(currentHs / step) * step;
-      if (Math.abs(currentHs - nearest) < step * 0.15) {
-        nextHs = nearest + direction * step;
-      } else {
+      if (Math.abs(currentHs - nearest) < step * 0.15) nextHs = nearest + direction * step;
+      else
         nextHs =
           direction > 0
             ? Math.ceil(currentHs / step) * step
             : Math.floor(currentHs / step) * step;
-      }
     } else {
       nextHs = currentHs + direction * step;
     }
-
     nextHs = Math.max(0.25, Math.min(10.0, Number(nextHs.toFixed(2))));
     liveHiSpeedRef.current = nextHs;
     setLiveHiSpeed(nextHs);
-
     const newG = computeGreenFromHiSpeed(liveBpmRef.current, nextHs, effW);
     setLiveGreen(newG);
     if (prev.fhs && chartRef.current.bpmTimeline.length <= 1) {
@@ -512,8 +554,23 @@ export default function App() {
             ? 0
             : Math.max(0, curMs);
       }
-      const preRollMs = Math.round(settingsRef.current.startDelaySec * 1000);
-      engine.start(curChart.notes, startMs, preRollMs, liveRateRef.current);
+      if (startMs === 0) {
+        inputRecorderRef.current.clear();
+      }
+      engine.setChartTiming(curChart.bpmTimeline);
+      engine.start(
+        curChart.notes,
+        startMs,
+        Math.round(settingsRef.current.startDelaySec * 1000),
+        liveRateRef.current
+      );
+      const ctx = engine.getAudioContext();
+      if (ctx) {
+        if (!clockMapRef.current) {
+          clockMapRef.current = new ClockMap(ctx, 9);
+        }
+        clockMapRef.current.sample(performance.now());
+      }
       setIsPlaying(true);
     }
   };
@@ -552,33 +609,66 @@ export default function App() {
     let lastShownMeasure = -1;
     let lastShownBpm = -1;
     let lastShownGreen = -1;
+    let lastClockSampleMs = 0;
+    let lastDiagUpdateMs = 0;
 
     const frame = (nowMs: number) => {
       const engine = audioRef.current;
       const controller = controllerRef.current;
 
+      frameMonitorRef.current.tick(nowMs);
+
+      if (engine) {
+        const ctx = engine.getAudioContext();
+        if (ctx) {
+          if (!clockMapRef.current) {
+            clockMapRef.current = new ClockMap(ctx, 9);
+          }
+          if (nowMs - lastClockSampleMs >= 200) {
+            clockMapRef.current.sample(performance.now());
+            lastClockSampleMs = nowMs;
+          }
+        }
+      }
+
+      if (nowMs - lastDiagUpdateMs >= 400) {
+        lastDiagUpdateMs = nowMs;
+        const fr = frameMonitorRef.current.getStats();
+        const cm = clockMapRef.current;
+        setTimingDiagnostics({
+          estimatedHz: fr.estimatedHz,
+          medianFrameMs: fr.medianFrameMs,
+          isLowRefreshWarning: fr.isLowRefreshWarning,
+          outputLatencyMs: cm ? cm.getEstimatedOutputLatencyMs() : 0,
+          clockMode: cm ? cm.getMode() : 'uninitialized',
+          recordedPressCount: inputRecorderRef.current.getPressCount(),
+        });
+      }
+
       if (controller && engine) {
         controller.poll(nowMs, {
-          isPlaying: () => viewRef.current === 'play' && engine.isPlaying(),
+          isPlaying: () =>
+            viewRef.current === 'play' && !showCalibrationModalRef.current && engine.isPlaying(),
           onTogglePlay: () => {
-            if (viewRef.current === 'play') actionsRef.current.togglePlay();
+            if (viewRef.current === 'play' && !showCalibrationModalRef.current) {
+              actionsRef.current.togglePlay();
+            }
           },
           onToggleSudden: () => {
-            if (viewRef.current !== 'play') return;
+            if (viewRef.current !== 'play' || showCalibrationModalRef.current) return;
             actionsRef.current.updateWhiteCover(
               { suddenEnabled: !settingsRef.current.suddenEnabled },
               true
             );
           },
           onToggleFhs: () => {
-            if (viewRef.current !== 'play') return;
-            actionsRef.current.toggleFhsMode();
+            if (viewRef.current === 'play' && !showCalibrationModalRef.current) {
+              actionsRef.current.toggleFhsMode();
+            }
           },
           onAdjustCoverByScratch: (deltaSteps) => {
-            if (viewRef.current !== 'play') return;
-            const sideSign = settingsRef.current.side === '1P' ? -1 : 1;
-            const moveDownSteps = deltaSteps * sideSign;
-
+            if (viewRef.current !== 'play' || showCalibrationModalRef.current) return;
+            const moveDownSteps = deltaSteps * (settingsRef.current.side === '1P' ? -1 : 1);
             if (settingsRef.current.suddenEnabled) {
               actionsRef.current.updateWhiteCover(
                 { suddenPlus: settingsRef.current.suddenPlus + moveDownSteps },
@@ -592,8 +682,8 @@ export default function App() {
             }
           },
           onScratchScroll: (scaledDelta) => {
-            const sideSign = settingsRef.current.side === '1P' ? -1 : 1;
-            const scrollPx = scaledDelta * sideSign * 4.5;
+            if (showCalibrationModalRef.current) return;
+            const scrollPx = scaledDelta * (settingsRef.current.side === '1P' ? -1 : 1) * 4.5;
             if (showControllerModalRef.current) {
               const modal = document.querySelector('.modal-card');
               if (modal) modal.scrollTop += scrollPx;
@@ -604,21 +694,41 @@ export default function App() {
               if (home) home.scrollTop += scrollPx;
               return;
             }
-            if (controlSectionRef.current) {
-              controlSectionRef.current.scrollTop += scrollPx;
-            }
+            if (controlSectionRef.current) controlSectionRef.current.scrollTop += scrollPx;
           },
           onAdjustHiSpeed: (direction) => {
-            if (viewRef.current !== 'play') return;
-            actionsRef.current.adjustHiSpeedByStep(direction);
+            if (viewRef.current === 'play' && !showCalibrationModalRef.current) {
+              actionsRef.current.adjustHiSpeedByStep(direction);
+            }
           },
           onRerollChart: () => {
-            if (viewRef.current !== 'play') return;
-            setGenConfig((c) => ({ ...c, seed: randomSeed() }));
+            if (viewRef.current === 'play' && !showCalibrationModalRef.current) {
+              setGenConfig((c) => ({ ...c, seed: randomSeed() }));
+            }
           },
           onConnectionChange: (name) => setConnectedGamepad(name),
           onCaptureComplete: (target, index) =>
             actionsRef.current.handleCaptureComplete(target, index),
+          onLaneInput: (lane, kind, perfTimeMs, frameDeltaMs) => {
+            if (showCalibrationModalRef.current) {
+              if (kind === 'press') {
+                calibrationTapRef.current?.('gamepad', perfTimeMs, frameDeltaMs);
+              }
+              return;
+            }
+            if (viewRef.current === 'play' && engine.isPlaying()) {
+              const rawChartMs = getAudibleChartMs(perfTimeMs);
+              inputRecorderRef.current.record(
+                lane,
+                kind,
+                'gamepad',
+                perfTimeMs,
+                rawChartMs,
+                settingsRef.current.judgeOffsetMs,
+                frameDeltaMs
+              );
+            }
+          },
         });
       }
 
@@ -628,7 +738,6 @@ export default function App() {
         const rect = canvas.getBoundingClientRect();
         const targetW = Math.max(1, Math.floor(rect.width * dpr));
         const targetH = Math.max(1, Math.floor(rect.height * dpr));
-
         if (canvas.width !== targetW || canvas.height !== targetH) {
           canvas.width = targetW;
           canvas.height = targetH;
@@ -637,7 +746,7 @@ export default function App() {
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          let nowPlayMs = engine.getCurrentTimeMs();
+          let nowPlayMs = getAudibleChartMs(performance.now());
           const currentChart = chartRef.current;
           const lr = loopRangeRef.current;
           const hasLoop = lr.start !== null && lr.end !== null;
@@ -654,7 +763,7 @@ export default function App() {
               );
               const preRollMs = Math.min(1000, Math.round(settingsRef.current.startDelaySec * 1000));
               engine.start(currentChart.notes, loopStartMs, preRollMs, liveRateRef.current);
-              nowPlayMs = engine.getCurrentTimeMs();
+              nowPlayMs = getAudibleChartMs(performance.now());
             }
           } else if (
             !currentChart.config.infinite &&
@@ -665,7 +774,6 @@ export default function App() {
             setIsPlaying(false);
           }
 
-          const countdownMs = engine.getCountdownMs();
           const hud = renderPlayfield(
             ctx,
             rect.width,
@@ -675,7 +783,7 @@ export default function App() {
             liveHiSpeedRef.current,
             nowPlayMs,
             liveRateRef.current,
-            countdownMs,
+            engine.getCountdownMs(),
             controller?.activeLanes,
             suddenMediaRef.current,
             liftMediaRef.current
@@ -688,6 +796,7 @@ export default function App() {
               currentChart.totalMeasures - (hud.currentBeat - currentChart.leadInBeats) / 4;
             if (remainingMeasures < 8) {
               appendInfiniteMeasures(currentChart, 16, processorRef.current);
+              engine.setChartTiming(currentChart.bpmTimeline);
               engine.updateNotes(currentChart.notes);
               setInfiniteTick((t) => t + 1);
             }
@@ -736,7 +845,6 @@ export default function App() {
           }
         }
       }
-
       rafId = window.requestAnimationFrame(frame);
     };
 
@@ -747,21 +855,16 @@ export default function App() {
   useEffect(() => {
     if (!showControllerModal) return;
     const id = window.setInterval(() => {
-      if (controllerRef.current) {
-        setDebugSnapshot(controllerRef.current.getDebugSnapshot());
-      }
+      if (controllerRef.current) setDebugSnapshot(controllerRef.current.getDebugSnapshot());
     }, 80);
     return () => window.clearInterval(id);
   }, [showControllerModal]);
 
-  // キーボード入力 ＋ blur 時の全レーン解除（REV-03）＋ 非アクティブタブ時の自動一時停止（REV-29）
+  // キーボード入力（event.timeStamp精密記録）＋ blur 全レーン解除 ＋ 別タブ自動一時停止
   useEffect(() => {
     const releaseAllKeyboardLanes = () => {
-      for (let lane = 0; lane <= 7; lane++) {
-        controllerRef.current?.setKeyboardLane(lane, false);
-      }
+      for (let lane = 0; lane <= 7; lane++) controllerRef.current?.setKeyboardLane(lane, false);
     };
-
     const onVisibilityChange = () => {
       if (document.hidden) {
         releaseAllKeyboardLanes();
@@ -771,9 +874,8 @@ export default function App() {
         }
       }
     };
-
     const onKeyDown = (e: KeyboardEvent) => {
-      if (viewRef.current !== 'play') return;
+      if (viewRef.current !== 'play' || showCalibrationModalRef.current) return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLSelectElement ||
@@ -791,14 +893,42 @@ export default function App() {
         return;
       }
       const lane = KEYBOARD_LANE_MAP[e.code];
-      if (lane !== undefined) controllerRef.current?.setKeyboardLane(lane, true);
+      if (lane !== undefined) {
+        controllerRef.current?.setKeyboardLane(lane, true);
+        if (!e.repeat && audioRef.current?.isPlaying()) {
+          const perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
+          const rawChartMs = getAudibleChartMs(perfMs);
+          inputRecorderRef.current.record(
+            lane,
+            'press',
+            'keyboard',
+            perfMs,
+            rawChartMs,
+            settingsRef.current.judgeOffsetMs,
+            0
+          );
+        }
+      }
     };
-
     const onKeyUp = (e: KeyboardEvent) => {
       const lane = KEYBOARD_LANE_MAP[e.code];
-      if (lane !== undefined) controllerRef.current?.setKeyboardLane(lane, false);
+      if (lane !== undefined) {
+        controllerRef.current?.setKeyboardLane(lane, false);
+        if (viewRef.current === 'play' && !showCalibrationModalRef.current && audioRef.current?.isPlaying()) {
+          const perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
+          const rawChartMs = getAudibleChartMs(perfMs);
+          inputRecorderRef.current.record(
+            lane,
+            'release',
+            'keyboard',
+            perfMs,
+            rawChartMs,
+            settingsRef.current.judgeOffsetMs,
+            0
+          );
+        }
+      }
     };
-
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', releaseAllKeyboardLanes);
@@ -813,15 +943,14 @@ export default function App() {
 
   const handleReset = () => {
     audioRef.current?.reset();
+    inputRecorderRef.current.clear();
     setIsPlaying(false);
     setCurrentMeasure(0);
     lastStepUpBlockRef.current = 0;
-
     const baseRate = settingsRef.current.playbackRate;
     liveRateRef.current = baseRate;
     setLiveRate(baseRate);
     audioRef.current?.setPlaybackRate(baseRate);
-
     const effW = computeEffectiveWhite(settingsRef.current);
     const resetHs = computeHiSpeed(
       Math.max(1, Math.round(chartRef.current.referenceBpm * baseRate)),
@@ -836,6 +965,14 @@ export default function App() {
     audioRef.current?.pause();
     setIsPlaying(false);
     setView('home');
+  };
+
+  const handleOpenCalibration = () => {
+    if (audioRef.current?.isPlaying()) {
+      audioRef.current.pause();
+      setIsPlaying(false);
+    }
+    setShowCalibrationModal(true);
   };
 
   const handleLoadSavedChart = (item: SavedChartItem) => {
@@ -880,16 +1017,15 @@ export default function App() {
         setLoopStartMeasure(measureNumberOneBased);
         setLoopEndMeasure(null);
       } else {
-        const a = Math.min(loopStartMeasure, measureNumberOneBased);
-        const b = Math.max(loopStartMeasure, measureNumberOneBased);
-        setLoopStartMeasure(a);
-        setLoopEndMeasure(b);
+        setLoopStartMeasure(Math.min(loopStartMeasure, measureNumberOneBased));
+        setLoopEndMeasure(Math.max(loopStartMeasure, measureNumberOneBased));
       }
       return;
     }
-
-    const targetBeat = chart.leadInBeats + (measureNumberOneBased - 1) * 4;
-    const targetMs = beatToTimeMs(chart.bpmTimeline, targetBeat);
+    const targetMs = beatToTimeMs(
+      chart.bpmTimeline,
+      chart.leadInBeats + (measureNumberOneBased - 1) * 4
+    );
     audioRef.current?.seek(targetMs, chart.notes);
     setCurrentMeasure(measureNumberOneBased);
   };
@@ -914,10 +1050,10 @@ export default function App() {
     setGenConfig((prev) => {
       const exists = prev.mixModes.includes(mode);
       if (exists && prev.mixModes.length <= 1) return prev;
-      const nextModes = exists
-        ? prev.mixModes.filter((m) => m !== mode)
-        : [...prev.mixModes, mode];
-      return { ...prev, mixModes: nextModes };
+      return {
+        ...prev,
+        mixModes: exists ? prev.mixModes.filter((m) => m !== mode) : [...prev.mixModes, mode],
+      };
     });
   };
 
@@ -927,19 +1063,15 @@ export default function App() {
     const startW = settings.laneWidth;
     const dir = settings.side === '1P' ? 1 : -1;
     setIsResizing(true);
-
     const onMove = (ev: PointerEvent) => {
-      const delta = (ev.clientX - startX) * dir;
-      const nextW = Math.max(220, Math.min(640, Math.round(startW + delta)));
+      const nextW = Math.max(220, Math.min(640, Math.round(startW + (ev.clientX - startX) * dir)));
       setSettings((s) => ({ ...s, laneWidth: nextW }));
     };
-
     const onUp = () => {
       setIsResizing(false);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
-
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
   };
@@ -950,7 +1082,6 @@ export default function App() {
     if (!file || !audioRef.current) return;
     setAudioError(null);
     try {
-      // デコード成功を確認してから IndexedDB へ永続保存する
       await audioRef.current.loadCustomSound(kind, file);
       await saveCustomSoundFile(kind, file);
       if (kind === 'key') {
@@ -1067,7 +1198,6 @@ export default function App() {
   const displayedStats = genConfig.infinite
     ? chart.measureStats.slice(Math.max(0, chart.measureStats.length - 64))
     : chart.measureStats;
-
   const actualDensity = useMemo(
     () =>
       computeActualDensityStats(
@@ -1095,14 +1225,12 @@ export default function App() {
   const maxChartBpm = bpmValues.length > 0 ? Math.max(...bpmValues) : genConfig.bpm;
   const bpmPoints = displayedStats
     .map((stat, idx) => {
-      const x =
-        displayedStats.length <= 1 ? 50 : ((idx + 0.5) / displayedStats.length) * 100;
+      const x = displayedStats.length <= 1 ? 50 : ((idx + 0.5) / displayedStats.length) * 100;
       const ratio =
         maxChartBpm === minChartBpm
           ? 0.5
           : (stat.bpm - minChartBpm) / (maxChartBpm - minChartBpm);
-      const y = 88 - ratio * 74;
-      return `${x.toFixed(2)},${y.toFixed(2)}`;
+      return `${x.toFixed(2)},${(88 - ratio * 74).toFixed(2)}`;
     })
     .join(' ');
 
@@ -1116,16 +1244,14 @@ export default function App() {
             </button>
           )}
           <span>IIDX Shadow Trainer</span>
-          <span className="badge">Phase 1.1 (A1 Ready)</span>
+          <span className="badge">Phase 2-1</span>
         </div>
-
         <div className="topbar-actions">
           {view === 'play' ? (
             <>
               <button
                 className={`btn ${isTheaterActive ? 'btn-primary' : ''}`}
                 onClick={() => setSettings((s) => ({ ...s, theaterMode: !s.theaterMode }))}
-                title="右側パネルを隠してレーンに100%集中する（Escで解除）"
               >
                 {isTheaterActive ? '集中モード解除' : '集中モード'}
               </button>
@@ -1136,6 +1262,9 @@ export default function App() {
                 }
               >
                 サイド: {settings.side}
+              </button>
+              <button className="btn" onClick={handleOpenCalibration}>
+                オフセット校正
               </button>
               <button className="btn" onClick={() => setShowControllerModal(true)}>
                 フェニワン設定
@@ -1253,18 +1382,9 @@ export default function App() {
                   </span>
                 </h2>
                 <div className="legend">
-                  <span>
-                    <i className="legend-dot" style={{ background: '#f1f5f9' }} />
-                    通常
-                  </span>
-                  <span>
-                    <i className="legend-dot" style={{ background: '#3b82f6' }} />
-                    CN
-                  </span>
-                  <span>
-                    <i className="legend-dot" style={{ background: '#ef4444' }} />
-                    皿
-                  </span>
+                  <span><i className="legend-dot" style={{ background: '#f1f5f9' }} />通常</span>
+                  <span><i className="legend-dot" style={{ background: '#3b82f6' }} />CN</span>
+                  <span><i className="legend-dot" style={{ background: '#ef4444' }} />皿</span>
                   <span style={{ color: '#4ade80' }}>
                     ━ BPM ({Math.round(minChartBpm * liveRate)}
                     {maxChartBpm !== minChartBpm ? `–${Math.round(maxChartBpm * liveRate)}` : ''})
@@ -1285,7 +1405,6 @@ export default function App() {
                         (loopEndMeasure !== null
                           ? stat.measure >= loopStartMeasure && stat.measure <= loopEndMeasure
                           : stat.measure === loopStartMeasure);
-
                       return (
                         <div
                           key={stat.measure}
@@ -1295,25 +1414,15 @@ export default function App() {
                           title={`#${stat.measure}小節 [${MIXABLE_MODE_LABELS[stat.mode]} / BPM${stat.bpm}]: 計${stat.total} (通常${stat.normal} / CN${stat.cn} / 皿${stat.scratch})`}
                           onClick={() => handleBarClick(stat.measure)}
                         >
-                          {scratchPct > 0 && (
-                            <div className="hist-seg scratch" style={{ height: `${scratchPct}%` }} />
-                          )}
-                          {cnPct > 0 && (
-                            <div className="hist-seg cn" style={{ height: `${cnPct}%` }} />
-                          )}
-                          {normalPct > 0 && (
-                            <div className="hist-seg normal" style={{ height: `${normalPct}%` }} />
-                          )}
+                          {scratchPct > 0 && <div className="hist-seg scratch" style={{ height: `${scratchPct}%` }} />}
+                          {cnPct > 0 && <div className="hist-seg cn" style={{ height: `${cnPct}%` }} />}
+                          {normalPct > 0 && <div className="hist-seg normal" style={{ height: `${normalPct}%` }} />}
                         </div>
                       );
                     })}
                   </div>
                   {displayedStats.length > 0 && (
-                    <svg
-                      className="bpm-overlay"
-                      viewBox="0 0 100 100"
-                      preserveAspectRatio="none"
-                    >
+                    <svg className="bpm-overlay" viewBox="0 0 100 100" preserveAspectRatio="none">
                       <polyline
                         fill="none"
                         stroke="#4ade80"
@@ -1384,7 +1493,7 @@ export default function App() {
                 className={`panel-tab ${activeTab === 'sound' ? 'active' : ''}`}
                 onClick={() => setActiveTab('sound')}
               >
-                3. サウンド
+                3. サウンド・校正
               </button>
               <button
                 className={`panel-tab ${activeTab === 'share' ? 'active' : ''}`}
@@ -1493,14 +1602,15 @@ export default function App() {
                           setSettings((s) => ({
                             ...s,
                             placement: opt.id,
-                            placementSeed:
-                              opt.id === 'random' ||
-                              opt.id === 'r-random' ||
-                              opt.id === 's-random' ||
-                              opt.id === 'h-random' ||
-                              opt.id === 's-random-pure'
-                                ? randomSeed()
-                                : s.placementSeed,
+                            placementSeed: [
+                              'random',
+                              'r-random',
+                              's-random',
+                              'h-random',
+                              's-random-pure',
+                            ].includes(opt.id)
+                              ? randomSeed()
+                              : s.placementSeed,
                           }))
                         }
                       >
@@ -2056,7 +2166,6 @@ export default function App() {
                     <h2 className="panel-title">緑数字・白数字・HS・再生倍率・集中モード</h2>
                     <span className="panel-sub">FHS OFF→ON で現在緑数字({liveGreen})固定</span>
                   </div>
-
                   <div className="inline-row" style={{ marginBottom: 12 }}>
                     <label className="toggle-chip">
                       <input
@@ -2110,7 +2219,6 @@ export default function App() {
                         onChange={(e) => handleTargetGreenChange(Number(e.target.value))}
                       />
                     </div>
-
                     <div className="field">
                       <div className="field-head">
                         <span>再生倍率（{RATE_MIN.toFixed(2)}x〜{RATE_MAX.toFixed(2)}x）</span>
@@ -2135,7 +2243,6 @@ export default function App() {
                         }
                       />
                     </div>
-
                     <div className="field">
                       <div className="field-head">
                         <label className="toggle-chip">
@@ -2167,7 +2274,6 @@ export default function App() {
                         }
                       />
                     </div>
-
                     <div className="field">
                       <div className="field-head">
                         <span>LIFT</span>
@@ -2188,7 +2294,6 @@ export default function App() {
                         onChange={(e) => updateWhiteCover({ lift: Number(e.target.value) }, true)}
                       />
                     </div>
-
                     <div className="field">
                       <div className="field-head">
                         <span>キービームの長さ</span>
@@ -2212,7 +2317,6 @@ export default function App() {
                         }
                       />
                     </div>
-
                     <div className="field">
                       <div className="field-head">
                         <span>スタート準備時間（ワンテンポ）</span>
@@ -2279,7 +2383,6 @@ export default function App() {
                   <div className="panel-header">
                     <h2 className="panel-title">運指矯正・難所緩和・生成詳細パラメータ</h2>
                   </div>
-
                   <div
                     className="sub-options"
                     style={{ marginTop: 0, paddingTop: 0, borderTop: 'none', marginBottom: 12 }}
@@ -2302,7 +2405,6 @@ export default function App() {
                       </button>
                     ))}
                   </div>
-
                   <div className="controls-grid">
                     <div className="field">
                       <div className="field-head">
@@ -2340,7 +2442,6 @@ export default function App() {
                         }
                       />
                     </div>
-
                     <div className="field">
                       <div className="field-head">
                         <span>S乱ガード（縦連最小間隔）</span>
@@ -2364,7 +2465,6 @@ export default function App() {
                         }
                       />
                     </div>
-
                     <div className="field">
                       <div className="field-head">
                         <span>スクラッチ混入率</span>
@@ -2393,7 +2493,6 @@ export default function App() {
                         }
                       />
                     </div>
-
                     <div className="field">
                       <div className="field-head">
                         <label className="toggle-chip">
@@ -2414,10 +2513,7 @@ export default function App() {
                           unit="%"
                           disabled={!genConfig.cnEnabled}
                           onChange={(v) =>
-                            setGenConfig((c) => ({
-                              ...c,
-                              cnRate: Number((v / 100).toFixed(2)),
-                            }))
+                            setGenConfig((c) => ({ ...c, cnRate: Number((v / 100).toFixed(2)) }))
                           }
                         />
                       </div>
@@ -2439,173 +2535,365 @@ export default function App() {
             )}
 
             {activeTab === 'sound' && (
-              <div className="panel">
-                <div className="panel-header">
-                  <h2 className="panel-title">サウンド設定（カスタム音源はブラウザへ永続保存）</h2>
-                </div>
-
-                <div className="sound-row">
-                  <label className="toggle-chip">
-                    <input
-                      type="checkbox"
-                      checked={settings.keySoundEnabled}
-                      onChange={(e) =>
-                        setSettings((s) => ({ ...s, keySoundEnabled: e.target.checked }))
-                      }
-                    />
-                    ノーツ音
-                  </label>
-                  <div className="inline-row">
-                    <select
-                      className="select-input"
-                      value={settings.keySoundPreset}
-                      onChange={(e) =>
-                        setSettings((s) => ({
-                          ...s,
-                          keySoundPreset: e.target.value as KeySoundPreset,
-                        }))
-                      }
-                    >
-                      <option value="light-click">軽めクリック</option>
-                      <option value="crisp-clap">ハンドクラップ</option>
-                      <option value="wood-tick">木音ティック</option>
-                      {customKeyFileName && (
-                        <option value="custom">カスタム: {customKeyFileName}</option>
-                      )}
-                    </select>
-                    <label className="btn btn-sm file-btn">
-                      読込
-                      <input
-                        type="file"
-                        accept="audio/*"
-                        onChange={(e) => void handleImportAudio('key', e)}
-                      />
-                    </label>
-                    <button
-                      className="btn btn-sm"
-                      onClick={() => audioRef.current?.playPreview('key')}
-                    >
-                      試聴
-                    </button>
-                    {customKeyFileName && (
-                      <button
-                        className="btn btn-sm btn-danger"
-                        onClick={() => void handleDeleteCustomAudio('key')}
-                      >
-                        削除
-                      </button>
-                    )}
+              <div className="home-stack">
+                <div className="panel">
+                  <div className="panel-header">
+                    <h2 className="panel-title">サウンド設定（カスタム音源はブラウザへ永続保存）</h2>
                   </div>
-                </div>
-
-                <div className="sound-row">
-                  <label className="toggle-chip">
-                    <input
-                      type="checkbox"
-                      checked={settings.scratchSoundEnabled}
-                      onChange={(e) =>
-                        setSettings((s) => ({ ...s, scratchSoundEnabled: e.target.checked }))
-                      }
-                    />
-                    皿音
-                  </label>
-                  <div className="inline-row">
-                    <select
-                      className="select-input"
-                      value={settings.scratchSoundPreset}
-                      onChange={(e) =>
-                        setSettings((s) => ({
-                          ...s,
-                          scratchSoundPreset: e.target.value as ScratchSoundPreset,
-                        }))
-                      }
-                    >
-                      <option value="deep-perc">低めパーカッション</option>
-                      <option value="vinyl-zip">スクラッチ風ジップ</option>
-                      <option value="low-thud">低音アタック</option>
-                      {customScratchFileName && (
-                        <option value="custom">カスタム: {customScratchFileName}</option>
-                      )}
-                    </select>
-                    <label className="btn btn-sm file-btn">
-                      読込
+                  <div className="sound-row">
+                    <label className="toggle-chip">
                       <input
-                        type="file"
-                        accept="audio/*"
-                        onChange={(e) => void handleImportAudio('scratch', e)}
+                        type="checkbox"
+                        checked={settings.keySoundEnabled}
+                        onChange={(e) =>
+                          setSettings((s) => ({ ...s, keySoundEnabled: e.target.checked }))
+                        }
                       />
+                      ノーツ音
                     </label>
-                    <button
-                      className="btn btn-sm"
-                      onClick={() => audioRef.current?.playPreview('scratch')}
-                    >
-                      試聴
-                    </button>
-                    {customScratchFileName && (
-                      <button
-                        className="btn btn-sm btn-danger"
-                        onClick={() => void handleDeleteCustomAudio('scratch')}
-                      >
-                        削除
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {audioError && <div className="error-text">{audioError}</div>}
-
-                <div className="controls-grid" style={{ marginTop: 12 }}>
-                  <div className="field">
-                    <div className="field-head">
-                      <span>全体音量</span>
-                      <InlineNumberInput
-                        value={Math.round(settings.handclapVolume * 100)}
-                        min={0}
-                        max={100}
-                        step={5}
-                        unit="%"
-                        onChange={(v) =>
+                    <div className="inline-row">
+                      <select
+                        className="select-input"
+                        value={settings.keySoundPreset}
+                        onChange={(e) =>
                           setSettings((s) => ({
                             ...s,
-                            handclapVolume: Number((v / 100).toFixed(2)),
+                            keySoundPreset: e.target.value as KeySoundPreset,
+                          }))
+                        }
+                      >
+                        <option value="light-click">軽めクリック</option>
+                        <option value="crisp-clap">ハンドクラップ</option>
+                        <option value="wood-tick">木音ティック</option>
+                        {customKeyFileName && (
+                          <option value="custom">カスタム: {customKeyFileName}</option>
+                        )}
+                      </select>
+                      <label className="btn btn-sm file-btn">
+                        読込
+                        <input
+                          type="file"
+                          accept="audio/*"
+                          onChange={(e) => void handleImportAudio('key', e)}
+                        />
+                      </label>
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => audioRef.current?.playPreview('key')}
+                      >
+                        試聴
+                      </button>
+                      {customKeyFileName && (
+                        <button
+                          className="btn btn-sm btn-danger"
+                          onClick={() => void handleDeleteCustomAudio('key')}
+                        >
+                          削除
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="sound-row">
+                    <label className="toggle-chip">
+                      <input
+                        type="checkbox"
+                        checked={settings.scratchSoundEnabled}
+                        onChange={(e) =>
+                          setSettings((s) => ({ ...s, scratchSoundEnabled: e.target.checked }))
+                        }
+                      />
+                      皿音
+                    </label>
+                    <div className="inline-row">
+                      <select
+                        className="select-input"
+                        value={settings.scratchSoundPreset}
+                        onChange={(e) =>
+                          setSettings((s) => ({
+                            ...s,
+                            scratchSoundPreset: e.target.value as ScratchSoundPreset,
+                          }))
+                        }
+                      >
+                        <option value="deep-perc">低めパーカッション</option>
+                        <option value="vinyl-zip">スクラッチ風ジップ</option>
+                        <option value="low-thud">低音アタック</option>
+                        {customScratchFileName && (
+                          <option value="custom">カスタム: {customScratchFileName}</option>
+                        )}
+                      </select>
+                      <label className="btn btn-sm file-btn">
+                        読込
+                        <input
+                          type="file"
+                          accept="audio/*"
+                          onChange={(e) => void handleImportAudio('scratch', e)}
+                        />
+                      </label>
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => audioRef.current?.playPreview('scratch')}
+                      >
+                        試聴
+                      </button>
+                      {customScratchFileName && (
+                        <button
+                          className="btn btn-sm btn-danger"
+                          onClick={() => void handleDeleteCustomAudio('scratch')}
+                        >
+                          削除
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {audioError && <div className="error-text">{audioError}</div>}
+
+                  <div className="controls-grid" style={{ marginTop: 12 }}>
+                    <div className="field">
+                      <div className="field-head">
+                        <span>全体音量</span>
+                        <InlineNumberInput
+                          value={Math.round(settings.handclapVolume * 100)}
+                          min={0}
+                          max={100}
+                          step={5}
+                          unit="%"
+                          onChange={(v) =>
+                            setSettings((s) => ({
+                              ...s,
+                              handclapVolume: Number((v / 100).toFixed(2)),
+                            }))
+                          }
+                        />
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={settings.handclapVolume}
+                        onChange={(e) =>
+                          setSettings((s) => ({ ...s, handclapVolume: Number(e.target.value) }))
+                        }
+                      />
+                    </div>
+                    <div className="field">
+                      <div className="field-head">
+                        <span>音声オフセット補正（再生音ズレ）</span>
+                        <InlineNumberInput
+                          value={settings.audioOffsetMs}
+                          min={-100}
+                          max={100}
+                          step={1}
+                          unit="ms"
+                          onChange={(v) => setSettings((s) => ({ ...s, audioOffsetMs: v }))}
+                        />
+                      </div>
+                      <input
+                        type="range"
+                        min={-100}
+                        max={100}
+                        step={1}
+                        value={settings.audioOffsetMs}
+                        onChange={(e) =>
+                          setSettings((s) => ({ ...s, audioOffsetMs: Number(e.target.value) }))
+                        }
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Phase 2-1: 拍ガイド音（メトロノーム） */}
+                <div className="panel">
+                  <div className="panel-header">
+                    <h2 className="panel-title">拍ガイド音（メトロノーム・ソフラン/倍率追従）</h2>
+                    <label className="toggle-chip">
+                      <input
+                        type="checkbox"
+                        checked={settings.metronomeEnabled}
+                        onChange={(e) =>
+                          setSettings((s) => ({ ...s, metronomeEnabled: e.target.checked }))
+                        }
+                      />
+                      拍ガイド ON
+                    </label>
+                  </div>
+                  <div className="controls-grid">
+                    <div className="field">
+                      <div className="field-head">
+                        <span>4分 表拍（小節頭アクセント付）</span>
+                        <InlineNumberInput
+                          value={Math.round(settings.metronomeQuarterVolume * 100)}
+                          min={0}
+                          max={100}
+                          step={5}
+                          unit="%"
+                          disabled={!settings.metronomeEnabled}
+                          onChange={(v) =>
+                            setSettings((s) => ({
+                              ...s,
+                              metronomeQuarterVolume: Number((v / 100).toFixed(2)),
+                            }))
+                          }
+                        />
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        disabled={!settings.metronomeEnabled}
+                        value={settings.metronomeQuarterVolume}
+                        onChange={(e) =>
+                          setSettings((s) => ({
+                            ...s,
+                            metronomeQuarterVolume: Number(e.target.value),
                           }))
                         }
                       />
                     </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={settings.handclapVolume}
-                      onChange={(e) =>
-                        setSettings((s) => ({ ...s, handclapVolume: Number(e.target.value) }))
-                      }
-                    />
+                    <div className="field">
+                      <div className="field-head">
+                        <span>8分 裏拍（表と表の間）</span>
+                        <InlineNumberInput
+                          value={Math.round(settings.metronomeEighthVolume * 100)}
+                          min={0}
+                          max={100}
+                          step={5}
+                          unit="%"
+                          disabled={!settings.metronomeEnabled}
+                          onChange={(v) =>
+                            setSettings((s) => ({
+                              ...s,
+                              metronomeEighthVolume: Number((v / 100).toFixed(2)),
+                            }))
+                          }
+                        />
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        disabled={!settings.metronomeEnabled}
+                        value={settings.metronomeEighthVolume}
+                        onChange={(e) =>
+                          setSettings((s) => ({
+                            ...s,
+                            metronomeEighthVolume: Number(e.target.value),
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="field" style={{ gridColumn: '1 / -1' }}>
+                      <div className="field-head">
+                        <span>16分 裏拍（細かいガイド音）</span>
+                        <InlineNumberInput
+                          value={Math.round(settings.metronomeOffbeatVolume * 100)}
+                          min={0}
+                          max={100}
+                          step={5}
+                          unit="%"
+                          disabled={!settings.metronomeEnabled}
+                          onChange={(v) =>
+                            setSettings((s) => ({
+                              ...s,
+                              metronomeOffbeatVolume: Number((v / 100).toFixed(2)),
+                            }))
+                          }
+                        />
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        disabled={!settings.metronomeEnabled}
+                        value={settings.metronomeOffbeatVolume}
+                        onChange={(e) =>
+                          setSettings((s) => ({
+                            ...s,
+                            metronomeOffbeatVolume: Number(e.target.value),
+                          }))
+                        }
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Phase 2-1: 出力遅延補正・判定オフセット・環境診断 */}
+                <div className="panel">
+                  <div className="panel-header">
+                    <h2 className="panel-title">同期・出力遅延補正 ＆ オフセット校正</h2>
+                    <button className="btn btn-sm btn-primary" onClick={handleOpenCalibration}>
+                      オフセット校正ウィザードを開く
+                    </button>
+                  </div>
+
+                  <div className="inline-row" style={{ marginBottom: 10 }}>
+                    <label className="toggle-chip">
+                      <input
+                        type="checkbox"
+                        checked={settings.autoLatencyCompensation}
+                        onChange={(e) =>
+                          setSettings((s) => ({
+                            ...s,
+                            autoLatencyCompensation: e.target.checked,
+                          }))
+                        }
+                      />
+                      音声出力遅延の自動補正（ClockMap / getOutputTimestamp）
+                    </label>
                   </div>
 
                   <div className="field">
                     <div className="field-head">
-                      <span>音声オフセット補正</span>
+                      <span>判定オフセット（打鍵タイミング補正：＋遅め / −早め）</span>
                       <InlineNumberInput
-                        value={settings.audioOffsetMs}
-                        min={-100}
-                        max={100}
+                        value={settings.judgeOffsetMs}
+                        min={JUDGE_OFFSET_MIN}
+                        max={JUDGE_OFFSET_MAX}
                         step={1}
                         unit="ms"
-                        onChange={(v) => setSettings((s) => ({ ...s, audioOffsetMs: v }))}
+                        onChange={(v) => setSettings((s) => ({ ...s, judgeOffsetMs: v }))}
                       />
                     </div>
                     <input
                       type="range"
-                      min={-100}
-                      max={100}
+                      min={JUDGE_OFFSET_MIN}
+                      max={JUDGE_OFFSET_MAX}
                       step={1}
-                      value={settings.audioOffsetMs}
+                      value={settings.judgeOffsetMs}
                       onChange={(e) =>
-                        setSettings((s) => ({ ...s, audioOffsetMs: Number(e.target.value) }))
+                        setSettings((s) => ({ ...s, judgeOffsetMs: Number(e.target.value) }))
                       }
                     />
+                  </div>
+
+                  <div className="diag-box">
+                    <div>
+                      <span className="panel-sub">同期クロック状態：</span>
+                      <span className="mono-accent">
+                        {timingDiagnostics.clockMode === 'outputTimestamp'
+                          ? `getOutputTimestamp 稼働中（推定遅延 ${timingDiagnostics.outputLatencyMs.toFixed(1)} ms）`
+                          : timingDiagnostics.clockMode === 'latencyFallback'
+                            ? `outputLatency フォールバック（推定遅延 ${timingDiagnostics.outputLatencyMs.toFixed(1)} ms）`
+                            : '再生開始後に自動計測されます'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="panel-sub">表示更新・入力記録：</span>
+                      <span className="mono-accent">
+                        約 {timingDiagnostics.estimatedHz} Hz（{timingDiagnostics.medianFrameMs.toFixed(1)} ms/frame） ／ 記録打鍵 {timingDiagnostics.recordedPressCount} 回
+                      </span>
+                    </div>
+                    {timingDiagnostics.isLowRefreshWarning && (
+                      <div className="status-wait">
+                        ※ 60Hz帯環境では Gamepad API の入力取得間隔が約 16.7ms（PGREAT判定幅と同程度）に量子化されます。可能であれば 120Hz 以上のモニター表示を推奨します。
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -2616,7 +2904,8 @@ export default function App() {
                 <div className="panel-header">
                   <h2 className="panel-title">現在の譜面を保存・共有コード（IIDX2-...）発行</h2>
                   <span className="panel-sub">
-                    Seed {genConfig.seed} / 配置({activePlacementInfo?.label})・{settings.playbackRate.toFixed(2)}x 同梱
+                    Seed {genConfig.seed} / 配置({activePlacementInfo?.label})・
+                    {settings.playbackRate.toFixed(2)}x 同梱
                   </span>
                 </div>
                 <div className="share-box" style={{ marginTop: 0 }}>
@@ -2679,28 +2968,18 @@ export default function App() {
           >
             ボタン設定 / 調整
           </button>
+          <span className="panel-sub" style={{ marginLeft: 8 }}>
+            約{timingDiagnostics.estimatedHz}Hz / 判定補正{' '}
+            {settings.judgeOffsetMs >= 0 ? `+${settings.judgeOffsetMs}` : settings.judgeOffsetMs}ms
+          </span>
         </div>
-
         <div className="shortcut-chips">
-          <span>
-            <span className="kbd">停止中+皿</span>設定スクロール
-          </span>
-          <span>
-            <span className="kbd">E1連打</span>SUD+切替(FHS再同期)
-          </span>
-          <span>
-            <span className="kbd">E1+皿</span>皿チョン / 高さ
-          </span>
-          <span>
-            <span className="kbd">E1+黒/白鍵</span>HS ±
-            {(settings.fhs ? settings.hsStep : 0.25).toFixed(2)}
-          </span>
-          <span>
-            <span className="kbd">E1/E4+E2</span>FHS切替(緑数字固定)
-          </span>
-          <span>
-            <span className="kbd">E3</span>再生/停止
-          </span>
+          <span><span className="kbd">停止中+皿</span>設定スクロール</span>
+          <span><span className="kbd">E1連打</span>SUD+切替(FHS再同期)</span>
+          <span><span className="kbd">E1+皿</span>皿チョン / 高さ</span>
+          <span><span className="kbd">E1+黒/白鍵</span>HS ±{(settings.fhs ? settings.hsStep : 0.25).toFixed(2)}</span>
+          <span><span className="kbd">E1/E4+E2</span>FHS切替(緑数字固定)</span>
+          <span><span className="kbd">E3</span>再生/停止</span>
         </div>
       </footer>
 
@@ -2729,6 +3008,22 @@ export default function App() {
             controllerRef.current?.startCapture(null);
             setShowControllerModal(false);
           }}
+        />
+      )}
+
+      {showCalibrationModal && audioRef.current && (
+        <CalibrationModal
+          audioEngine={audioRef.current}
+          currentJudgeOffsetMs={settings.judgeOffsetMs}
+          diagnostics={timingDiagnostics}
+          tapHandlerRef={calibrationTapRef}
+          onApplyOffset={(nextOffsetMs) =>
+            setSettings((s) => ({
+              ...s,
+              judgeOffsetMs: Math.max(JUDGE_OFFSET_MIN, Math.min(JUDGE_OFFSET_MAX, nextOffsetMs)),
+            }))
+          }
+          onClose={() => setShowCalibrationModal(false)}
         />
       )}
     </div>

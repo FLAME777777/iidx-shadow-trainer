@@ -1,15 +1,21 @@
+import { beatToTimeMs, timeMsToBeatAndBpm } from './generator';
 import { MAX_AUDIO_FILE_BYTES, RATE_MAX, RATE_MIN } from './limits';
-import type { ChartNote, KeySoundPreset, ScratchSoundPreset } from './types';
+import type { BpmSegment, ChartNote, KeySoundPreset, ScratchSoundPreset } from './types';
+
+type MetronomeToneKind = 'accent' | 'quarter' | 'eighth' | 'offbeat';
 
 export class HandclapEngine {
   private ctx: AudioContext | null = null;
   private keyPresets = new Map<KeySoundPreset, AudioBuffer>();
   private scratchPresets = new Map<ScratchSoundPreset, AudioBuffer>();
+  private metroBuffers = new Map<MetronomeToneKind, AudioBuffer>();
   private timerId: number | null = null;
   private scheduledNodes = new Set<AudioBufferSourceNode>();
 
   private notes: ChartNote[] = [];
+  private bpmTimeline: BpmSegment[] = [];
   private nextIndex = 0;
+  private nextGuideSubBeat = 0; // 0.25拍（16分）単位の整数インデックス
   private anchorCtxTime = 0;
   private anchorChartTimeMs = 0;
   private targetStartMs = 0;
@@ -28,7 +34,13 @@ export class HandclapEngine {
   private volume = 0.75;
   private offsetMs = 0;
 
-  private ensureContext(): AudioContext {
+  // 拍ガイド音（メトロノーム）
+  private metronomeEnabled = false;
+  private metronomeQuarterVolume = 0.7;
+  private metronomeEighthVolume = 0.0;
+  private metronomeOffbeatVolume = 0.0;
+
+  public ensureAudioContext(): AudioContext {
     if (!this.ctx) {
       this.ctx = new AudioContext();
       this.keyPresets.set('light-click', this.buildLightClick(this.ctx));
@@ -38,11 +50,42 @@ export class HandclapEngine {
       this.scratchPresets.set('deep-perc', this.buildDeepPerc(this.ctx));
       this.scratchPresets.set('vinyl-zip', this.buildVinylZip(this.ctx));
       this.scratchPresets.set('low-thud', this.buildLowThud(this.ctx));
+
+      this.metroBuffers.set('accent', this.buildMetroTone(this.ctx, 1620, 0.036, 150, 0.78));
+      this.metroBuffers.set('quarter', this.buildMetroTone(this.ctx, 1080, 0.032, 165, 0.65));
+      this.metroBuffers.set('eighth', this.buildMetroTone(this.ctx, 780, 0.028, 185, 0.55));
+      this.metroBuffers.set('offbeat', this.buildMetroTone(this.ctx, 1980, 0.02, 240, 0.42));
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
     return this.ctx;
+  }
+
+  public getAudioContext(): AudioContext | null {
+    return this.ctx;
+  }
+
+  private buildMetroTone(
+    ctx: AudioContext,
+    freqHz: number,
+    durationSec: number,
+    decay: number,
+    gainScale: number
+  ): AudioBuffer {
+    const sr = ctx.sampleRate;
+    const length = Math.floor(sr * durationSec);
+    const buffer = ctx.createBuffer(1, length, sr);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      const t = i / sr;
+      const sig =
+        Math.sin(2 * Math.PI * freqHz * t) * 0.78 +
+        Math.sin(2 * Math.PI * freqHz * 2 * t) * 0.22;
+      const attack = Math.min(1, t / 0.0015);
+      data[i] = Math.max(-0.95, Math.min(0.95, sig * attack * Math.exp(-t * decay) * gainScale));
+    }
+    return buffer;
   }
 
   private buildLightClick(ctx: AudioContext): AudioBuffer {
@@ -160,7 +203,7 @@ export class HandclapEngine {
     if (arrayBuffer.byteLength > MAX_AUDIO_FILE_BYTES) {
       throw new Error('音声ファイルは5MB以下にしてください。');
     }
-    const ctx = this.ensureContext();
+    const ctx = this.ensureAudioContext();
     const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
     if (kind === 'key') {
       this.keyPresets.set('custom', decoded);
@@ -200,7 +243,7 @@ export class HandclapEngine {
   }
 
   public playPreview(kind: 'key' | 'scratch'): void {
-    const ctx = this.ensureContext();
+    const ctx = this.ensureAudioContext();
     const buf = this.resolveBuffer(kind);
     if (!buf) return;
     const src = ctx.createBufferSource();
@@ -210,6 +253,20 @@ export class HandclapEngine {
     src.connect(gain);
     gain.connect(ctx.destination);
     src.start(ctx.currentTime);
+  }
+
+  public scheduleCalibrationClick(atCtxSec: number, accent: boolean): AudioBufferSourceNode | null {
+    const ctx = this.ensureAudioContext();
+    const buf = this.metroBuffers.get(accent ? 'accent' : 'quarter');
+    if (!buf) return null;
+    const src = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    src.buffer = buf;
+    gain.gain.value = Math.max(0.35, this.volume * 0.9);
+    src.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(Math.max(ctx.currentTime, atCtxSec));
+    return src;
   }
 
   public updateAudioConfig(
@@ -228,6 +285,27 @@ export class HandclapEngine {
     this.offsetMs = offsetMs;
   }
 
+  public updateMetronomeConfig(
+    enabled: boolean,
+    quarterVolume: number,
+    eighthVolume: number,
+    offbeatVolume: number
+  ): void {
+    const wasEnabled = this.metronomeEnabled;
+    this.metronomeEnabled = enabled;
+    this.metronomeQuarterVolume = Math.max(0, Math.min(1, quarterVolume));
+    this.metronomeEighthVolume = Math.max(0, Math.min(1, eighthVolume));
+    this.metronomeOffbeatVolume = Math.max(0, Math.min(1, offbeatVolume));
+
+    if (!wasEnabled && enabled && this.playing && this.ctx) {
+      this.rewindGuideTo(this.getCurrentTimeMs());
+    }
+  }
+
+  public setChartTiming(bpmTimeline: BpmSegment[]): void {
+    this.bpmTimeline = bpmTimeline;
+  }
+
   public setPlaybackRate(rate: number): void {
     const safeRate = Math.max(RATE_MIN, Math.min(RATE_MAX, Number(rate.toFixed(2))));
     if (Math.abs(safeRate - this.playbackRate) < 0.001) return;
@@ -241,6 +319,7 @@ export class HandclapEngine {
       this.lastKeyTriggerSec = -1;
       this.lastScratchTriggerSec = -1;
       this.rewindIndexTo(Math.max(this.targetStartMs, nowChartMs));
+      this.rewindGuideTo(Math.max(this.targetStartMs, nowChartMs));
       this.scheduleAhead();
     } else {
       this.playbackRate = safeRate;
@@ -256,7 +335,7 @@ export class HandclapEngine {
   }
 
   public start(notes: ChartNote[], startFromMs: number, preRollMs = 0, rate?: number): void {
-    const ctx = this.ensureContext();
+    const ctx = this.ensureAudioContext();
     this.stopSchedulerAndNodes();
 
     if (rate !== undefined) {
@@ -273,6 +352,7 @@ export class HandclapEngine {
     this.playing = true;
 
     this.rewindIndexTo(this.targetStartMs);
+    this.rewindGuideTo(this.targetStartMs);
     this.scheduleAhead();
     this.timerId = window.setInterval(() => this.scheduleAhead(), 20);
   }
@@ -294,6 +374,7 @@ export class HandclapEngine {
     this.pausedTimeMs = 0;
     this.anchorChartTimeMs = 0;
     this.nextIndex = 0;
+    this.nextGuideSubBeat = 0;
     this.lastKeyTriggerSec = -1;
     this.lastScratchTriggerSec = -1;
     this.stopSchedulerAndNodes();
@@ -313,10 +394,15 @@ export class HandclapEngine {
     return this.playing;
   }
 
+  public chartMsAtCtxSec(ctxSec: number): number {
+    if (!this.playing || !this.ctx) return this.pausedTimeMs;
+    const elapsedSec = ctxSec - this.anchorCtxTime;
+    return this.anchorChartTimeMs + elapsedSec * 1000 * this.playbackRate;
+  }
+
   public getCurrentTimeMs(): number {
     if (!this.playing || !this.ctx) return this.pausedTimeMs;
-    const elapsedSec = this.ctx.currentTime - this.anchorCtxTime;
-    return this.anchorChartTimeMs + elapsedSec * 1000 * this.playbackRate;
+    return this.chartMsAtCtxSec(this.ctx.currentTime);
   }
 
   public getCountdownMs(): number {
@@ -333,6 +419,15 @@ export class HandclapEngine {
       idx++;
     }
     this.nextIndex = idx;
+  }
+
+  private rewindGuideTo(chartTimeMs: number): void {
+    if (this.bpmTimeline.length === 0) {
+      this.nextGuideSubBeat = 0;
+      return;
+    }
+    const { beat } = timeMsToBeatAndBpm(this.bpmTimeline, Math.max(0, chartTimeMs));
+    this.nextGuideSubBeat = Math.max(0, Math.ceil(beat * 4 - 1e-4));
   }
 
   private cancelScheduledNodes(): void {
@@ -354,11 +449,27 @@ export class HandclapEngine {
     this.cancelScheduledNodes();
   }
 
+  private scheduleBuffer(buf: AudioBuffer, targetSec: number, gainValue: number): void {
+    if (!this.ctx || gainValue <= 0.001) return;
+    const src = this.ctx.createBufferSource();
+    const gain = this.ctx.createGain();
+    src.buffer = buf;
+    gain.gain.value = gainValue;
+    src.connect(gain);
+    gain.connect(this.ctx.destination);
+    this.scheduledNodes.add(src);
+    src.onended = () => {
+      this.scheduledNodes.delete(src);
+    };
+    src.start(Math.max(this.ctx.currentTime, targetSec));
+  }
+
   private scheduleAhead(): void {
     if (!this.playing || !this.ctx) return;
     const lookaheadSec = 0.1;
     const horizonTimeSec = this.ctx.currentTime + lookaheadSec;
 
+    // 1. ノーツ音・皿音の先読み予約
     while (this.nextIndex < this.notes.length) {
       const note = this.notes[this.nextIndex];
       const deltaChartSec = (note.timeMs + this.offsetMs - this.anchorChartTimeMs) / 1000;
@@ -388,19 +499,46 @@ export class HandclapEngine {
 
       const buf = this.resolveBuffer(isScratch ? 'scratch' : 'key');
       if (!buf) continue;
+      this.scheduleBuffer(buf, targetSec, isScratch ? this.volume * 0.95 : this.volume * 0.85);
+    }
 
-      const src = this.ctx.createBufferSource();
-      const gain = this.ctx.createGain();
-      src.buffer = buf;
-      gain.gain.value = isScratch ? this.volume * 0.95 : this.volume * 0.85;
+    // 2. 拍ガイド音（メトロノーム：4分表拍/小節頭・8分裏拍・16分裏拍）の先読み予約
+    if (this.metronomeEnabled && this.bpmTimeline.length > 0 && this.volume > 0.001) {
+      let guard = 0;
+      while (guard++ < 64) {
+        const beat = this.nextGuideSubBeat * 0.25;
+        const guideChartMs = beatToTimeMs(this.bpmTimeline, beat);
+        const deltaChartSec = (guideChartMs + this.offsetMs - this.anchorChartTimeMs) / 1000;
+        const targetSec = this.anchorCtxTime + deltaChartSec / this.playbackRate;
 
-      src.connect(gain);
-      gain.connect(this.ctx.destination);
-      this.scheduledNodes.add(src);
-      src.onended = () => {
-        this.scheduledNodes.delete(src);
-      };
-      src.start(Math.max(this.ctx.currentTime, targetSec));
+        if (targetSec > horizonTimeSec) break;
+        const sub = this.nextGuideSubBeat++;
+
+        if (targetSec < this.ctx.currentTime - 0.015) continue;
+
+        const posInBar = ((sub % 16) + 16) % 16;
+        let toneKind: MetronomeToneKind;
+        let subVol: number;
+
+        if (posInBar === 0) {
+          toneKind = 'accent';
+          subVol = this.metronomeQuarterVolume;
+        } else if (posInBar % 4 === 0) {
+          toneKind = 'quarter';
+          subVol = this.metronomeQuarterVolume;
+        } else if (posInBar % 4 === 2) {
+          toneKind = 'eighth';
+          subVol = this.metronomeEighthVolume;
+        } else {
+          toneKind = 'offbeat';
+          subVol = this.metronomeOffbeatVolume;
+        }
+
+        if (subVol <= 0.001) continue;
+        const buf = this.metroBuffers.get(toneKind);
+        if (!buf) continue;
+        this.scheduleBuffer(buf, targetSec, subVol * this.volume * 0.85);
+      }
     }
   }
 }

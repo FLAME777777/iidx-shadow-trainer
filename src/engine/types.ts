@@ -67,6 +67,27 @@ export type NoteType = 0 | 1; // 0: 通常ノーツ, 1: チャージノーツ(CN
 export type KeySoundPreset = 'light-click' | 'crisp-clap' | 'wood-tick' | 'custom';
 export type ScratchSoundPreset = 'deep-perc' | 'vinyl-zip' | 'low-thud' | 'custom';
 
+export type InputSource = 'keyboard' | 'gamepad';
+export type InputEdgeKind = 'press' | 'release';
+
+export interface InputEventRecord {
+  lane: number; // 0: スクラッチ, 1-7: 鍵盤
+  kind: InputEdgeKind;
+  source: InputSource;
+  perfTimeMs: number;
+  chartTimeMs: number;
+  quantizationMs: number;
+}
+
+export interface TimingDiagnosticsSnapshot {
+  estimatedHz: number;
+  medianFrameMs: number;
+  isLowRefreshWarning: boolean;
+  outputLatencyMs: number;
+  clockMode: 'outputTimestamp' | 'latencyFallback' | 'uninitialized';
+  recordedPressCount: number;
+}
+
 export interface NoteColors {
   whiteKey: string;
   blueKey: string;
@@ -182,6 +203,12 @@ export interface PlaySettings {
   scratchSoundPreset: ScratchSoundPreset;
   handclapVolume: number;
   audioOffsetMs: number;
+  judgeOffsetMs: number;
+  autoLatencyCompensation: boolean;
+  metronomeEnabled: boolean;
+  metronomeQuarterVolume: number;
+  metronomeEighthVolume: number;
+  metronomeOffbeatVolume: number;
   colors: NoteColors;
 }
 

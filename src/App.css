@@ -1175,3 +1175,83 @@
   font-size: 11px;
   color: #94a3b8;
 }
+
+/* === Phase 2-1: Calibration & Timing Diagnostics === */
+.calib-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 18px 14px;
+  background: #090c12;
+  border: 1px solid #1e293b;
+  border-radius: 10px;
+}
+
+.calib-pulse {
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  border: 3px solid #334155;
+  background: #111622;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 16px;
+  font-weight: 800;
+  color: #cbd5e1;
+  transition: transform 0.06s, border-color 0.06s, background 0.06s;
+}
+
+.calib-pulse.lit {
+  transform: scale(1.09);
+  border-color: #38bdf8;
+  background: rgba(2, 132, 199, 0.35);
+  color: #ffffff;
+  box-shadow: 0 0 22px rgba(56, 189, 248, 0.55);
+}
+
+.calib-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.calib-chip {
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  background: #111622;
+  border: 1px solid #334155;
+  color: #e2e8f0;
+}
+
+.calib-chip.ok { border-color: #22c55e; color: #4ade80; }
+.calib-chip.fast { border-color: #38bdf8; color: #7dd3fc; }
+.calib-chip.slow { border-color: #f87171; color: #fca5a5; }
+
+.calib-result-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(22, 163, 74, 0.14);
+  border: 1px solid rgba(74, 222, 128, 0.55);
+}
+
+.diag-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: #090c12;
+  border: 1px solid #1e293b;
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+}
