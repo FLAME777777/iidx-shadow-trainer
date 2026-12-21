@@ -2,9 +2,9 @@ import { useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { MIXABLE_MODE_LABELS } from '../engine/generator';
 import { DEFAULT_NOTE_COLORS, decodeShareCode, encodeShareCode } from '../engine/share';
+import type { DecodedShareResult } from '../engine/share';
 import type {
   CoverMediaAsset,
-  GeneratorConfig,
   NoteColors,
   PlaySettings,
   SavedChartItem,
@@ -18,7 +18,8 @@ interface HomeViewProps {
   liftMedia: CoverMediaAsset | null;
   mediaError: string | null;
   onStartTraining: () => void;
-  onLoadConfigAndPlay: (config: GeneratorConfig) => void;
+  onLoadSavedChart: (item: SavedChartItem) => void;
+  onLoadSharedChart: (decoded: DecodedShareResult) => void;
   onDeleteSavedChart: (id: string) => void;
   onUpdateSettings: (updater: (prev: PlaySettings) => PlaySettings) => void;
   onOpenControllerModal: () => void;
@@ -36,7 +37,8 @@ export function HomeView({
   liftMedia,
   mediaError,
   onStartTraining,
-  onLoadConfigAndPlay,
+  onLoadSavedChart,
+  onLoadSharedChart,
   onDeleteSavedChart,
   onUpdateSettings,
   onOpenControllerModal,
@@ -52,14 +54,18 @@ export function HomeView({
     setImportError(null);
     try {
       const decoded = decodeShareCode(importCode);
-      onLoadConfigAndPlay(decoded.config);
+      onLoadSharedChart(decoded);
     } catch (err) {
       setImportError(err instanceof Error ? err.message : '共有コードの読み込みに失敗しました。');
     }
   };
 
   const handleCopySavedCode = async (item: SavedChartItem) => {
-    const code = encodeShareCode(item.config, item.title, item.comment);
+    const code = encodeShareCode(item.config, item.title, item.comment, {
+      placement: item.placement,
+      placementSeed: item.placementSeed,
+      playbackRate: item.playbackRate,
+    });
     try {
       await navigator.clipboard.writeText(code);
       setCopiedId(item.id);
@@ -82,7 +88,7 @@ export function HomeView({
         <div>
           <h1 className="home-title">IIDX Shadow Trainer</h1>
           <p className="home-sub">
-            曲ファイル不要・☆12全傾向自動生成シャドートレーニング機（PHOENIXWAN+ / LMT 対応）
+            曲ファイル不要・16段階レベル自動譜面生成シャドートレーニング機（PHOENIXWAN+ / LMT 対応・非公式ファンメイドツール）
           </p>
         </div>
         <div className="inline-row">
@@ -113,7 +119,7 @@ export function HomeView({
             <div className="hub-badge">Phase 1 稼働中</div>
             <h2>1. 自動生成トレーニング</h2>
             <p>
-              乱打・階段・同時押し・皿複合・連皿・S乱・ズレ・ソフラン・軸・総合Mix・無限モードをリアルタイム生成して即練習します。
+              乱打・階段・ガチ押し・同時押し・皿複合・連皿・CN・S乱・ズレ・ソフラン・軸・パターン練習・総合Mix・無限モードをリアルタイム生成して即練習します。
             </p>
             <div className="hub-cta">プレイ画面へ進む →</div>
           </div>
@@ -122,7 +128,7 @@ export function HomeView({
             <div className="hub-badge">ローカル保存 ＆ コード共有</div>
             <h2>2. 保存済み・共有譜面</h2>
             <p>
-              お気に入り譜面の保存リストや、サーバー不要の軽量共有コード（IIDX1-...）を貼り付けて100%同じ譜面を即ロードできます。
+              お気に入り譜面の保存リストや、サーバー不要の共有コード（IIDX2-... / 旧IIDX1-...互換）から設定・配置・速度倍率をまとめて再現できます。
             </p>
             <div className="hub-cta">マイ譜面・コード読込を開く →</div>
           </div>
@@ -140,7 +146,7 @@ export function HomeView({
             <div className="hub-badge muted">Phase 3 予定</div>
             <h2>4. 譜面創作モード</h2>
             <p>
-              ノーツをドラッグ＆ドロップで直感配置。YouTube公式埋め込み（0.001秒単位の開始同期）や手元音声からの自動生成にも対応予定です。
+              ノーツをドラッグ＆ドロップで直感配置。手元音声ファイルからの自動譜面候補生成にも対応予定です。
             </p>
             <div className="hub-cta muted">Phase 2（打鍵判定・分析）完了後に実装</div>
           </div>
@@ -149,7 +155,7 @@ export function HomeView({
             <div className="hub-badge muted">Phase 4 予定</div>
             <h2>5. BMSモード</h2>
             <p>
-              ローカルBMS / ZIPのドラッグ＆ドロップ即時再生と、公認オープン譜面カタログ検索（真横配置UI）を実装予定です。
+              ローカルBMS / ZIPのドラッグ＆ドロップ即時再生と、公認オープン譜面カタログ検索を実装予定です。
             </p>
             <div className="hub-cta muted">Windowsアプリ化（Tauri）と合わせて展開</div>
           </div>
@@ -160,14 +166,14 @@ export function HomeView({
         <div className="home-stack">
           <div className="panel">
             <div className="panel-header">
-              <h2 className="panel-title">共有コード（IIDX1-...）から譜面を読み込む</h2>
-              <span className="panel-sub">個人情報・ログイン不要／URL不要で即再現</span>
+              <h2 className="panel-title">共有コード（IIDX2-... / IIDX1-...）から譜面を読み込む</h2>
+              <span className="panel-sub">個人情報・ログイン不要／IIDX2-は配置・速度倍率も再現</span>
             </div>
             <div className="inline-row">
               <input
                 type="text"
                 className="text-input"
-                placeholder="IIDX1-... の共有コードをここに貼り付け"
+                placeholder="IIDX2-... または IIDX1-... の共有コードをここに貼り付け"
                 value={importCode}
                 onChange={(e) => setImportCode(e.target.value)}
               />
@@ -187,7 +193,7 @@ export function HomeView({
             </div>
             {savedCharts.length === 0 ? (
               <p className="panel-sub">
-                まだ保存された譜面はありません。プレイ画面の「この譜面を保存・共有」から登録できます。
+                まだ保存された譜面はありません。プレイ画面の「4. 保存・共有コード」タブから登録できます。
               </p>
             ) : (
               <div className="saved-list">
@@ -201,14 +207,16 @@ export function HomeView({
                         {item.config.mode === 'mix'
                           ? '総合Mix'
                           : MIXABLE_MODE_LABELS[item.config.mode]}{' '}
-                        / BPM {item.config.bpm} / 密度 {item.config.density} n/s / Seed{' '}
-                        {item.config.seed}
+                        / Lv.{item.config.level} / BPM {item.config.bpm} / 密度 {item.config.density} n/s
+                        {item.placement ? ` / ${item.placement.toUpperCase()}` : ''}
+                        {item.playbackRate ? ` / ${item.playbackRate.toFixed(2)}x` : ''}
+                        {' / '}Seed {item.config.seed}
                       </div>
                     </div>
                     <div className="inline-row">
                       <button
                         className="btn btn-sm btn-primary"
-                        onClick={() => onLoadConfigAndPlay(item.config)}
+                        onClick={() => onLoadSavedChart(item)}
                       >
                         ロードして練習
                       </button>
@@ -236,7 +244,6 @@ export function HomeView({
       {tab === 'config' && (
         <div className="home-stack">
           <div className="two-col-panels">
-            {/* 基本＆コントローラー */}
             <div className="panel">
               <div className="panel-header">
                 <h2 className="panel-title">基本プレイ環境・コントローラー</h2>
@@ -270,7 +277,6 @@ export function HomeView({
               </div>
             </div>
 
-            {/* 壁カバー画像・動画設定 */}
             <div className="panel">
               <div className="panel-header">
                 <h2 className="panel-title">壁型 SUDDEN+ / LIFT 背景（画像・動画対応）</h2>
@@ -339,7 +345,6 @@ export function HomeView({
             </div>
           </div>
 
-          {/* ノーツ配色カスタマイズ */}
           <div className="panel">
             <div className="panel-header">
               <h2 className="panel-title">ノーツ配色カスタマイズ（リアルタイム反映・自動保存）</h2>

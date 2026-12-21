@@ -1,8 +1,10 @@
+import { MAX_AUDIO_FILE_BYTES, MAX_MEDIA_BYTES } from './limits';
 import type { CoverMediaAsset } from './types';
 
 const DB_NAME = 'iidx-shadow-trainer-media-v1';
-const STORE_NAME = 'covers';
-const MAX_MEDIA_BYTES = 50 * 1024 * 1024; // 上限 50MB
+const DB_VERSION = 2;
+const COVER_STORE = 'covers';
+const SOUND_STORE = 'sounds';
 
 interface StoredCoverRecord {
   slot: 'sudden' | 'lift';
@@ -11,13 +13,22 @@ interface StoredCoverRecord {
   blob: Blob;
 }
 
+interface StoredSoundRecord {
+  slot: 'key' | 'scratch';
+  name: string;
+  blob: Blob;
+}
+
 function openMediaDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = window.indexedDB.open(DB_NAME, 1);
+    const req = window.indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'slot' });
+      if (!db.objectStoreNames.contains(COVER_STORE)) {
+        db.createObjectStore(COVER_STORE, { keyPath: 'slot' });
+      }
+      if (!db.objectStoreNames.contains(SOUND_STORE)) {
+        db.createObjectStore(SOUND_STORE, { keyPath: 'slot' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -81,9 +92,9 @@ export async function saveCoverMedia(
 
   const db = await openMediaDb();
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const tx = db.transaction(COVER_STORE, 'readwrite');
     const record: StoredCoverRecord = { slot, kind, name: file.name, blob: file };
-    tx.objectStore(STORE_NAME).put(record);
+    tx.objectStore(COVER_STORE).put(record);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error('保存に失敗しました。'));
   });
@@ -96,8 +107,8 @@ export async function loadCoverMedia(slot: 'sudden' | 'lift'): Promise<CoverMedi
   try {
     const db = await openMediaDb();
     const record = await new Promise<StoredCoverRecord | undefined>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).get(slot);
+      const tx = db.transaction(COVER_STORE, 'readonly');
+      const req = tx.objectStore(COVER_STORE).get(slot);
       req.onsuccess = () => resolve(req.result as StoredCoverRecord | undefined);
       req.onerror = () => reject(req.error);
     });
@@ -113,8 +124,8 @@ export async function deleteCoverMedia(slot: 'sudden' | 'lift'): Promise<void> {
   try {
     const db = await openMediaDb();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).delete(slot);
+      const tx = db.transaction(COVER_STORE, 'readwrite');
+      tx.objectStore(COVER_STORE).delete(slot);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -133,4 +144,59 @@ export function disposeCoverMedia(asset: CoverMediaAsset | null): void {
     v.load();
   }
   URL.revokeObjectURL(asset.objectUrl);
+}
+
+// --- カスタム効果音の IndexedDB 永続化 ---
+
+export async function saveCustomSoundFile(
+  slot: 'key' | 'scratch',
+  file: File
+): Promise<void> {
+  if (file.size > MAX_AUDIO_FILE_BYTES) {
+    throw new Error('音声ファイルは 5MB 以下にしてください。');
+  }
+  const db = await openMediaDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(SOUND_STORE, 'readwrite');
+    const record: StoredSoundRecord = { slot, name: file.name, blob: file };
+    tx.objectStore(SOUND_STORE).put(record);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('効果音の保存に失敗しました。'));
+  });
+  db.close();
+}
+
+export async function loadCustomSoundFile(
+  slot: 'key' | 'scratch'
+): Promise<{ name: string; buffer: ArrayBuffer } | null> {
+  try {
+    const db = await openMediaDb();
+    const record = await new Promise<StoredSoundRecord | undefined>((resolve, reject) => {
+      const tx = db.transaction(SOUND_STORE, 'readonly');
+      const req = tx.objectStore(SOUND_STORE).get(slot);
+      req.onsuccess = () => resolve(req.result as StoredSoundRecord | undefined);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    if (!record) return null;
+    const buffer = await record.blob.arrayBuffer();
+    return { name: record.name, buffer };
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteCustomSoundFile(slot: 'key' | 'scratch'): Promise<void> {
+  try {
+    const db = await openMediaDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(SOUND_STORE, 'readwrite');
+      tx.objectStore(SOUND_STORE).delete(slot);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // 無視
+  }
 }

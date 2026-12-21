@@ -103,48 +103,38 @@ export interface MeasureStat {
 
 export interface GeneratorConfig {
   mode: ChartMode;
-  level: DifficultyLevel; // 1(☆10) ~ 16(st11-12 / Overjoy最上位)
+  level: DifficultyLevel;
   bpm: number;
-  density: number;        // 4 ~ 80 n/s
+  density: number;
   measures: number;
   infinite: boolean;
-  sranGuardMs: number;    // 20 ~ 120 ms
+  sranGuardMs: number;
   scratchRate: number;
   cnEnabled: boolean;
   cnRate: number;
   reliefLevel: ReliefLevel;
-  handBalance: number;    // -1.0(左鍵寄り) ~ 0.0(均等) ~ +1.0(右鍵寄り)
+  handBalance: number;
   seed: number;
-  // 階段オプション
   stairsDivision: StairsDivision;
   stairsTurn: boolean;
   stairsRandomize: boolean;
-  // ガチ押し（腕押しフィジカル）オプション
   gachiDivision: GachiDivision;
-  gachiSran: boolean;     // デフォルトON（縦連混入あり）
-  // 同時押し（認識・視力検査）オプション
-  chordAvgCount: number;  // 2.0 ~ 7.0
-  // 皿曲オプション
+  gachiSran: boolean;
+  chordAvgCount: number;
   scratchStyle: ScratchStyle;
   scratchRhythm: ScratchRhythmMode;
-  // CN特化オプション
   cnStyle: CnStyle;
   cnMaxHolds: 1 | 2 | 3;
-  // ズレ・認識難オプション
   zureDivision: 24 | 32 | 48;
   zureRate: number;
-  // ソフランオプション
   soflanType: SoflanType;
   soflanMinBpm: number;
   soflanMaxBpm: number;
-  // 軸・トリルオプション
   axisCount: 1 | 2;
   axisDivision: 8 | 16;
   axisTrillRate: number;
-  // パターン練習（ドリル）オプション
   drillPattern: DrillPatternId;
   drillMirrorAlternate: boolean;
-  // 総合Mixオプション
   mixBlockMeasures: 4 | 8;
   mixModes: MixableMode[];
 }
@@ -201,6 +191,9 @@ export interface SavedChartItem {
   comment: string;
   createdAt: string;
   config: GeneratorConfig;
+  placement?: PlacementOption;
+  placementSeed?: number;
+  playbackRate?: number;
 }
 
 export interface CoverMediaAsset {

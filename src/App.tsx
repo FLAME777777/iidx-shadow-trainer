@@ -28,11 +28,15 @@ import {
   rebuildMeasureStats,
 } from './engine/generator';
 import type { PlacementProcessor } from './engine/generator';
+import { RATE_MAX, RATE_MIN, STEP_UP_MAX } from './engine/limits';
 import {
   deleteCoverMedia,
+  deleteCustomSoundFile,
   disposeCoverMedia,
   loadCoverMedia,
+  loadCustomSoundFile,
   saveCoverMedia,
+  saveCustomSoundFile,
 } from './engine/mediaStore';
 import { randomSeed } from './engine/prng';
 import {
@@ -49,6 +53,7 @@ import {
   savePlaySettings,
   saveSavedCharts,
 } from './engine/share';
+import type { DecodedShareResult } from './engine/share';
 import type {
   CaptureTarget,
   ChartMode,
@@ -107,15 +112,15 @@ const PLACEMENT_OPTIONS: { id: PlacementOption; label: string; desc: string }[] 
   { id: 'mirror', label: 'MIRROR', desc: '1〜7鍵を左右反転' },
   { id: 'random', label: 'RANDOM', desc: '1〜7鍵を固定シャッフル' },
   { id: 'r-random', label: 'R-RAN', desc: '1〜7鍵を回転シフト（＋反転）' },
-  { id: 's-random', label: 'S-RAN', desc: '毎拍ランダム（S乱ガード付き）' },
-  { id: 'h-random', label: 'H-RAN', desc: '毎拍ランダム（縦連を強力抑制）' },
+  { id: 's-random', label: 'S-RAN', desc: 'ノーツ群ごとにランダム（S乱ガード付き）' },
+  { id: 'h-random', label: 'H-RAN', desc: 'ノーツ群ごとにランダム（縦連を強力抑制）' },
   { id: 's-random-pure', label: 'ガチS乱', desc: '縦連ガードなしの完全ランダム' },
   { id: 'all-scratch', label: 'ALL-SCR', desc: '毎拍1ノーツを皿へ集約する超皿変換' },
   { id: 'no-scratch', label: '皿抜き', desc: 'スクラッチを除去して鍵盤集中' },
   { id: 'alt-mirror', label: '交互MIR', desc: '2小節ごとに自動で左右反転' },
 ];
 
-const RATE_PRESETS = [0.7, 0.8, 0.9, 1.0, 1.1, 1.25];
+const RATE_PRESETS = [0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0];
 const MEASURE_PRESETS = [16, 32, 64, 128, 256, 512, 1024];
 const DEFAULT_LANE_WIDTH = 360;
 
@@ -220,9 +225,15 @@ export default function App() {
     };
   }, [baseChart, settings.placement, settings.placementSeed]);
 
+  // 起動時に IndexedDB から壁カバー画像/動画およびカスタム効果音を復元
   useEffect(() => {
     let mounted = true;
-    void Promise.all([loadCoverMedia('sudden'), loadCoverMedia('lift')]).then(([s, l]) => {
+    void Promise.all([
+      loadCoverMedia('sudden'),
+      loadCoverMedia('lift'),
+      loadCustomSoundFile('key'),
+      loadCustomSoundFile('scratch'),
+    ]).then(async ([s, l, keySound, scratchSound]) => {
       if (!mounted) {
         disposeCoverMedia(s);
         disposeCoverMedia(l);
@@ -230,6 +241,49 @@ export default function App() {
       }
       setSuddenMedia(s);
       setLiftMedia(l);
+
+      let keyRestored = false;
+      if (keySound && audioRef.current) {
+        try {
+          await audioRef.current.loadCustomAudioBuffer('key', keySound.buffer);
+          if (mounted) {
+            setCustomKeyFileName(keySound.name);
+            keyRestored = true;
+          }
+        } catch {
+          keyRestored = false;
+        }
+      }
+
+      let scratchRestored = false;
+      if (scratchSound && audioRef.current) {
+        try {
+          await audioRef.current.loadCustomAudioBuffer('scratch', scratchSound.buffer);
+          if (mounted) {
+            setCustomScratchFileName(scratchSound.name);
+            scratchRestored = true;
+          }
+        } catch {
+          scratchRestored = false;
+        }
+      }
+
+      if (mounted && (!keyRestored || !scratchRestored)) {
+        setSettings((prev) => {
+          const nextKey =
+            !keyRestored && prev.keySoundPreset === 'custom'
+              ? 'light-click'
+              : prev.keySoundPreset;
+          const nextScratch =
+            !scratchRestored && prev.scratchSoundPreset === 'custom'
+              ? 'deep-perc'
+              : prev.scratchSoundPreset;
+          if (nextKey === prev.keySoundPreset && nextScratch === prev.scratchSoundPreset) {
+            return prev;
+          }
+          return { ...prev, keySoundPreset: nextKey, scratchSoundPreset: nextScratch };
+        });
+      }
     });
     return () => {
       mounted = false;
@@ -652,7 +706,7 @@ export default function App() {
             if (stepBlock > lastStepUpBlockRef.current) {
               lastStepUpBlockRef.current = stepBlock;
               const nextRate = Math.min(
-                1.8,
+                STEP_UP_MAX,
                 Number(
                   (
                     settingsRef.current.playbackRate +
@@ -700,7 +754,24 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [showControllerModal]);
 
+  // キーボード入力 ＋ blur 時の全レーン解除（REV-03）＋ 非アクティブタブ時の自動一時停止（REV-29）
   useEffect(() => {
+    const releaseAllKeyboardLanes = () => {
+      for (let lane = 0; lane <= 7; lane++) {
+        controllerRef.current?.setKeyboardLane(lane, false);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        releaseAllKeyboardLanes();
+        if (audioRef.current?.isPlaying()) {
+          audioRef.current.pause();
+          setIsPlaying(false);
+        }
+      }
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (viewRef.current !== 'play') return;
       if (
@@ -722,15 +793,21 @@ export default function App() {
       const lane = KEYBOARD_LANE_MAP[e.code];
       if (lane !== undefined) controllerRef.current?.setKeyboardLane(lane, true);
     };
+
     const onKeyUp = (e: KeyboardEvent) => {
       const lane = KEYBOARD_LANE_MAP[e.code];
       if (lane !== undefined) controllerRef.current?.setKeyboardLane(lane, false);
     };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', releaseAllKeyboardLanes);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', releaseAllKeyboardLanes);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
 
@@ -759,6 +836,42 @@ export default function App() {
     audioRef.current?.pause();
     setIsPlaying(false);
     setView('home');
+  };
+
+  const handleLoadSavedChart = (item: SavedChartItem) => {
+    setGenConfig(item.config);
+    setSelectedPresetId('');
+    if (
+      item.placement !== undefined ||
+      item.placementSeed !== undefined ||
+      item.playbackRate !== undefined
+    ) {
+      setSettings((s) => ({
+        ...s,
+        placement: item.placement ?? s.placement,
+        placementSeed: item.placementSeed ?? s.placementSeed,
+        playbackRate: item.playbackRate ?? s.playbackRate,
+      }));
+    }
+    setView('play');
+  };
+
+  const handleLoadSharedChart = (decoded: DecodedShareResult) => {
+    setGenConfig(decoded.config);
+    setSelectedPresetId('');
+    if (
+      decoded.placement !== undefined ||
+      decoded.placementSeed !== undefined ||
+      decoded.playbackRate !== undefined
+    ) {
+      setSettings((s) => ({
+        ...s,
+        placement: decoded.placement ?? s.placement,
+        placementSeed: decoded.placementSeed ?? s.placementSeed,
+        playbackRate: decoded.playbackRate ?? s.playbackRate,
+      }));
+    }
+    setView('play');
   };
 
   const handleBarClick = (measureNumberOneBased: number) => {
@@ -837,7 +950,9 @@ export default function App() {
     if (!file || !audioRef.current) return;
     setAudioError(null);
     try {
+      // デコード成功を確認してから IndexedDB へ永続保存する
       await audioRef.current.loadCustomSound(kind, file);
+      await saveCustomSoundFile(kind, file);
       if (kind === 'key') {
         setCustomKeyFileName(file.name);
         setSettings((s) => ({ ...s, keySoundPreset: 'custom', keySoundEnabled: true }));
@@ -848,6 +963,24 @@ export default function App() {
       audioRef.current.playPreview(kind);
     } catch (err) {
       setAudioError(err instanceof Error ? err.message : '音声ファイルの読み込みに失敗しました。');
+    }
+  };
+
+  const handleDeleteCustomAudio = async (kind: 'key' | 'scratch') => {
+    await deleteCustomSoundFile(kind);
+    audioRef.current?.clearCustomSound(kind);
+    if (kind === 'key') {
+      setCustomKeyFileName(null);
+      setSettings((s) => ({
+        ...s,
+        keySoundPreset: s.keySoundPreset === 'custom' ? 'light-click' : s.keySoundPreset,
+      }));
+    } else {
+      setCustomScratchFileName(null);
+      setSettings((s) => ({
+        ...s,
+        scratchSoundPreset: s.scratchSoundPreset === 'custom' ? 'deep-perc' : s.scratchSoundPreset,
+      }));
     }
   };
 
@@ -896,9 +1029,14 @@ export default function App() {
       comment: saveComment.trim().slice(0, 140),
       createdAt: new Date().toLocaleDateString('ja-JP'),
       config: { ...genConfig },
+      placement: settings.placement,
+      placementSeed: settings.placementSeed,
+      playbackRate: settings.playbackRate,
     };
     setSavedCharts((prev) => [item, ...prev]);
-    setShareFeedback('マイ譜面リストへ保存しました！（ホームの「保存・共有譜面」からいつでも呼び出せます）');
+    setShareFeedback(
+      'マイ譜面リストへ保存しました！（配置・速度倍率も含めてホームから復元できます）'
+    );
     window.setTimeout(() => setShareFeedback(null), 4000);
   };
 
@@ -908,11 +1046,17 @@ export default function App() {
     const meta = getLevelMeta(genConfig.level);
     const title =
       saveTitle.trim() || `${meta.shortLabel}(${meta.tableTag}) ${modeLabel} BPM${genConfig.bpm}`;
-    const code = encodeShareCode(genConfig, title, saveComment);
+    const code = encodeShareCode(genConfig, title, saveComment, {
+      placement: settings.placement,
+      placementSeed: settings.placementSeed,
+      playbackRate: settings.playbackRate,
+    });
     setGeneratedShareCode(code);
     try {
       await navigator.clipboard.writeText(code);
-      setShareFeedback(`共有コードを発行し、クリップボードへコピーしました！（${code.length}文字）`);
+      setShareFeedback(
+        `共有コード（IIDX2-：配置・倍率同梱）を発行し、コピーしました！（${code.length}文字）`
+      );
       window.setTimeout(() => setShareFeedback(null), 4000);
     } catch {
       setShareFeedback('下の枠に共有コードを発行しました。全選択してコピーしてください。');
@@ -972,7 +1116,7 @@ export default function App() {
             </button>
           )}
           <span>IIDX Shadow Trainer</span>
-          <span className="badge">Phase 1 Final</span>
+          <span className="badge">Phase 1.1 (A1 Ready)</span>
         </div>
 
         <div className="topbar-actions">
@@ -1020,11 +1164,8 @@ export default function App() {
           liftMedia={liftMedia}
           mediaError={mediaError}
           onStartTraining={() => setView('play')}
-          onLoadConfigAndPlay={(cfg) => {
-            setGenConfig(cfg);
-            setSelectedPresetId('');
-            setView('play');
-          }}
+          onLoadSavedChart={handleLoadSavedChart}
+          onLoadSharedChart={handleLoadSharedChart}
           onDeleteSavedChart={(id) =>
             setSavedCharts((prev) => prev.filter((item) => item.id !== id))
           }
@@ -1039,7 +1180,6 @@ export default function App() {
             isTheaterActive ? 'theater' : ''
           }`}
         >
-          {/* プレイレーン領域 */}
           <section className="play-section">
             <div className="hud-column">
               <div className="hud-box">
@@ -1103,7 +1243,6 @@ export default function App() {
             />
           </section>
 
-          {/* 右カラム：停止中の皿回転で上下スクロール可能 */}
           <section className="control-section" ref={controlSectionRef}>
             <div className="panel" style={{ padding: '10px 14px' }}>
               <div className="panel-header" style={{ marginBottom: 6 }}>
@@ -1258,7 +1397,7 @@ export default function App() {
             {activeTab === 'generator' && (
               <div className="panel">
                 <div className="panel-header">
-                  <h2 className="panel-title">プリセット × 16段階レベル（本家/sl/st/★/▼ 整合版）</h2>
+                  <h2 className="panel-title">プリセット × 16段階練習強度（参考帯域）</h2>
                   <div className="inline-row">
                     <span className="panel-sub">Seed:</span>
                     <input
@@ -1297,7 +1436,7 @@ export default function App() {
                 </div>
 
                 <div className="info-hint" style={{ marginBottom: 6, color: '#cbd5e1' }}>
-                  選択中: <strong>{currentLevelMeta.title}</strong>
+                  選択中（独自強度・参考値）: <strong>{currentLevelMeta.title}</strong>
                 </div>
 
                 <div className="level-strip-16">
@@ -1444,7 +1583,7 @@ export default function App() {
                   {genConfig.mode === 'chord' ? (
                     <div className="field">
                       <div className="field-head">
-                        <span>平均同時押し数（認識練習・視力検査）</span>
+                        <span>平均同時押し数（8分主体・上限約30n/s）</span>
                         <InlineNumberInput
                           value={genConfig.chordAvgCount}
                           min={2.0}
@@ -1536,7 +1675,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* モード固有オプション */}
                 {genConfig.mode === 'gachi' && (
                   <div
                     className="sub-options"
@@ -1546,7 +1684,7 @@ export default function App() {
                       <span className="panel-sub">腕押し間隔:</span>
                       {(
                         [
-                          { id: 'auto', label: '自動（Lv安全下限付き）' },
+                          { id: 'auto', label: '自動（4分〜16分・安全下限付き）' },
                           { id: 8, label: '8分' },
                           { id: 12, label: '12分' },
                           { id: 16, label: '16分' },
@@ -1584,8 +1722,13 @@ export default function App() {
                         ).toFixed(1)}
                         個
                       </strong>
-                      ・5〜6個押し時は空きレーン毎打移動＆7個連続禁止）
+                      ・Lv.14〜16はアクセント7個全押しあり／連続禁止）
                     </div>
+                    {gachiInfo.belowMinWarning && (
+                      <div className="error-text" style={{ marginTop: 2 }}>
+                        ※ 現在の分割設定は Lv.{genConfig.level} の推奨下限（{gachiInfo.minAllowedMs}ms）より短い間隔です。BPMを下げるか「自動」を推奨します。
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1970,11 +2113,11 @@ export default function App() {
 
                     <div className="field">
                       <div className="field-head">
-                        <span>再生倍率（配置固定で速度変更）</span>
+                        <span>再生倍率（{RATE_MIN.toFixed(2)}x〜{RATE_MAX.toFixed(2)}x）</span>
                         <InlineNumberInput
                           value={settings.playbackRate}
-                          min={0.5}
-                          max={1.5}
+                          min={RATE_MIN}
+                          max={RATE_MAX}
                           step={0.05}
                           decimals={2}
                           unit="x"
@@ -1983,8 +2126,8 @@ export default function App() {
                       </div>
                       <input
                         type="range"
-                        min={0.5}
-                        max={1.5}
+                        min={RATE_MIN}
+                        max={RATE_MAX}
                         step={0.05}
                         value={settings.playbackRate}
                         onChange={(e) =>
@@ -2128,7 +2271,7 @@ export default function App() {
                       unit="x"
                       onChange={(v) => setSettings((s) => ({ ...s, autoStepUpDelta: v }))}
                     />
-                    <span className="panel-sub">（上限1.80x）</span>
+                    <span className="panel-sub">（上限 {STEP_UP_MAX.toFixed(2)}x）</span>
                   </div>
                 </div>
 
@@ -2298,7 +2441,7 @@ export default function App() {
             {activeTab === 'sound' && (
               <div className="panel">
                 <div className="panel-header">
-                  <h2 className="panel-title">サウンド設定（ノーツ音 / 皿音 / カスタム読込）</h2>
+                  <h2 className="panel-title">サウンド設定（カスタム音源はブラウザへ永続保存）</h2>
                 </div>
 
                 <div className="sound-row">
@@ -2344,6 +2487,14 @@ export default function App() {
                     >
                       試聴
                     </button>
+                    {customKeyFileName && (
+                      <button
+                        className="btn btn-sm btn-danger"
+                        onClick={() => void handleDeleteCustomAudio('key')}
+                      >
+                        削除
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -2390,6 +2541,14 @@ export default function App() {
                     >
                       試聴
                     </button>
+                    {customScratchFileName && (
+                      <button
+                        className="btn btn-sm btn-danger"
+                        onClick={() => void handleDeleteCustomAudio('scratch')}
+                      >
+                        削除
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -2455,8 +2614,10 @@ export default function App() {
             {activeTab === 'share' && (
               <div className="panel">
                 <div className="panel-header">
-                  <h2 className="panel-title">現在の譜面を保存・共有コード（IIDX1-...）発行</h2>
-                  <span className="panel-sub">Seed {genConfig.seed} / サーバー不要</span>
+                  <h2 className="panel-title">現在の譜面を保存・共有コード（IIDX2-...）発行</h2>
+                  <span className="panel-sub">
+                    Seed {genConfig.seed} / 配置({activePlacementInfo?.label})・{settings.playbackRate.toFixed(2)}x 同梱
+                  </span>
                 </div>
                 <div className="share-box" style={{ marginTop: 0 }}>
                   <input
@@ -2478,14 +2639,14 @@ export default function App() {
                       マイ譜面へ保存
                     </button>
                     <button className="btn" onClick={() => void handleCopyShareCode()}>
-                      共有コード（IIDX1-...）を発行・コピー
+                      共有コード（IIDX2-...）を発行・コピー
                     </button>
                   </div>
                   {shareFeedback && <div className="status-ok">{shareFeedback}</div>}
                   {generatedShareCode && (
                     <div>
                       <div className="info-hint" style={{ marginBottom: 4 }}>
-                        発行された共有コード（ホーム画面の「保存・共有譜面」へ貼ると100%同じ譜面を再現できます）:
+                        発行された共有コード（ホーム画面の「保存・共有譜面」へ貼ると配置・速度倍率も含めて再現できます）:
                       </div>
                       <textarea
                         className="code-preview"

@@ -1,32 +1,27 @@
-# React + TypeScript + Vite
+# IIDX Shadow Trainer
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+7鍵盤＋ターンテーブル型音楽ゲーム向けの、曲ファイル不要・自動譜面生成型シャドートレーニング用 Web アプリです。
 
-Currently, two official plugins are available:
+- **公開URL**: https://flame777777.github.io/iidx-shadow-trainer/
+- **現在の状態**: Phase 1.1（A1品質基盤整備済み）／ 次フェーズ：Phase 2（出力遅延補正・打鍵判定・判定スキン・リザルト・系統別分析）
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## 免責・権利表記
+- 本アプリは個人制作の**非公式ファンメイドツール**であり、beatmania IIDX 等の権利元企業・団体とは一切関係ありません。
+- 公式ゲームの画像・フォント・効果音・譜面データは一切同梱していません。
+- 16段階のレベル表示は本アプリ独自の練習強度（参考帯域）であり、公式難易度や外部BMS難易度表との厳密な換算を保証するものではありません。
 
-## React Compiler
+## 主な機能（Phase 1.1）
+- 12種類の譜面系統 × 17種の汎用プリセット × 16段階の独自練習強度 × 10種の配置オプション
+- 緑数字・白数字・壁型 SUDDEN+/LIFT（画像・動画カバーのローカル IndexedDB 保存対応）・FHS / クラシック 0.25 刻み・ソフラン皿チョン
+- Web Audio API による鍵盤・皿独立サウンド（内蔵各3種＋カスタム音源の IndexedDB 永続保存）
+- 再生倍率（0.50x〜2.00x）・A-B区間ループ・無限モード・自動ステップアップ・集中モード
+- PHOENIXWAN+ / LMT（INFINITASモード）自動検出・E1〜E4 ショートカット・停止中皿スクロール
+- サーバー不要・個人情報ゼロの共有コード（`IIDX2-`：配置・倍率同梱＆チェックサム検証／旧 `IIDX1-` 互換）
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
-```
-
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## 開発・テストコマンド
+```powershell
+npm install
+npm run dev    # ローカル起動
+npm test       # Vitest 自動テスト実行
+npm run build  # TypeScript型チェック＆本番ビルド確認
+npm audit --omit=dev --audit-level=high

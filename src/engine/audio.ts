@@ -1,6 +1,5 @@
+import { MAX_AUDIO_FILE_BYTES, RATE_MAX, RATE_MIN } from './limits';
 import type { ChartNote, KeySoundPreset, ScratchSoundPreset } from './types';
-
-const MAX_AUDIO_FILE_BYTES = 5 * 1024 * 1024;
 
 export class HandclapEngine {
   private ctx: AudioContext | null = null;
@@ -17,6 +16,10 @@ export class HandclapEngine {
   private pausedTimeMs = 0;
   private playbackRate = 1.0;
   private playing = false;
+
+  // 先読み窓の境界を跨いでも 2ms 以内の同種発音を正しく統合するための継続状態
+  private lastKeyTriggerSec = -1;
+  private lastScratchTriggerSec = -1;
 
   private keyEnabled = true;
   private scratchEnabled = true;
@@ -150,19 +153,42 @@ export class HandclapEngine {
     return buffer;
   }
 
+  public async loadCustomAudioBuffer(
+    kind: 'key' | 'scratch',
+    arrayBuffer: ArrayBuffer
+  ): Promise<void> {
+    if (arrayBuffer.byteLength > MAX_AUDIO_FILE_BYTES) {
+      throw new Error('音声ファイルは5MB以下にしてください。');
+    }
+    const ctx = this.ensureContext();
+    const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    if (kind === 'key') {
+      this.keyPresets.set('custom', decoded);
+    } else {
+      this.scratchPresets.set('custom', decoded);
+    }
+  }
+
   public async loadCustomSound(kind: 'key' | 'scratch', file: File): Promise<void> {
     if (file.size > MAX_AUDIO_FILE_BYTES) {
       throw new Error('音声ファイルは5MB以下にしてください。');
     }
-    const ctx = this.ensureContext();
     const arrayBuffer = await file.arrayBuffer();
-    const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    await this.loadCustomAudioBuffer(kind, arrayBuffer);
     if (kind === 'key') {
-      this.keyPresets.set('custom', decoded);
       this.keyPreset = 'custom';
     } else {
-      this.scratchPresets.set('custom', decoded);
       this.scratchPreset = 'custom';
+    }
+  }
+
+  public clearCustomSound(kind: 'key' | 'scratch'): void {
+    if (kind === 'key') {
+      this.keyPresets.delete('custom');
+      if (this.keyPreset === 'custom') this.keyPreset = 'light-click';
+    } else {
+      this.scratchPresets.delete('custom');
+      if (this.scratchPreset === 'custom') this.scratchPreset = 'deep-perc';
     }
   }
 
@@ -202,9 +228,8 @@ export class HandclapEngine {
     this.offsetMs = offsetMs;
   }
 
-  // 再生中でも音切れゼロ・ズレゼロで再生倍率を変更
   public setPlaybackRate(rate: number): void {
-    const safeRate = Math.max(0.5, Math.min(2.0, Number(rate.toFixed(2))));
+    const safeRate = Math.max(RATE_MIN, Math.min(RATE_MAX, Number(rate.toFixed(2))));
     if (Math.abs(safeRate - this.playbackRate) < 0.001) return;
 
     if (this.playing && this.ctx) {
@@ -213,6 +238,8 @@ export class HandclapEngine {
       this.anchorCtxTime = this.ctx.currentTime;
       this.playbackRate = safeRate;
       this.cancelScheduledNodes();
+      this.lastKeyTriggerSec = -1;
+      this.lastScratchTriggerSec = -1;
       this.rewindIndexTo(Math.max(this.targetStartMs, nowChartMs));
       this.scheduleAhead();
     } else {
@@ -233,7 +260,7 @@ export class HandclapEngine {
     this.stopSchedulerAndNodes();
 
     if (rate !== undefined) {
-      this.playbackRate = Math.max(0.5, Math.min(2.0, Number(rate.toFixed(2))));
+      this.playbackRate = Math.max(RATE_MIN, Math.min(RATE_MAX, Number(rate.toFixed(2))));
     }
 
     this.notes = notes;
@@ -241,6 +268,8 @@ export class HandclapEngine {
     this.pausedTimeMs = this.targetStartMs;
     this.anchorChartTimeMs = this.targetStartMs;
     this.anchorCtxTime = ctx.currentTime + preRollMs / 1000;
+    this.lastKeyTriggerSec = -1;
+    this.lastScratchTriggerSec = -1;
     this.playing = true;
 
     this.rewindIndexTo(this.targetStartMs);
@@ -253,6 +282,8 @@ export class HandclapEngine {
     const raw = this.getCurrentTimeMs();
     this.pausedTimeMs = raw < this.targetStartMs ? this.targetStartMs : Math.max(0, raw);
     this.playing = false;
+    this.lastKeyTriggerSec = -1;
+    this.lastScratchTriggerSec = -1;
     this.stopSchedulerAndNodes();
     return this.pausedTimeMs;
   }
@@ -263,6 +294,8 @@ export class HandclapEngine {
     this.pausedTimeMs = 0;
     this.anchorChartTimeMs = 0;
     this.nextIndex = 0;
+    this.lastKeyTriggerSec = -1;
+    this.lastScratchTriggerSec = -1;
     this.stopSchedulerAndNodes();
   }
 
@@ -326,9 +359,6 @@ export class HandclapEngine {
     const lookaheadSec = 0.1;
     const horizonTimeSec = this.ctx.currentTime + lookaheadSec;
 
-    let lastKeyTriggerSec = -1;
-    let lastScratchTriggerSec = -1;
-
     while (this.nextIndex < this.notes.length) {
       const note = this.notes[this.nextIndex];
       const deltaChartSec = (note.timeMs + this.offsetMs - this.anchorChartTimeMs) / 1000;
@@ -345,11 +375,15 @@ export class HandclapEngine {
       if (!isScratch && !this.keyEnabled) continue;
 
       if (isScratch) {
-        if (Math.abs(targetSec - lastScratchTriggerSec) < 0.002) continue;
-        lastScratchTriggerSec = targetSec;
+        if (this.lastScratchTriggerSec >= 0 && Math.abs(targetSec - this.lastScratchTriggerSec) < 0.002) {
+          continue;
+        }
+        this.lastScratchTriggerSec = targetSec;
       } else {
-        if (Math.abs(targetSec - lastKeyTriggerSec) < 0.002) continue;
-        lastKeyTriggerSec = targetSec;
+        if (this.lastKeyTriggerSec >= 0 && Math.abs(targetSec - this.lastKeyTriggerSec) < 0.002) {
+          continue;
+        }
+        this.lastKeyTriggerSec = targetSec;
       }
 
       const buf = this.resolveBuffer(isScratch ? 'scratch' : 'key');

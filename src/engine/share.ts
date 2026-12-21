@@ -1,3 +1,11 @@
+import {
+  GENERATOR_VERSION,
+  RATE_MAX,
+  RATE_MIN,
+  SHARE_CODE_MAX_LEN,
+  SHARE_DECODED_MAX_BYTES,
+  SUPPORTED_GENERATOR_VERSIONS,
+} from './limits';
 import type {
   ChartMode,
   CnStyle,
@@ -5,6 +13,7 @@ import type {
   DrillPatternId,
   GachiDivision,
   GeneratorConfig,
+  KeySoundPreset,
   MixableMode,
   NoteColors,
   PlacementOption,
@@ -12,6 +21,7 @@ import type {
   ReliefLevel,
   SavedChartItem,
   ScratchRhythmMode,
+  ScratchSoundPreset,
   ScratchStyle,
   SoflanType,
   StairsDivision,
@@ -19,7 +29,8 @@ import type {
 
 const SETTINGS_KEY = 'iidx-shadow-trainer:play-settings-v1';
 const SAVED_CHARTS_KEY = 'iidx-shadow-trainer:saved-charts-v1';
-const SHARE_PREFIX = 'IIDX1-';
+const SHARE_PREFIX_V1 = 'IIDX1-';
+const SHARE_PREFIX_V2 = 'IIDX2-';
 
 export const DEFAULT_NOTE_COLORS: NoteColors = {
   whiteKey: '#f8fafc',
@@ -59,7 +70,7 @@ export const DEFAULT_PLAY_SETTINGS: PlaySettings = {
 
 export const DEFAULT_GENERATOR_CONFIG: GeneratorConfig = {
   mode: 'randa',
-  level: 5, // 初期値: Lv.5 (☆12上 / sl4-5 / ★6-9)
+  level: 5,
   bpm: 180,
   density: 15.5,
   measures: 32,
@@ -134,6 +145,8 @@ const VALID_PLACEMENTS: PlacementOption[] = [
   'no-scratch',
   'alt-mirror',
 ];
+const VALID_KEY_PRESETS: KeySoundPreset[] = ['light-click', 'crisp-clap', 'wood-tick', 'custom'];
+const VALID_SCRATCH_PRESETS: ScratchSoundPreset[] = ['deep-perc', 'vinyl-zip', 'low-thud', 'custom'];
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
@@ -143,6 +156,42 @@ function clampNum(v: unknown, min: number, max: number, fallback: number): numbe
 
 function safeHex(v: unknown, fallback: string): string {
   return typeof v === 'string' && HEX_COLOR_RE.test(v) ? v : fallback;
+}
+
+// 誤コピー・文字欠損検知用の 32bit FNV-1a ハッシュ（8桁16進数）
+function fnv1aHex(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function encodeBase64Url(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodeBase64Url(b64url: string): string {
+  if (!/^[A-Za-z0-9_-]+$/.test(b64url)) {
+    throw new Error('共有コードに不正な文字が含まれています。');
+  }
+  const base64 = b64url.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+  const binary = atob(padded);
+  if (binary.length > SHARE_DECODED_MAX_BYTES) {
+    throw new Error('共有コードのデータサイズが上限（32KB）を超えています。');
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
 }
 
 export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
@@ -266,18 +315,14 @@ export function loadPlaySettings(): PlaySettings {
     const obj = JSON.parse(raw) as Partial<PlaySettings>;
     const d = DEFAULT_PLAY_SETTINGS;
     const rawColors = (obj.colors ?? {}) as Partial<NoteColors>;
-    const safeKeyPreset =
-      obj.keySoundPreset === 'light-click' ||
-      obj.keySoundPreset === 'crisp-clap' ||
-      obj.keySoundPreset === 'wood-tick'
-        ? obj.keySoundPreset
-        : d.keySoundPreset;
-    const safeScratchPreset =
-      obj.scratchSoundPreset === 'deep-perc' ||
-      obj.scratchSoundPreset === 'vinyl-zip' ||
-      obj.scratchSoundPreset === 'low-thud'
-        ? obj.scratchSoundPreset
-        : d.scratchSoundPreset;
+    const safeKeyPreset = VALID_KEY_PRESETS.includes(obj.keySoundPreset as KeySoundPreset)
+      ? (obj.keySoundPreset as KeySoundPreset)
+      : d.keySoundPreset;
+    const safeScratchPreset = VALID_SCRATCH_PRESETS.includes(
+      obj.scratchSoundPreset as ScratchSoundPreset
+    )
+      ? (obj.scratchSoundPreset as ScratchSoundPreset)
+      : d.scratchSoundPreset;
     const placement = VALID_PLACEMENTS.includes(obj.placement as PlacementOption)
       ? (obj.placement as PlacementOption)
       : d.placement;
@@ -295,7 +340,7 @@ export function loadPlaySettings(): PlaySettings {
       hsStep: obj.hsStep === 0.25 ? 0.25 : 0.5,
       placement,
       placementSeed: Math.round(clampNum(obj.placementSeed, 1, 2_147_483_647, d.placementSeed)),
-      playbackRate: Number(clampNum(obj.playbackRate, 0.5, 1.5, d.playbackRate).toFixed(2)),
+      playbackRate: Number(clampNum(obj.playbackRate, RATE_MIN, RATE_MAX, d.playbackRate).toFixed(2)),
       autoStepUpEnabled: Boolean(obj.autoStepUpEnabled),
       autoStepUpMeasures: obj.autoStepUpMeasures === 16 ? 16 : 8,
       autoStepUpDelta: Number(clampNum(obj.autoStepUpDelta, 0.02, 0.15, d.autoStepUpDelta).toFixed(2)),
@@ -341,13 +386,29 @@ export function loadSavedCharts(): SavedChartItem[] {
     return parsed
       .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
       .slice(0, 100)
-      .map((item) => ({
-        id: typeof item.id === 'string' ? item.id.slice(0, 32) : String(Date.now()),
-        title: typeof item.title === 'string' ? item.title.slice(0, 60) : '無題の練習譜面',
-        comment: typeof item.comment === 'string' ? item.comment.slice(0, 140) : '',
-        createdAt: typeof item.createdAt === 'string' ? item.createdAt : '',
-        config: sanitizeGeneratorConfig(item.config),
-      }));
+      .map((item) => {
+        const placement = VALID_PLACEMENTS.includes(item.placement as PlacementOption)
+          ? (item.placement as PlacementOption)
+          : undefined;
+        const placementSeed =
+          typeof item.placementSeed === 'number' && Number.isFinite(item.placementSeed)
+            ? Math.round(clampNum(item.placementSeed, 1, 2_147_483_647, DEFAULT_PLAY_SETTINGS.placementSeed))
+            : undefined;
+        const playbackRate =
+          typeof item.playbackRate === 'number' && Number.isFinite(item.playbackRate)
+            ? Number(clampNum(item.playbackRate, RATE_MIN, RATE_MAX, 1.0).toFixed(2))
+            : undefined;
+        return {
+          id: typeof item.id === 'string' ? item.id.slice(0, 32) : String(Date.now()),
+          title: typeof item.title === 'string' ? item.title.slice(0, 60) : '無題の練習譜面',
+          comment: typeof item.comment === 'string' ? item.comment.slice(0, 140) : '',
+          createdAt: typeof item.createdAt === 'string' ? item.createdAt : '',
+          config: sanitizeGeneratorConfig(item.config),
+          placement,
+          placementSeed,
+          playbackRate,
+        };
+      });
   } catch {
     return [];
   }
@@ -361,43 +422,123 @@ export function saveSavedCharts(items: SavedChartItem[]): void {
   }
 }
 
-export function encodeShareCode(config: GeneratorConfig, title: string, comment: string): string {
-  const payload = {
-    t: title.trim().slice(0, 60),
-    c: comment.trim().slice(0, 140),
-    g: config,
-  };
-  const bytes = new TextEncoder().encode(JSON.stringify(payload));
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  const b64 = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  return `${SHARE_PREFIX}${b64}`;
+// --- 共有コード v2 (IIDX2-) ＆ v1 (IIDX1-) 互換デコーダ ---
+
+export interface ShareExtras {
+  placement?: PlacementOption;
+  placementSeed?: number;
+  playbackRate?: number;
 }
 
-export function decodeShareCode(
-  code: string
-): { title: string; comment: string; config: GeneratorConfig } {
+export interface DecodedShareResult {
+  schemaVersion: 1 | 2;
+  generatorVersion: string;
+  title: string;
+  comment: string;
+  config: GeneratorConfig;
+  placement?: PlacementOption;
+  placementSeed?: number;
+  playbackRate?: number;
+}
+
+export function encodeShareCode(
+  config: GeneratorConfig,
+  title: string,
+  comment: string,
+  extras?: ShareExtras
+): string {
+  const payload: Record<string, unknown> = {
+    v: 2,
+    gv: GENERATOR_VERSION,
+    t: title.trim().slice(0, 60),
+    c: comment.trim().slice(0, 140),
+    g: sanitizeGeneratorConfig(config),
+  };
+
+  if (extras?.placement && VALID_PLACEMENTS.includes(extras.placement)) {
+    payload.pl = extras.placement;
+  }
+  if (typeof extras?.placementSeed === 'number' && Number.isFinite(extras.placementSeed)) {
+    payload.ps = Math.round(clampNum(extras.placementSeed, 1, 2_147_483_647, DEFAULT_PLAY_SETTINGS.placementSeed));
+  }
+  if (typeof extras?.playbackRate === 'number' && Number.isFinite(extras.playbackRate)) {
+    payload.r = Number(clampNum(extras.playbackRate, RATE_MIN, RATE_MAX, 1.0).toFixed(2));
+  }
+
+  const body = encodeBase64Url(JSON.stringify(payload));
+  const checksum = fnv1aHex(body);
+  return `${SHARE_PREFIX_V2}${checksum}.${body}`;
+}
+
+export function decodeShareCode(code: string): DecodedShareResult {
   const trimmed = code.trim();
-  if (!trimmed.startsWith(SHARE_PREFIX)) {
-    throw new Error('共有コードは「IIDX1-」で始まる形式を入力してください。');
+  if (trimmed.length === 0) {
+    throw new Error('共有コードを入力してください。');
   }
-  const body = trimmed.slice(SHARE_PREFIX.length).replace(/-/g, '+').replace(/_/g, '/');
-  const padded = body + '='.repeat((4 - (body.length % 4)) % 4);
-  const binary = atob(padded);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
+  if (trimmed.length > SHARE_CODE_MAX_LEN) {
+    throw new Error(`共有コードが長すぎます（上限 ${SHARE_CODE_MAX_LEN} 文字）。`);
   }
-  const parsed = JSON.parse(new TextDecoder().decode(bytes)) as {
-    t?: unknown;
-    c?: unknown;
-    g?: unknown;
-  };
-  return {
-    title: typeof parsed.t === 'string' && parsed.t.trim() ? parsed.t.slice(0, 60) : '共有譜面',
-    comment: typeof parsed.c === 'string' ? parsed.c.slice(0, 140) : '',
-    config: sanitizeGeneratorConfig(parsed.g),
-  };
+
+  if (trimmed.startsWith(SHARE_PREFIX_V2)) {
+    const rest = trimmed.slice(SHARE_PREFIX_V2.length);
+    const dotIdx = rest.indexOf('.');
+    if (dotIdx !== 8) {
+      throw new Error('IIDX2- 共有コードの形式が不正です。');
+    }
+    const givenHash = rest.slice(0, 8).toLowerCase();
+    const body = rest.slice(9);
+    if (!body || fnv1aHex(body) !== givenHash) {
+      throw new Error('共有コードが破損しているか、コピー時に文字が欠けています（チェックサム不一致）。');
+    }
+
+    const parsed = JSON.parse(decodeBase64Url(body)) as Record<string, unknown>;
+    if (parsed.v !== 2) {
+      throw new Error('未対応の共有コードスキーマバージョンです。');
+    }
+    const gv = typeof parsed.gv === 'string' ? parsed.gv : '';
+    if (!(SUPPORTED_GENERATOR_VERSIONS as readonly string[]).includes(gv)) {
+      throw new Error(`非対応のジェネレータバージョンです（${gv || '不明'}）。アプリを最新版へ更新してください。`);
+    }
+
+    const placement = VALID_PLACEMENTS.includes(parsed.pl as PlacementOption)
+      ? (parsed.pl as PlacementOption)
+      : undefined;
+    const placementSeed =
+      typeof parsed.ps === 'number' && Number.isFinite(parsed.ps)
+        ? Math.round(clampNum(parsed.ps, 1, 2_147_483_647, DEFAULT_PLAY_SETTINGS.placementSeed))
+        : undefined;
+    const playbackRate =
+      typeof parsed.r === 'number' && Number.isFinite(parsed.r)
+        ? Number(clampNum(parsed.r, RATE_MIN, RATE_MAX, 1.0).toFixed(2))
+        : undefined;
+
+    return {
+      schemaVersion: 2,
+      generatorVersion: gv,
+      title: typeof parsed.t === 'string' && parsed.t.trim() ? parsed.t.slice(0, 60) : '共有譜面',
+      comment: typeof parsed.c === 'string' ? parsed.c.slice(0, 140) : '',
+      config: sanitizeGeneratorConfig(parsed.g),
+      placement,
+      placementSeed,
+      playbackRate,
+    };
+  }
+
+  if (trimmed.startsWith(SHARE_PREFIX_V1)) {
+    const body = trimmed.slice(SHARE_PREFIX_V1.length);
+    const parsed = JSON.parse(decodeBase64Url(body)) as {
+      t?: unknown;
+      c?: unknown;
+      g?: unknown;
+    };
+    return {
+      schemaVersion: 1,
+      generatorVersion: '1.0.0',
+      title: typeof parsed.t === 'string' && parsed.t.trim() ? parsed.t.slice(0, 60) : '共有譜面',
+      comment: typeof parsed.c === 'string' ? parsed.c.slice(0, 140) : '',
+      config: sanitizeGeneratorConfig(parsed.g),
+    };
+  }
+
+  throw new Error('共有コードは「IIDX2-」または「IIDX1-」で始まる形式を入力してください。');
 }

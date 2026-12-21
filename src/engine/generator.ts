@@ -577,19 +577,19 @@ export function applyLevelScaling(
   };
 }
 
-// ガチ押し用：レベルごとの安全下限(gachiMinMs)を守りつつ目標間隔に最も近い分割を選択
+// ガチ押し用：レベルごとの安全下限(gachiMinMs)を守りつつ目標間隔に最も近い分割を選択（4分まで安全フォールバック）
 export function resolveGachiDivision(
   bpm: number,
   setting: GachiDivision,
   level: DifficultyLevel
-): 8 | 12 | 16 {
+): 4 | 8 | 12 | 16 {
   if (setting !== 'auto') return setting;
   const meta = getLevelMeta(level);
-  const candidates: (8 | 12 | 16)[] = [8, 12, 16];
+  const candidates: (4 | 8 | 12 | 16)[] = [4, 8, 12, 16];
   const valid = candidates.filter((div) => ((4 / div) * 60_000) / bpm >= meta.gachiMinMs);
-  const pool = valid.length > 0 ? valid : [8 as const];
+  const pool = valid.length > 0 ? valid : [4 as const];
 
-  let best: 8 | 12 | 16 = pool[0];
+  let best: 4 | 8 | 12 | 16 = pool[0];
   let bestDiff = Infinity;
   for (const div of pool) {
     const ms = ((4 / div) * 60_000) / bpm;
@@ -606,13 +606,28 @@ export function getGachiIntervalInfo(
   bpm: number,
   setting: GachiDivision,
   level: DifficultyLevel
-): { div: 8 | 12 | 16; intervalMs: number; equiv16thBpm: number; equiv8thBpm: number } {
+): {
+  div: 4 | 8 | 12 | 16;
+  intervalMs: number;
+  equiv16thBpm: number;
+  equiv8thBpm: number;
+  belowMinWarning: boolean;
+  minAllowedMs: number;
+} {
+  const meta = getLevelMeta(level);
   const div = resolveGachiDivision(bpm, setting, level);
   const stepBeats = 4 / div;
   const intervalMs = (stepBeats * 60_000) / bpm;
   const equiv16thBpm = Math.round(15_000 / intervalMs);
   const equiv8thBpm = Math.round(30_000 / intervalMs);
-  return { div, intervalMs, equiv16thBpm, equiv8thBpm };
+  return {
+    div,
+    intervalMs,
+    equiv16thBpm,
+    equiv8thBpm,
+    belowMinWarning: intervalMs < meta.gachiMinMs - 0.1,
+    minAllowedMs: meta.gachiMinMs,
+  };
 }
 
 // 実測の平均密度＆1秒スライディング窓での最大瞬間密度を算出
@@ -1320,14 +1335,14 @@ function generateChunkMeasures(
         if (s % Math.max(1, Math.round(div / 8)) === 0) tryPlaceScratch(beat);
       }
     } else if (mode === 'gachi') {
-      // ガチ押し（腕押しフィジカル）：縦連標準混入 ＋ 高Lvでは「空きレーン毎打移動＋7個全押し連続禁止」
+      // ガチ押し（腕押しフィジカル）：縦連標準混入 ＋ 高Lvでは「空きレーン毎打移動＋アクセント7個全押し（連続禁止）」
       const div = resolveGachiDivision(bpm, config.gachiDivision, config.level);
       const stepBeats = 4 / div;
       const stepSec = (stepBeats * 60) / bpm;
       const stepMs = stepSec * 1000;
 
       const maxGachiSimul = Math.min(7, levelMeta.gachiMaxSimul);
-      const gachiWave = 0.88 + (barWave - 0.84) * 0.72; // 緩急ウェーブ（0.88 ~ 1.12）
+      const gachiWave = 0.88 + (barWave - 0.84) * 0.72;
 
       for (let s = 0; s < div; s++) {
         const beat = measureStartBeat + s * stepBeats;
@@ -1338,9 +1353,21 @@ function generateChunkMeasures(
         const spread = (rng() - 0.5) * 1.5 + accent;
         let rawCount = Math.max(1, Math.min(maxGachiSimul, Math.round(expected + spread)));
 
-        // 全押し化（あんみつ化）防止：7個押しは最大20%のアクセントに留め、2連続7個押しを絶対禁止
-        if (rawCount >= 7) {
-          const prevWasFull = prevLanes.size >= 7;
+        // Lv.14〜16 のアクセント拍（小節頭、Lv.15以上は3拍目頭も対象）で明示的に7個全押しを抽選（連続禁止）
+        const isAccentBeat = s === 0 || (config.level >= 15 && s === Math.floor(div / 2));
+        const prevWasFull = prevLanes.size >= 7;
+        const accentSevenProb =
+          config.level === 14 ? 0.14 : config.level === 15 ? 0.18 : 0.22;
+
+        if (
+          maxGachiSimul >= 7 &&
+          isAccentBeat &&
+          !prevWasFull &&
+          countActiveCn(timeMs) === 0 &&
+          rng() < accentSevenProb
+        ) {
+          rawCount = 7;
+        } else if (rawCount >= 7) {
           if (prevWasFull || rng() > 0.2) {
             rawCount = 6;
           }
@@ -1349,8 +1376,15 @@ function generateChunkMeasures(
         const count = applyCnRelief(rawCount, timeMs);
         const chosen = new Set<number>();
 
-        // 5〜6個押し帯（空きレーン探し）：空ける1〜2レーンを「直前の空きレーンと別位置」へ強制移動
-        if (count === 5 || count === 6) {
+        if (count === 7) {
+          const fastGuard = Math.min(config.sranGuardMs, stepMs * 0.75);
+          for (const lane of keys) {
+            if (tryPlaceKeyNote(beat, lane, fastGuard, false)) {
+              chosen.add(lane);
+            }
+          }
+          prevEmptyLanes = new Set<number>();
+        } else if (count === 5 || count === 6) {
           const gapCount = 7 - count;
           const nonPrevGaps = keys.filter((k) => !prevEmptyLanes.has(k));
           const gapPool = [
