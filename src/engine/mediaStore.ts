@@ -1,10 +1,13 @@
 import { MAX_AUDIO_FILE_BYTES, MAX_MEDIA_BYTES } from './limits';
-import type { CoverMediaAsset } from './types';
+import type { CoverMediaAsset, JudgeKind, JudgeSkinAsset } from './types';
 
 const DB_NAME = 'iidx-shadow-trainer-media-v1';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const COVER_STORE = 'covers';
 const SOUND_STORE = 'sounds';
+const JUDGE_SKIN_STORE = 'judgeSkins';
+
+export const ALL_JUDGE_KINDS: JudgeKind[] = ['PGREAT', 'GREAT', 'GOOD', 'BAD', 'POOR'];
 
 interface StoredCoverRecord {
   slot: 'sudden' | 'lift';
@@ -19,6 +22,12 @@ interface StoredSoundRecord {
   blob: Blob;
 }
 
+interface StoredJudgeSkinRecord {
+  kind: JudgeKind;
+  name: string;
+  blob: Blob;
+}
+
 function openMediaDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = window.indexedDB.open(DB_NAME, DB_VERSION);
@@ -29,6 +38,9 @@ function openMediaDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(SOUND_STORE)) {
         db.createObjectStore(SOUND_STORE, { keyPath: 'slot' });
+      }
+      if (!db.objectStoreNames.contains(JUDGE_SKIN_STORE)) {
+        db.createObjectStore(JUDGE_SKIN_STORE, { keyPath: 'kind' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -71,6 +83,23 @@ function createMediaElement(
       URL.revokeObjectURL(objectUrl);
       reject(new Error('動画の読み込みに失敗しました（MP4 / WebM を推奨）。'));
     };
+  });
+}
+
+function createJudgeSkinAsset(
+  kind: JudgeKind,
+  name: string,
+  blob: Blob
+): Promise<JudgeSkinAsset> {
+  const objectUrl = URL.createObjectURL(blob);
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve({ kind, name, objectUrl, image: img });
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('判定スキン画像の読み込みに失敗しました。'));
+    };
+    img.src = objectUrl;
   });
 }
 
@@ -199,4 +228,76 @@ export async function deleteCustomSoundFile(slot: 'key' | 'scratch'): Promise<vo
   } catch {
     // 無視
   }
+}
+
+// --- 自作判定文字スキン画像（PGREAT〜POOR）の IndexedDB 永続化 ---
+
+export async function saveJudgeSkinImage(
+  kind: JudgeKind,
+  file: File
+): Promise<JudgeSkinAsset> {
+  if (file.size > MAX_AUDIO_FILE_BYTES) {
+    throw new Error('判定スキン画像は 5MB 以下にしてください。');
+  }
+  if (!file.type.startsWith('image/')) {
+    throw new Error('透過 PNG / WebP 等の画像ファイルを選択してください。');
+  }
+  const asset = await createJudgeSkinAsset(kind, file.name, file);
+
+  const db = await openMediaDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(JUDGE_SKIN_STORE, 'readwrite');
+    const record: StoredJudgeSkinRecord = { kind, name: file.name, blob: file };
+    tx.objectStore(JUDGE_SKIN_STORE).put(record);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('判定スキンの保存に失敗しました。'));
+  });
+  db.close();
+  return asset;
+}
+
+export async function loadAllJudgeSkins(): Promise<Partial<Record<JudgeKind, JudgeSkinAsset>>> {
+  const result: Partial<Record<JudgeKind, JudgeSkinAsset>> = {};
+  try {
+    const db = await openMediaDb();
+    for (const kind of ALL_JUDGE_KINDS) {
+      const record = await new Promise<StoredJudgeSkinRecord | undefined>((resolve, reject) => {
+        const tx = db.transaction(JUDGE_SKIN_STORE, 'readonly');
+        const req = tx.objectStore(JUDGE_SKIN_STORE).get(kind);
+        req.onsuccess = () => resolve(req.result as StoredJudgeSkinRecord | undefined);
+        req.onerror = () => reject(req.error);
+      });
+      if (record) {
+        try {
+          result[kind] = await createJudgeSkinAsset(record.kind, record.name, record.blob);
+        } catch {
+          // 破損レコードは無視
+        }
+      }
+    }
+    db.close();
+  } catch {
+    // IndexedDB 未対応環境は無視
+  }
+  return result;
+}
+
+export async function deleteJudgeSkinImage(kind: JudgeKind): Promise<void> {
+  try {
+    const db = await openMediaDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(JUDGE_SKIN_STORE, 'readwrite');
+      tx.objectStore(JUDGE_SKIN_STORE).delete(kind);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // 無視
+  }
+}
+
+export function disposeJudgeSkinAsset(asset: JudgeSkinAsset | undefined): void {
+  if (!asset) return;
+  URL.revokeObjectURL(asset.objectUrl);
 }

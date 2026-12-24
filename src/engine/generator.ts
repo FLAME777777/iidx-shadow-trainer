@@ -577,6 +577,16 @@ export function applyLevelScaling(
   };
 }
 
+// REV-15: 縦連モード（standard / strict / wild）に応じた同一レーン最小間隔(ms)を算出
+export function resolveEffectiveJackGuardMs(
+  sranGuardMs: number,
+  jackMode: GeneratorConfig['jackMode']
+): number {
+  if (jackMode === 'strict') return Math.max(sranGuardMs, 75);
+  if (jackMode === 'wild') return Math.min(sranGuardMs, 20);
+  return sranGuardMs;
+}
+
 // ガチ押し用：レベルごとの安全下限(gachiMinMs)を守りつつ目標間隔に最も近い分割を選択（4分まで安全フォールバック）
 export function resolveGachiDivision(
   bpm: number,
@@ -1068,6 +1078,8 @@ function generateChunkMeasures(
   _state.chunkIndex++;
 
   const keys = [1, 2, 3, 4, 5, 6, 7];
+  const effectiveJackGuardMs = resolveEffectiveJackGuardMs(config.sranGuardMs, config.jackMode);
+  const strictFloorMs = config.jackMode === 'strict' ? effectiveJackGuardMs : 0;
   const levelMeta = getLevelMeta(config.level);
   const blockSize = config.mode === 'mix' ? config.mixBlockMeasures : Math.max(4, measureCount);
   const activeMixPool: MixableMode[] =
@@ -1136,7 +1148,8 @@ function generateChunkMeasures(
   };
 
   const canPlaceLane = (lane: number, timeMs: number, guardMs: number): boolean => {
-    return timeMs - _state.lastLaneEndMs[lane] >= guardMs;
+    const appliedGuard = lane === 0 ? guardMs : Math.max(guardMs, strictFloorMs);
+    return timeMs - _state.lastLaneEndMs[lane] >= appliedGuard;
   };
 
   const tryPlaceExplicitCn = (
@@ -1269,13 +1282,19 @@ function generateChunkMeasures(
 
       // Stella上位(Lv.9+)では「微縦連」や「直前隣接シフト」を混ぜて乱打の技術難度を上げる
       const microJackChance =
-        mode === 'sran'
-          ? 0.42
-          : config.level >= 13
-            ? 0.24
-            : config.level >= 9
-              ? 0.14
-              : 0;
+        config.jackMode === 'strict'
+          ? mode === 'sran'
+            ? 0.2
+            : 0
+          : config.jackMode === 'wild'
+            ? 0.55
+            : mode === 'sran'
+              ? 0.42
+              : config.level >= 13
+                ? 0.24
+                : config.level >= 9
+                  ? 0.14
+                  : 0;
 
       for (let s = 0; s < div; s++) {
         const beat = measureStartBeat + s * stepBeats;

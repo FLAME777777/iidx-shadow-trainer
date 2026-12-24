@@ -61,6 +61,7 @@ export type CnStyle = 'hold-and-tap' | 'complex-swap' | 'mixed';
 export type StairsDivision = 12 | 16 | 24 | 32 | 'mix';
 export type GachiDivision = 'auto' | 8 | 12 | 16;
 export type ReliefLevel = 'standard' | 'hard' | 'none';
+export type JackMode = 'standard' | 'strict' | 'wild';
 export type PlaySide = '1P' | '2P';
 export type NoteType = 0 | 1; // 0: 通常ノーツ, 1: チャージノーツ(CN)
 
@@ -69,6 +70,12 @@ export type ScratchSoundPreset = 'deep-perc' | 'vinyl-zip' | 'low-thud' | 'custo
 
 export type InputSource = 'keyboard' | 'gamepad';
 export type InputEdgeKind = 'press' | 'release';
+
+export type JudgeKind = 'PGREAT' | 'GREAT' | 'GOOD' | 'BAD' | 'POOR';
+export type GaugeType = 'normal' | 'hard' | 'ex-hard';
+export type JudgeStyle = 'arcade-flash' | 'fixed-color' | 'monochrome' | 'custom-image';
+export type ScratchVisualMode = 'normal' | 'dim' | 'scratch-only';
+export type ColorPalettePreset = 'default' | 'colorblind-okabe' | 'high-contrast' | 'custom';
 
 export interface InputEventRecord {
   lane: number; // 0: スクラッチ, 1-7: 鍵盤
@@ -86,6 +93,73 @@ export interface TimingDiagnosticsSnapshot {
   outputLatencyMs: number;
   clockMode: 'outputTimestamp' | 'latencyFallback' | 'uninitialized';
   recordedPressCount: number;
+}
+
+export interface JudgeRecord {
+  noteId: number;
+  lane: number;
+  phase: 'tap' | 'cn-head' | 'cn-tail' | 'empty';
+  judge: JudgeKind;
+  deltaMs: number; // 入力時刻 - 目標時刻 (負=FAST, 正=SLOW, 見逃し=NaN)
+  targetTimeMs: number;
+  isFast: boolean;
+  isSlow: boolean;
+  isEmptyPoor: boolean;
+  missed: boolean;
+}
+
+export interface JudgeFeedback {
+  judge: JudgeKind;
+  combo: number;
+  deltaMs: number;
+  isFast: boolean;
+  isSlow: boolean;
+  isEmptyPoor: boolean;
+  shownAtPerfMs: number;
+}
+
+export interface GaugeSample {
+  timeMs: number;
+  gauge: number;
+}
+
+export interface JudgeCounts {
+  PGREAT: number;
+  GREAT: number;
+  GOOD: number;
+  BAD: number;
+  POOR: number;
+  emptyPoor: number;
+}
+
+export interface JudgeLiveSnapshot {
+  gaugeType: GaugeType;
+  gauge: number;
+  gaugeDead: boolean;
+  gaugeDeadAtMs: number | null;
+  exScore: number;
+  maxPossibleEx: number;
+  judgedCount: number;
+  totalJudgements: number;
+  scoreRate: number;
+  djLevel: 'AAA' | 'AA' | 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+  combo: number;
+  maxCombo: number;
+  counts: JudgeCounts;
+  fastCount: number;
+  slowCount: number;
+  lastFeedback: JudgeFeedback | null;
+  consumedNoteIds: ReadonlySet<number>;
+  holdingNoteIds: ReadonlySet<number>;
+  failedCnIds: ReadonlySet<number>;
+  completedCnIds: ReadonlySet<number>;
+}
+
+export interface JudgeSkinAsset {
+  kind: JudgeKind;
+  name: string;
+  objectUrl: string;
+  image: HTMLImageElement;
 }
 
 export interface NoteColors {
@@ -130,6 +204,7 @@ export interface GeneratorConfig {
   measures: number;
   infinite: boolean;
   sranGuardMs: number;
+  jackMode: JackMode;
   scratchRate: number;
   cnEnabled: boolean;
   cnRate: number;
@@ -209,6 +284,15 @@ export interface PlaySettings {
   metronomeQuarterVolume: number;
   metronomeEighthVolume: number;
   metronomeOffbeatVolume: number;
+  judgeEnabled: boolean;
+  gaugeType: GaugeType;
+  judgePositionPct: number;
+  judgeStyle: JudgeStyle;
+  showFastSlow: boolean;
+  showEarlyLateMs: boolean;
+  scratchVisualMode: ScratchVisualMode;
+  colorPreset: ColorPalettePreset;
+  breakReminderMinutes: number;
   colors: NoteColors;
 }
 
@@ -256,3 +340,126 @@ export type CaptureTarget =
   | 'e4'
   | 'scratchAxis'
   | null;
+
+  export type ClearLamp =
+  | 'FULL COMBO'
+  | 'EX-HARD CLEAR'
+  | 'HARD CLEAR'
+  | 'CLEAR'
+  | 'FAILED'
+  | 'PRACTICE';
+
+export interface TimingBin {
+  fromMs: number;
+  toMs: number;
+  count: number;
+  isPgreatZone: boolean;
+}
+
+export interface LaneSyncStat {
+  lane: number; // 0: 皿, 1-7: 鍵盤
+  totalNotes: number;
+  hitCount: number;
+  missCount: number;
+  emptyPoorCount: number;
+  missRate: number;
+  meanMs: number | null;
+  sdMs: number | null;
+  chordDropCount: number;
+}
+
+export interface ResultSummary {
+  clearLamp: ClearLamp;
+  meanMs: number | null;
+  medianMs: number | null;
+  sdMs: number | null;
+  validTimingSamples: number;
+  histogram: TimingBin[];
+  laneStats: LaneSyncStat[];
+  weakestLane: number | null;
+  partialChordDropGroups: number;
+  evaluatedChordGroups: number;
+}
+
+export interface PlayResultPayload {
+  completed: boolean;
+  modeLabel: string;
+  levelLabel: string;
+  tableTag: string;
+  bpm: number;
+  playbackRate: number;
+  placementLabel: string;
+  seed: number;
+  snapshot: JudgeLiveSnapshot;
+  gaugeHistory: GaugeSample[];
+  summary: ResultSummary;
+  chartDurationMs: number;
+  estimatedHz: number;
+  isLowRefreshWarning: boolean;
+}
+
+export interface PlayHistoryEntry {
+  id: string;
+  playedAt: string;
+  mode: ChartMode;
+  level: DifficultyLevel;
+  bpm: number;
+  playbackRate: number;
+  placement: PlacementOption;
+  seed: number;
+  scoreRate: number; // 0..1
+  exScore: number;
+  maxPossibleEx: number;
+  djLevel: 'AAA' | 'AA' | 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+  clearLamp: ClearLamp;
+  gaugeType: GaugeType;
+  missRate: number; // 0..1
+  meanMs: number | null;
+  sdMs: number | null;
+  weakestLane: number | null;
+}
+
+export interface ModeAnalyticsRow {
+  mode: ChartMode;
+  label: string;
+  playCount: number;
+  avgScoreRate: number | null; // 0..1
+  bestScoreRate: number | null; // 0..1
+  avgLevel: number | null;
+  avgMissRate: number | null;
+  avgSdMs: number | null;
+  diffFromOverallPct: number | null; // 全系統平均との差（ポイント：例 +4.2 / -5.8）
+  status: 'strong' | 'neutral' | 'weak' | 'unplayed';
+  confidence: 'low' | 'medium' | 'high';
+}
+
+export interface AnalyticsProfile {
+  totalPlays: number;
+  playedModeCount: number;
+  overallAvgScoreRate: number | null; // 0..1
+  rows: ModeAnalyticsRow[];
+  topStrengths: ModeAnalyticsRow[];
+  topWeaknesses: ModeAnalyticsRow[];
+}
+
+export interface CountermeasureLaunchSpec {
+  title: string;
+  reason: string;
+  presetId?: string;
+  config: GeneratorConfig;
+  placement: PlacementOption;
+  playbackRate: number;
+}
+
+export interface WeaknessMenuItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  recommendedText: string;
+  guide: string;
+  presetId: string;
+  level: DifficultyLevel;
+  playbackRate: number;
+  placement: PlacementOption;
+  configPatch?: Partial<GeneratorConfig>;
+}

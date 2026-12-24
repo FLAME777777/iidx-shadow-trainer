@@ -1,5 +1,13 @@
 import { timeMsToBeatAndBpm } from './generator';
-import type { ChartData, CoverMediaAsset, PlaySettings } from './types';
+import type {
+  ChartData,
+  CoverMediaAsset,
+  JudgeKind,
+  JudgeLiveSnapshot,
+  JudgeSkinAsset,
+  JudgeStyle,
+  PlaySettings,
+} from './types';
 
 export function computeEffectiveWhite(settings: PlaySettings): number {
   const sudden = settings.suddenEnabled ? settings.suddenPlus : 0;
@@ -69,6 +77,33 @@ function drawCoverMedia(
   return true;
 }
 
+/**
+ * 本家 IIDX 準拠の低刺激な判定文字カラー：
+ * - PGREAT: ピカグレ点滅（#bceaff / #fff4c4 / #f0e8ff）のRGB平均 #e3eceb（固定色時）
+ * - GREAT / GOOD / BAD / POOR: 視界の邪魔にならない暖色系のなだらかなトーン差
+ */
+function resolveJudgeTextColor(
+  judge: JudgeKind,
+  style: JudgeStyle,
+  nowPerfMs: number
+): string {
+  if (style === 'monochrome') {
+    if (judge === 'PGREAT') return '#eef2f6';
+    if (judge === 'GREAT') return '#cbd5e1';
+    if (judge === 'GOOD') return '#b0bccb';
+    return '#94a3b8';
+  }
+  if (style === 'arcade-flash' && judge === 'PGREAT') {
+    const phase = Math.floor(nowPerfMs / 34) % 3;
+    return phase === 0 ? '#bceaff' : phase === 1 ? '#fff4c4' : '#f0e8ff';
+  }
+  if (judge === 'PGREAT') return '#e3eceb';
+  if (judge === 'GREAT') return '#e0bd5a';
+  if (judge === 'GOOD') return '#d8a04c';
+  if (judge === 'BAD') return '#cf8346';
+  return '#c46a4a';
+}
+
 export function renderPlayfield(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -81,7 +116,10 @@ export function renderPlayfield(
   countdownMs = 0,
   activeLanes?: boolean[],
   suddenMedia: CoverMediaAsset | null = null,
-  liftMedia: CoverMediaAsset | null = null
+  liftMedia: CoverMediaAsset | null = null,
+  judgeState: JudgeLiveSnapshot | null = null,
+  judgeSkins: Partial<Record<JudgeKind, JudgeSkinAsset>> | null = null,
+  nowPerfMs = 0
 ): { currentBeat: number; currentBpm: number; effectiveGreen: number } {
   const colors = settings.colors;
 
@@ -112,7 +150,7 @@ export function renderPlayfield(
   for (const lane of laneOrder) {
     const rect = laneRects.get(lane)!;
     if (lane === 0) {
-      ctx.fillStyle = '#130b0e';
+      ctx.fillStyle = settings.scratchVisualMode === 'dim' ? '#0b0a0d' : '#130b0e';
     } else if (lane % 2 === 0) {
       ctx.fillStyle = '#0d111a';
     } else {
@@ -158,8 +196,14 @@ export function renderPlayfield(
       const grad = ctx.createLinearGradient(0, judgeY - beamH, 0, judgeY);
       const baseHex =
         lane === 0 ? colors.scratch : lane % 2 === 0 ? colors.blueKey : colors.whiteKey;
+      const alpha =
+        lane === 0 && settings.scratchVisualMode === 'dim'
+          ? 0.18
+          : lane !== 0 && settings.scratchVisualMode === 'scratch-only'
+            ? 0.12
+            : 0.44;
       grad.addColorStop(0, hexToRgba(baseHex, 0));
-      grad.addColorStop(1, hexToRgba(baseHex, 0.44));
+      grad.addColorStop(1, hexToRgba(baseHex, alpha));
       ctx.fillStyle = grad;
       ctx.fillRect(rect.x + 1, judgeY - beamH, rect.w - 2, beamH);
     }
@@ -245,54 +289,187 @@ export function renderPlayfield(
     if (endBeat < minVisibleBeat) continue;
     if (note.t > maxVisibleBeat) break;
 
+    // 正常に終点まで離し切った CN のみ消去。通常ノーツと失敗CNは判定ライン到達まで消さない。
+    if (note.type === 1 && settings.judgeEnabled && judgeState?.completedCnIds.has(note.id)) {
+      continue;
+    }
+
     const rect = laneRects.get(note.l);
     if (!rect) continue;
+
+    const isScratch = note.l === 0;
+    const isBlueKey = !isScratch && note.l % 2 === 0;
+    const noteAlpha =
+      isScratch && settings.scratchVisualMode === 'dim'
+        ? 0.26
+        : !isScratch && settings.scratchVisualMode === 'scratch-only'
+          ? 0.14
+          : 1.0;
 
     const x = rect.x + padX;
     const w = Math.max(4, rect.w - padX * 2);
     const yStart = beatToY(note.t);
-
-    const isScratch = note.l === 0;
-    const isBlueKey = !isScratch && note.l % 2 === 0;
     const fillColor = isScratch
       ? colors.scratch
       : isBlueKey
         ? colors.blueKey
         : colors.whiteKey;
 
+    ctx.save();
+    if (noteAlpha < 1) ctx.globalAlpha = noteAlpha;
+
     if (note.type === 1 && note.end !== undefined) {
+      // CN は鍵盤の色（白鍵＝白 / 黒鍵＝青 / 皿＝赤）で描画。途中離し・始点失敗時は暗色化して残す。
+      const isHolding = Boolean(settings.judgeEnabled && judgeState?.holdingNoteIds.has(note.id));
+      const isFailed = Boolean(settings.judgeEnabled && judgeState?.failedCnIds.has(note.id));
       const yEnd = beatToY(note.end);
-      const clampedBottom = Math.min(yStart, judgeY);
+      const clampedBottom = isHolding ? judgeY : Math.min(yStart, judgeY);
       const clampedTop = Math.max(yEnd, 0);
 
-      if (clampedBottom > clampedTop) {
-        ctx.fillStyle = hexToRgba(colors.cnBody, 0.42);
-        ctx.fillRect(x + 3, clampedTop, Math.max(2, w - 6), clampedBottom - clampedTop);
+      const failedBodyFill = isScratch
+        ? 'rgba(92, 42, 48, 0.36)'
+        : isBlueKey
+          ? 'rgba(38, 56, 88, 0.36)'
+          : 'rgba(92, 98, 110, 0.30)';
+      const failedBorder = isScratch
+        ? 'rgba(128, 58, 66, 0.50)'
+        : isBlueKey
+          ? 'rgba(62, 88, 130, 0.52)'
+          : 'rgba(125, 134, 148, 0.46)';
+      const failedCapColor = isScratch ? '#5e2c34' : isBlueKey ? '#2d4368' : '#535b68';
 
-        ctx.strokeStyle = colors.cnBody;
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(x + 3.5, clampedTop, Math.max(2, w - 7), clampedBottom - clampedTop);
+      if (clampedBottom > clampedTop) {
+        if (isFailed) {
+          ctx.fillStyle = failedBodyFill;
+          ctx.fillRect(x + 3, clampedTop, Math.max(2, w - 6), clampedBottom - clampedTop);
+          ctx.strokeStyle = failedBorder;
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(x + 3.5, clampedTop, Math.max(2, w - 7), clampedBottom - clampedTop);
+        } else {
+          ctx.fillStyle = hexToRgba(fillColor, isHolding ? 0.64 : 0.36);
+          ctx.fillRect(x + 3, clampedTop, Math.max(2, w - 6), clampedBottom - clampedTop);
+          ctx.strokeStyle = hexToRgba(fillColor, isHolding ? 1.0 : 0.88);
+          ctx.lineWidth = isHolding ? 2 : 1.5;
+          ctx.strokeRect(x + 3.5, clampedTop, Math.max(2, w - 7), clampedBottom - clampedTop);
+        }
       }
 
-      if (yStart <= judgeY + 4) {
-        ctx.fillStyle = fillColor;
+      if (!isHolding && yStart <= judgeY + 4) {
+        ctx.fillStyle = isFailed ? failedCapColor : fillColor;
         ctx.fillRect(x, yStart - noteH, w, noteH);
+        if (!isFailed) {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+          ctx.fillRect(x, yStart - noteH, w, 2);
+        }
       }
       if (yEnd <= judgeY + 4) {
-        ctx.fillStyle = colors.cnBody;
+        ctx.fillStyle = isFailed ? failedCapColor : fillColor;
         ctx.fillRect(x, yEnd - noteH, w, noteH);
+        if (!isFailed) {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+          ctx.fillRect(x, yEnd - noteH, w, 2);
+        }
       }
     } else {
-      if (yStart < -noteH || yStart > judgeY + 6) continue;
-      ctx.fillStyle = fillColor;
-      ctx.fillRect(x, yStart - noteH, w, noteH);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
-      ctx.fillRect(x, yStart - noteH, w, 2);
+      if (yStart >= -noteH && yStart <= judgeY + 6) {
+        ctx.fillStyle = fillColor;
+        ctx.fillRect(x, yStart - noteH, w, noteH);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+        ctx.fillRect(x, yStart - noteH, w, 2);
+      }
     }
+    ctx.restore();
   }
 
   ctx.fillStyle = colors.judgeLine;
   ctx.fillRect(gutterLeft, judgeY - 2, playWidth, 3);
+
+  // 判定文字・コンボ・FAST/SLOW（本家準拠の控えめな発色と不透明度でノーツ視認性を優先）
+  if (settings.judgeEnabled && judgeState?.lastFeedback && countdownMs <= 0) {
+    const fb = judgeState.lastFeedback;
+    const ageMs = Math.max(0, nowPerfMs - fb.shownAtPerfMs);
+    const lifetimeMs = 520;
+    if (ageMs < lifetimeMs) {
+      const fadeRatio = ageMs > 340 ? Math.max(0, 1 - (ageMs - 340) / (lifetimeMs - 340)) : 1;
+      const alpha = fadeRatio * 0.86;
+      const centerX = gutterLeft + playWidth / 2;
+      const playSpan = Math.max(60, judgeY - suddenPx);
+      const judgeTextY = judgeY - playSpan * (settings.judgePositionPct / 100);
+      const popScale = ageMs < 55 ? 1 + (1 - ageMs / 55) * 0.08 : 1;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      if (settings.showFastSlow && (fb.isFast || fb.isSlow)) {
+        const fsColor = fb.isFast ? '#7cc4e8' : '#e08b88';
+        const fsTag = fb.isFast ? 'FAST' : 'SLOW';
+        const msStr =
+          settings.showEarlyLateMs && Number.isFinite(fb.deltaMs)
+            ? ` ${fb.deltaMs >= 0 ? '+' : ''}${fb.deltaMs.toFixed(0)}ms`
+            : '';
+        ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = 'rgba(9, 11, 16, 0.72)';
+        ctx.strokeText(`${fsTag}${msStr}`, centerX, judgeTextY - 21);
+        ctx.fillStyle = fsColor;
+        ctx.fillText(`${fsTag}${msStr}`, centerX, judgeTextY - 21);
+      } else if (
+        settings.showFastSlow &&
+        settings.showEarlyLateMs &&
+        fb.judge === 'PGREAT' &&
+        Number.isFinite(fb.deltaMs)
+      ) {
+        const msStr = `${fb.deltaMs >= 0 ? '+' : ''}${fb.deltaMs.toFixed(0)}ms`;
+        ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
+        ctx.fillText(msStr, centerX, judgeTextY - 20);
+      }
+
+      const skin = settings.judgeStyle === 'custom-image' ? judgeSkins?.[fb.judge] : undefined;
+      const canDrawSkin =
+        skin && skin.image.complete && skin.image.naturalWidth > 0 && skin.image.naturalHeight > 0;
+
+      if (canDrawSkin && skin) {
+        const maxW = Math.min(playWidth * 0.62, 180) * popScale;
+        const maxH = 34 * popScale;
+        const scale = Math.min(maxW / skin.image.naturalWidth, maxH / skin.image.naturalHeight);
+        const drawW = skin.image.naturalWidth * scale;
+        const drawH = skin.image.naturalHeight * scale;
+        const comboText = fb.combo >= 1 ? ` ${fb.combo}` : '';
+        const imgX = comboText ? centerX - drawW * 0.65 : centerX - drawW / 2;
+        ctx.drawImage(skin.image, imgX, judgeTextY - drawH / 2, drawW, drawH);
+
+        if (comboText) {
+          ctx.font = `800 ${Math.round(19 * popScale)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          ctx.textAlign = 'left';
+          ctx.lineWidth = 3.5;
+          ctx.strokeStyle = 'rgba(9, 11, 16, 0.78)';
+          ctx.strokeText(String(fb.combo), imgX + drawW + 6, judgeTextY + 1);
+          ctx.fillStyle = resolveJudgeTextColor(fb.judge, 'fixed-color', nowPerfMs);
+          ctx.fillText(String(fb.combo), imgX + drawW + 6, judgeTextY + 1);
+        }
+      } else {
+        const label = fb.judge === 'PGREAT' ? 'GREAT' : fb.judge;
+        const comboStr =
+          fb.judge === 'PGREAT' || fb.judge === 'GREAT' || fb.judge === 'GOOD'
+            ? fb.combo > 0
+              ? ` ${fb.combo}`
+              : ''
+            : '';
+        const text = `${label}${comboStr}`;
+        ctx.font = `800 ${Math.round(21 * popScale)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = 'rgba(9, 11, 16, 0.78)';
+        ctx.strokeText(text, centerX, judgeTextY);
+        ctx.fillStyle = resolveJudgeTextColor(fb.judge, settings.judgeStyle, nowPerfMs);
+        ctx.fillText(text, centerX, judgeTextY);
+      }
+
+      ctx.restore();
+    }
+  }
 
   if (settings.suddenEnabled && suddenPx > 0) {
     const drewMedia = drawCoverMedia(ctx, suddenMedia, gutterLeft, 0, playWidth, suddenPx);

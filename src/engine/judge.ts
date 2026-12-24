@@ -1,0 +1,496 @@
+import type {
+  ChartNote,
+  GaugeSample,
+  GaugeType,
+  InputEdgeKind,
+  JudgeCounts,
+  JudgeFeedback,
+  JudgeKind,
+  JudgeLiveSnapshot,
+  JudgeRecord,
+} from './types';
+
+// 本家 IIDX 準拠の判定幅（60fps換算: 1F=16.67ms, 2F=33.33ms, 6F=100ms, 9F=150ms）
+export const JUDGE_WINDOWS_MS = {
+  PGREAT: 16.67,
+  GREAT: 33.33,
+  GOOD: 100.0,
+  BAD: 150.0,
+} as const;
+
+// CN 終点（離し）判定幅
+export const CN_TAIL_WINDOWS_MS = {
+  PGREAT: 25.0,
+  GREAT: 50.0,
+  GOOD: 120.0,
+  BAD: 150.0,
+} as const;
+
+export function classifyTapDelta(deltaMs: number): JudgeKind | null {
+  const abs = Math.abs(deltaMs);
+  if (abs <= JUDGE_WINDOWS_MS.PGREAT) return 'PGREAT';
+  if (abs <= JUDGE_WINDOWS_MS.GREAT) return 'GREAT';
+  if (abs <= JUDGE_WINDOWS_MS.GOOD) return 'GOOD';
+  if (abs <= JUDGE_WINDOWS_MS.BAD) return 'BAD';
+  return null;
+}
+
+export function classifyCnTailDelta(deltaMs: number): JudgeKind | null {
+  const abs = Math.abs(deltaMs);
+  if (abs <= CN_TAIL_WINDOWS_MS.PGREAT) return 'PGREAT';
+  if (abs <= CN_TAIL_WINDOWS_MS.GREAT) return 'GREAT';
+  if (abs <= CN_TAIL_WINDOWS_MS.GOOD) return 'GOOD';
+  if (abs <= CN_TAIL_WINDOWS_MS.BAD) return 'BAD';
+  return null;
+}
+
+export function computeDjLevel(
+  scoreRate: number
+): 'AAA' | 'AA' | 'A' | 'B' | 'C' | 'D' | 'E' | 'F' {
+  if (scoreRate >= 8 / 9) return 'AAA';
+  if (scoreRate >= 7 / 9) return 'AA';
+  if (scoreRate >= 6 / 9) return 'A';
+  if (scoreRate >= 5 / 9) return 'B';
+  if (scoreRate >= 4 / 9) return 'C';
+  if (scoreRate >= 3 / 9) return 'D';
+  if (scoreRate >= 2 / 9) return 'E';
+  return 'F';
+}
+
+type NoteState = 'pending' | 'holding' | 'hit' | 'missed' | 'skipped';
+
+export class JudgeEngine {
+  private notes: ChartNote[] = [];
+  private states: NoteState[] = [];
+  private holdingByLane = new Map<number, number>(); // lane -> note index
+  private consumedNoteIds = new Set<number>();
+  private holdingNoteIds = new Set<number>();
+  private failedCnIds = new Set<number>();
+  private completedCnIds = new Set<number>();
+
+  private gaugeType: GaugeType = 'normal';
+  private gauge = 22;
+  private gaugeDead = false;
+  private gaugeDeadAtMs: number | null = null;
+  private lastGaugeSampleMs = -1e9;
+  private gaugeHistory: GaugeSample[] = [];
+
+  private counts: JudgeCounts = {
+    PGREAT: 0,
+    GREAT: 0,
+    GOOD: 0,
+    BAD: 0,
+    POOR: 0,
+    emptyPoor: 0,
+  };
+  private fastCount = 0;
+  private slowCount = 0;
+  private combo = 0;
+  private maxCombo = 0;
+  private exScore = 0;
+  private totalJudgements = 0;
+  private judgedCount = 0;
+  private lastFeedback: JudgeFeedback | null = null;
+  private records: JudgeRecord[] = [];
+  private scanStartIdx = 0;
+
+  public reset(notes: ChartNote[], gaugeType: GaugeType): void {
+    this.notes = notes;
+    this.states = new Array<NoteState>(notes.length).fill('pending');
+    this.holdingByLane.clear();
+    this.consumedNoteIds.clear();
+    this.holdingNoteIds.clear();
+    this.failedCnIds.clear();
+    this.completedCnIds.clear();
+
+    this.gaugeType = gaugeType;
+    this.resetMetricsOnly(0);
+    this.totalJudgements = this.countTotalJudgements(notes, 0);
+    this.scanStartIdx = 0;
+  }
+
+  public resetFromTime(startTimeMs: number): void {
+    this.holdingByLane.clear();
+    this.consumedNoteIds.clear();
+    this.holdingNoteIds.clear();
+    this.failedCnIds.clear();
+    this.completedCnIds.clear();
+
+    let firstPendingIdx = this.notes.length;
+    for (let i = 0; i < this.notes.length; i++) {
+      const n = this.notes[i];
+      if (n.timeMs < startTimeMs - JUDGE_WINDOWS_MS.BAD) {
+        this.states[i] = 'skipped';
+        this.consumedNoteIds.add(n.id);
+      } else {
+        this.states[i] = 'pending';
+        if (firstPendingIdx === this.notes.length) {
+          firstPendingIdx = i;
+        }
+      }
+    }
+
+    this.scanStartIdx = firstPendingIdx;
+    this.resetMetricsOnly(startTimeMs);
+    this.totalJudgements = this.countTotalJudgements(this.notes, firstPendingIdx);
+  }
+
+  public updateNotes(notes: ChartNote[]): void {
+    this.notes = notes;
+    while (this.states.length < notes.length) {
+      const idx = this.states.length;
+      this.states.push('pending');
+      this.totalJudgements += notes[idx].type === 1 ? 2 : 1;
+    }
+  }
+
+  public setGaugeType(gaugeType: GaugeType): void {
+    if (this.gaugeType === gaugeType) return;
+    this.gaugeType = gaugeType;
+    if (this.judgedCount === 0) {
+      this.gauge = gaugeType === 'normal' ? 22 : 100;
+      this.gaugeDead = false;
+      this.gaugeDeadAtMs = null;
+      this.gaugeHistory = [{ timeMs: 0, gauge: this.gauge }];
+    }
+  }
+
+  public handleInput(
+    lane: number,
+    kind: InputEdgeKind,
+    chartTimeMs: number,
+    perfNowMs: number
+  ): JudgeRecord | null {
+    if (lane < 0 || lane > 7) return null;
+
+    if (kind === 'release') {
+      return this.handleRelease(lane, chartTimeMs, perfNowMs);
+    }
+
+    let targetIdx = -1;
+    for (let i = this.scanStartIdx; i < this.notes.length; i++) {
+      const n = this.notes[i];
+      if (n.timeMs > chartTimeMs + JUDGE_WINDOWS_MS.BAD) break;
+      if (this.states[i] !== 'pending') continue;
+      if (n.l !== lane) continue;
+      if (Math.abs(chartTimeMs - n.timeMs) <= JUDGE_WINDOWS_MS.BAD) {
+        targetIdx = i;
+        break;
+      }
+    }
+
+    if (targetIdx === -1) {
+      return this.applyEmptyPoor(lane, chartTimeMs, perfNowMs);
+    }
+
+    const note = this.notes[targetIdx];
+    const deltaMs = chartTimeMs - note.timeMs;
+    const judge = classifyTapDelta(deltaMs) ?? 'BAD';
+
+    if (note.type === 1 && note.endTimeMs !== undefined) {
+      if (judge === 'BAD') {
+        // CN 始点 BAD → 消えずに暗い色へ変化して残る
+        this.states[targetIdx] = 'missed';
+        this.consumedNoteIds.add(note.id);
+        this.failedCnIds.add(note.id);
+        this.judgedCount += 1;
+        return this.applyJudge(note.id, lane, 'cn-head', 'BAD', deltaMs, note.timeMs, perfNowMs, false);
+      }
+      this.states[targetIdx] = 'holding';
+      this.holdingByLane.set(lane, targetIdx);
+      this.holdingNoteIds.add(note.id);
+      return this.applyJudge(note.id, lane, 'cn-head', judge, deltaMs, note.timeMs, perfNowMs, false);
+    }
+
+    // 通常ノーツ（内部状態は処理済みにし、描画側では判定ライン到達まで残す）
+    this.states[targetIdx] = judge === 'BAD' ? 'missed' : 'hit';
+    this.consumedNoteIds.add(note.id);
+    return this.applyJudge(note.id, lane, 'tap', judge, deltaMs, note.timeMs, perfNowMs, false);
+  }
+
+  private handleRelease(
+    lane: number,
+    chartTimeMs: number,
+    perfNowMs: number
+  ): JudgeRecord | null {
+    const idx = this.holdingByLane.get(lane);
+    if (idx === undefined) return null;
+
+    const note = this.notes[idx];
+    const endTimeMs = note.endTimeMs ?? note.timeMs;
+    const deltaMs = chartTimeMs - endTimeMs;
+
+    this.holdingByLane.delete(lane);
+    this.holdingNoteIds.delete(note.id);
+    this.consumedNoteIds.add(note.id);
+
+    if (deltaMs < -CN_TAIL_WINDOWS_MS.BAD) {
+      // CN 途中離し → 消えずに暗い色へ変化して終点まで流れ続ける
+      this.states[idx] = 'missed';
+      this.failedCnIds.add(note.id);
+      return this.applyJudge(note.id, lane, 'cn-tail', 'POOR', deltaMs, endTimeMs, perfNowMs, false);
+    }
+
+    const judge = classifyCnTailDelta(deltaMs) ?? 'BAD';
+    if (judge === 'BAD') {
+      this.states[idx] = 'missed';
+      this.failedCnIds.add(note.id);
+    } else {
+      this.states[idx] = 'hit';
+      this.completedCnIds.add(note.id);
+    }
+    return this.applyJudge(note.id, lane, 'cn-tail', judge, deltaMs, endTimeMs, perfNowMs, false);
+  }
+
+  public update(currentChartTimeMs: number, perfNowMs: number): void {
+    while (this.scanStartIdx < this.notes.length) {
+      const st = this.states[this.scanStartIdx];
+      if (st === 'hit' || st === 'missed' || st === 'skipped') {
+        this.scanStartIdx++;
+      } else {
+        break;
+      }
+    }
+
+    for (let i = this.scanStartIdx; i < this.notes.length; i++) {
+      const n = this.notes[i];
+      if (n.timeMs > currentChartTimeMs + JUDGE_WINDOWS_MS.BAD) break;
+
+      const st = this.states[i];
+      if (st === 'pending' && currentChartTimeMs - n.timeMs > JUDGE_WINDOWS_MS.BAD) {
+        this.states[i] = 'missed';
+        this.consumedNoteIds.add(n.id);
+        if (n.type === 1) {
+          this.failedCnIds.add(n.id);
+          this.judgedCount += 1;
+        }
+        this.applyJudge(
+          n.id,
+          n.l,
+          n.type === 1 ? 'cn-head' : 'tap',
+          'POOR',
+          Number.NaN,
+          n.timeMs,
+          perfNowMs,
+          true
+        );
+      } else if (st === 'holding') {
+        const endMs = n.endTimeMs ?? n.timeMs;
+        if (currentChartTimeMs - endMs > CN_TAIL_WINDOWS_MS.BAD) {
+          this.states[i] = 'missed';
+          this.holdingByLane.delete(n.l);
+          this.holdingNoteIds.delete(n.id);
+          this.consumedNoteIds.add(n.id);
+          this.failedCnIds.add(n.id);
+          this.applyJudge(n.id, n.l, 'cn-tail', 'POOR', Number.NaN, endMs, perfNowMs, true);
+        }
+      }
+    }
+
+    if (currentChartTimeMs >= 0 && currentChartTimeMs - this.lastGaugeSampleMs >= 500) {
+      this.lastGaugeSampleMs = currentChartTimeMs;
+      this.gaugeHistory.push({
+        timeMs: Math.round(currentChartTimeMs),
+        gauge: Number(this.gauge.toFixed(1)),
+      });
+    }
+  }
+
+  public getRecords(): readonly JudgeRecord[] {
+    return this.records;
+  }
+
+  public getGaugeHistory(): readonly GaugeSample[] {
+    return this.gaugeHistory;
+  }
+
+  public getSnapshot(): JudgeLiveSnapshot {
+    const maxPossibleEx = Math.max(2, this.totalJudgements * 2);
+    const currentMaxEx = Math.max(2, this.judgedCount * 2);
+    const scoreRate = this.judgedCount > 0 ? this.exScore / currentMaxEx : 0;
+
+    return {
+      gaugeType: this.gaugeType,
+      gauge: Number(this.gauge.toFixed(1)),
+      gaugeDead: this.gaugeDead,
+      gaugeDeadAtMs: this.gaugeDeadAtMs,
+      exScore: this.exScore,
+      maxPossibleEx,
+      judgedCount: this.judgedCount,
+      totalJudgements: this.totalJudgements,
+      scoreRate,
+      djLevel: this.judgedCount > 0 ? computeDjLevel(scoreRate) : 'F',
+      combo: this.combo,
+      maxCombo: this.maxCombo,
+      counts: { ...this.counts },
+      fastCount: this.fastCount,
+      slowCount: this.slowCount,
+      lastFeedback: this.lastFeedback,
+      consumedNoteIds: this.consumedNoteIds,
+      holdingNoteIds: this.holdingNoteIds,
+      failedCnIds: this.failedCnIds,
+      completedCnIds: this.completedCnIds,
+    };
+  }
+
+  private resetMetricsOnly(originMs: number): void {
+    this.gauge = this.gaugeType === 'normal' ? 22 : 100;
+    this.gaugeDead = false;
+    this.gaugeDeadAtMs = null;
+    this.lastGaugeSampleMs = originMs;
+    this.gaugeHistory = [{ timeMs: Math.max(0, Math.round(originMs)), gauge: this.gauge }];
+
+    this.counts = { PGREAT: 0, GREAT: 0, GOOD: 0, BAD: 0, POOR: 0, emptyPoor: 0 };
+    this.fastCount = 0;
+    this.slowCount = 0;
+    this.combo = 0;
+    this.maxCombo = 0;
+    this.exScore = 0;
+    this.judgedCount = 0;
+    this.lastFeedback = null;
+    this.records = [];
+  }
+
+  private countTotalJudgements(notes: ChartNote[], startIdx: number): number {
+    let total = 0;
+    for (let i = startIdx; i < notes.length; i++) {
+      total += notes[i].type === 1 ? 2 : 1;
+    }
+    return total;
+  }
+
+  private applyEmptyPoor(
+    lane: number,
+    chartTimeMs: number,
+    perfNowMs: number
+  ): JudgeRecord {
+    this.counts.emptyPoor++;
+    this.counts.POOR++;
+    this.updateGauge('POOR', true, chartTimeMs);
+
+    const rec: JudgeRecord = {
+      noteId: -1,
+      lane,
+      phase: 'empty',
+      judge: 'POOR',
+      deltaMs: Number.NaN,
+      targetTimeMs: chartTimeMs,
+      isFast: false,
+      isSlow: false,
+      isEmptyPoor: true,
+      missed: false,
+    };
+    this.records.push(rec);
+    this.lastFeedback = {
+      judge: 'POOR',
+      combo: this.combo,
+      deltaMs: Number.NaN,
+      isFast: false,
+      isSlow: false,
+      isEmptyPoor: true,
+      shownAtPerfMs: perfNowMs,
+    };
+    return rec;
+  }
+
+  private applyJudge(
+    noteId: number,
+    lane: number,
+    phase: 'tap' | 'cn-head' | 'cn-tail',
+    judge: JudgeKind,
+    deltaMs: number,
+    targetTimeMs: number,
+    perfNowMs: number,
+    missed: boolean
+  ): JudgeRecord {
+    this.judgedCount++;
+    this.counts[judge]++;
+
+    if (judge === 'PGREAT') {
+      this.exScore += 2;
+      this.combo++;
+    } else if (judge === 'GREAT') {
+      this.exScore += 1;
+      this.combo++;
+    } else if (judge === 'GOOD') {
+      this.combo++;
+    } else {
+      this.combo = 0;
+    }
+    if (this.combo > this.maxCombo) {
+      this.maxCombo = this.combo;
+    }
+
+    const hasNumericDelta = Number.isFinite(deltaMs);
+    const isFast = judge !== 'PGREAT' && !missed && hasNumericDelta && deltaMs < 0;
+    const isSlow = judge !== 'PGREAT' && !missed && hasNumericDelta && deltaMs > 0;
+    if (isFast) this.fastCount++;
+    if (isSlow) this.slowCount++;
+
+    this.updateGauge(judge, false, targetTimeMs);
+
+    const rec: JudgeRecord = {
+      noteId,
+      lane,
+      phase,
+      judge,
+      deltaMs: hasNumericDelta ? Number(deltaMs.toFixed(1)) : Number.NaN,
+      targetTimeMs,
+      isFast,
+      isSlow,
+      isEmptyPoor: false,
+      missed,
+    };
+    this.records.push(rec);
+
+    this.lastFeedback = {
+      judge,
+      combo: this.combo,
+      deltaMs: rec.deltaMs,
+      isFast,
+      isSlow,
+      isEmptyPoor: false,
+      shownAtPerfMs: perfNowMs,
+    };
+    return rec;
+  }
+
+  private updateGauge(judge: JudgeKind, isEmptyPoor: boolean, atTimeMs: number): void {
+    const n = Math.max(100, this.totalJudgements);
+    if (this.gaugeType === 'normal') {
+      const gain = Math.max(0.16, Math.min(1.5, (260 + 0.16 * n) / n));
+      if (judge === 'PGREAT' || judge === 'GREAT') this.gauge += gain;
+      else if (judge === 'GOOD') this.gauge += gain * 0.5;
+      else if (judge === 'BAD') this.gauge -= 4.0;
+      else if (isEmptyPoor) this.gauge -= 2.0;
+      else this.gauge -= 6.0;
+      this.gauge = Math.max(2, Math.min(100, this.gauge));
+      return;
+    }
+
+    const isEx = this.gaugeType === 'ex-hard';
+    const lowZoneScale = !isEx && this.gauge <= 30 ? 0.6 : 1.0;
+
+    if (judge === 'PGREAT' || judge === 'GREAT') {
+      this.gauge += 0.16;
+    } else if (judge === 'GOOD') {
+      this.gauge += 0.08;
+    } else if (judge === 'BAD') {
+      this.gauge -= (isEx ? 10.0 : 5.0) * lowZoneScale;
+    } else if (isEmptyPoor) {
+      this.gauge -= (isEx ? 4.0 : 2.0) * lowZoneScale;
+    } else {
+      this.gauge -= (isEx ? 18.0 : 9.0) * lowZoneScale;
+    }
+
+    if (this.gauge <= 0) {
+      this.gauge = 0;
+      if (!this.gaugeDead) {
+        this.gaugeDead = true;
+        this.gaugeDeadAtMs = Math.max(0, Math.round(atTimeMs));
+      }
+    } else if (this.gauge > 100) {
+      this.gauge = 100;
+    }
+  }
+}

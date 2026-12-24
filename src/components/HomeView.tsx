@@ -1,54 +1,84 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { MIXABLE_MODE_LABELS } from '../engine/generator';
-import { DEFAULT_NOTE_COLORS, decodeShareCode, encodeShareCode } from '../engine/share';
+import { ALL_JUDGE_KINDS } from '../engine/mediaStore';
+import { COLOR_PALETTES, decodeShareCode, encodeShareCode } from '../engine/share';
 import type { DecodedShareResult } from '../engine/share';
 import type {
+  ColorPalettePreset,
+  CountermeasureLaunchSpec,
   CoverMediaAsset,
+  DifficultyLevel,
+  JudgeKind,
+  JudgeSkinAsset,
   NoteColors,
+  PlayHistoryEntry,
   PlaySettings,
   SavedChartItem,
 } from '../engine/types';
+import { AnalyticsView } from './AnalyticsView';
+
+export type HomeTab = 'hub' | 'analytics' | 'saved' | 'config';
 
 interface HomeViewProps {
+  initialTab: HomeTab;
   settings: PlaySettings;
+  currentLevel: DifficultyLevel;
   savedCharts: SavedChartItem[];
+  playHistory: PlayHistoryEntry[];
   connectedGamepad: string | null;
   suddenMedia: CoverMediaAsset | null;
   liftMedia: CoverMediaAsset | null;
+  judgeSkins: Partial<Record<JudgeKind, JudgeSkinAsset>>;
   mediaError: string | null;
   onStartTraining: () => void;
+  onLaunchSpec: (spec: CountermeasureLaunchSpec) => void;
   onLoadSavedChart: (item: SavedChartItem) => void;
   onLoadSharedChart: (decoded: DecodedShareResult) => void;
   onDeleteSavedChart: (id: string) => void;
+  onDeleteHistoryEntry: (id: string) => void;
+  onClearHistory: () => void;
   onUpdateSettings: (updater: (prev: PlaySettings) => PlaySettings) => void;
   onOpenControllerModal: () => void;
   onUploadCoverMedia: (slot: 'sudden' | 'lift', e: ChangeEvent<HTMLInputElement>) => void;
   onClearCoverMedia: (slot: 'sudden' | 'lift') => void;
+  onUploadJudgeSkin: (kind: JudgeKind, e: ChangeEvent<HTMLInputElement>) => void;
+  onClearJudgeSkin: (kind: JudgeKind) => void;
 }
 
-type HomeTab = 'hub' | 'saved' | 'config';
-
 export function HomeView({
+  initialTab,
   settings,
+  currentLevel,
   savedCharts,
+  playHistory,
   connectedGamepad,
   suddenMedia,
   liftMedia,
+  judgeSkins,
   mediaError,
   onStartTraining,
+  onLaunchSpec,
   onLoadSavedChart,
   onLoadSharedChart,
   onDeleteSavedChart,
+  onDeleteHistoryEntry,
+  onClearHistory,
   onUpdateSettings,
   onOpenControllerModal,
   onUploadCoverMedia,
   onClearCoverMedia,
+  onUploadJudgeSkin,
+  onClearJudgeSkin,
 }: HomeViewProps) {
-  const [tab, setTab] = useState<HomeTab>('hub');
+  const [tab, setTab] = useState<HomeTab>(initialTab);
   const [importCode, setImportCode] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
 
   const handleImportSubmit = () => {
     setImportError(null);
@@ -78,7 +108,16 @@ export function HomeView({
   const updateColor = (key: keyof NoteColors, value: string) => {
     onUpdateSettings((prev) => ({
       ...prev,
+      colorPreset: 'custom',
       colors: { ...prev.colors, [key]: value },
+    }));
+  };
+
+  const applyColorPreset = (preset: Exclude<ColorPalettePreset, 'custom'>) => {
+    onUpdateSettings((prev) => ({
+      ...prev,
+      colorPreset: preset,
+      colors: { ...COLOR_PALETTES[preset] },
     }));
   };
 
@@ -88,7 +127,7 @@ export function HomeView({
         <div>
           <h1 className="home-title">IIDX Shadow Trainer</h1>
           <p className="home-sub">
-            曲ファイル不要・16段階レベル自動譜面生成シャドートレーニング機（PHOENIXWAN+ / LMT 対応・非公式ファンメイドツール）
+            曲ファイル不要・16段階レベル自動譜面生成＆打鍵判定・系統別分析トレーニング機（PHOENIXWAN+ / LMT 対応・非公式ファンメイドツール）
           </p>
         </div>
         <div className="inline-row">
@@ -97,6 +136,12 @@ export function HomeView({
             onClick={() => setTab('hub')}
           >
             ホーム
+          </button>
+          <button
+            className={`pill ${tab === 'analytics' ? 'active' : ''}`}
+            onClick={() => setTab('analytics')}
+          >
+            分析・弱点対策 ({playHistory.length})
           </button>
           <button
             className={`pill ${tab === 'saved' ? 'active' : ''}`}
@@ -116,17 +161,26 @@ export function HomeView({
       {tab === 'hub' && (
         <div className="home-grid">
           <div className="hub-card primary" onClick={onStartTraining}>
-            <div className="hub-badge">Phase 1 稼働中</div>
+            <div className="hub-badge">Phase 2 稼働中</div>
             <h2>1. 自動生成トレーニング</h2>
             <p>
-              乱打・階段・ガチ押し・同時押し・皿複合・連皿・CN・S乱・ズレ・ソフラン・軸・パターン練習・総合Mix・無限モードをリアルタイム生成して即練習します。
+              乱打・階段・ガチ押し・同時押し・皿複合・連皿・CN・S乱・ズレ・ソフラン・軸・パターン練習・総合Mixを、リアルタイム打鍵判定＆仮想ゲージ付きで練習します。
             </p>
             <div className="hub-cta">プレイ画面へ進む →</div>
           </div>
 
+          <div className="hub-card" onClick={() => setTab('analytics')}>
+            <div className="hub-badge">BPIM2風 系統分析 ＆ 7選メニュー</div>
+            <h2>2. 系統別分析・弱点対策</h2>
+            <p>
+              完走履歴から12系統別の得意・不得意バーグラフを自動算出し、苦手系統や「悩み別おすすめメニュー7選」からワンクリックで対策譜面を開始できます。
+            </p>
+            <div className="hub-cta">分析・対策メニューを開く →</div>
+          </div>
+
           <div className="hub-card" onClick={() => setTab('saved')}>
             <div className="hub-badge">ローカル保存 ＆ コード共有</div>
-            <h2>2. 保存済み・共有譜面</h2>
+            <h2>3. 保存済み・共有譜面</h2>
             <p>
               お気に入り譜面の保存リストや、サーバー不要の共有コード（IIDX2-... / 旧IIDX1-...互換）から設定・配置・速度倍率をまとめて再現できます。
             </p>
@@ -135,31 +189,41 @@ export function HomeView({
 
           <div className="hub-card" onClick={() => setTab('config')}>
             <div className="hub-badge">カスタマイズ</div>
-            <h2>3. 全体コンフィグ</h2>
+            <h2>4. 全体コンフィグ</h2>
             <p>
-              1P/2P切替、PHOENIXWAN設定、壁カバー（SUDDEN+ / LIFT）への好きな画像・動画の貼付、ノーツ配色カスタムを行えます。
+              1P/2P切替、PHOENIXWAN設定、壁カバー（SUDDEN+ / LIFT）画像・動画、自作判定画像スキン、色覚配慮パレット・ノーツ配色を行えます。
             </p>
             <div className="hub-cta">設定を開く →</div>
           </div>
 
           <div className="hub-card upcoming">
             <div className="hub-badge muted">Phase 3 予定</div>
-            <h2>4. 譜面創作モード</h2>
+            <h2>5. 譜面創作モード</h2>
             <p>
               ノーツをドラッグ＆ドロップで直感配置。手元音声ファイルからの自動譜面候補生成にも対応予定です。
             </p>
-            <div className="hub-cta muted">Phase 2（打鍵判定・分析）完了後に実装</div>
+            <div className="hub-cta muted">次期フェーズ（Phase 3）で実装予定</div>
           </div>
 
           <div className="hub-card upcoming">
             <div className="hub-badge muted">Phase 4 予定</div>
-            <h2>5. BMSモード</h2>
+            <h2>6. BMSモード</h2>
             <p>
               ローカルBMS / ZIPのドラッグ＆ドロップ即時再生と、公認オープン譜面カタログ検索を実装予定です。
             </p>
             <div className="hub-cta muted">Windowsアプリ化（Tauri）と合わせて展開</div>
           </div>
         </div>
+      )}
+
+      {tab === 'analytics' && (
+        <AnalyticsView
+          history={playHistory}
+          currentLevel={currentLevel}
+          onLaunchSpec={onLaunchSpec}
+          onDeleteHistoryEntry={onDeleteHistoryEntry}
+          onClearHistory={onClearHistory}
+        />
       )}
 
       {tab === 'saved' && (
@@ -347,23 +411,77 @@ export function HomeView({
 
           <div className="panel">
             <div className="panel-header">
-              <h2 className="panel-title">ノーツ配色カスタマイズ（リアルタイム反映・自動保存）</h2>
-              <button
-                className="btn btn-sm"
-                onClick={() =>
-                  onUpdateSettings((s) => ({ ...s, colors: { ...DEFAULT_NOTE_COLORS } }))
-                }
-              >
-                本家デフォルト配色に戻す
-              </button>
+              <h2 className="panel-title">自作判定文字スキン（透過PNG / WebP・IndexedDB保存）</h2>
+              <span className="panel-sub">
+                プレイ画面タブ2で「自作画像スキン」を選ぶと反映（未登録項目はテキスト表示）
+              </span>
+            </div>
+            <div className="color-grid">
+              {ALL_JUDGE_KINDS.map((kind) => {
+                const asset = judgeSkins[kind];
+                return (
+                  <div key={kind} className="sound-row" style={{ marginBottom: 0 }}>
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 13 }}>{kind}</div>
+                      <div className="bind-desc">{asset ? asset.name : '未登録（テキスト）'}</div>
+                    </div>
+                    <div className="inline-row">
+                      <label className="btn btn-sm file-btn">
+                        読込
+                        <input
+                          type="file"
+                          accept="image/png,image/webp,image/gif,image/jpeg"
+                          onChange={(e) => onUploadJudgeSkin(kind, e)}
+                        />
+                      </label>
+                      {asset && (
+                        <button
+                          className="btn btn-sm btn-danger"
+                          onClick={() => onClearJudgeSkin(kind)}
+                        >
+                          削除
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">ノーツ配色 ＆ 色覚多様性プリセット（自動保存）</h2>
+              <div className="inline-row">
+                <button
+                  className={`pill ${settings.colorPreset === 'default' ? 'active' : ''}`}
+                  style={{ padding: '4px 10px', fontSize: 12 }}
+                  onClick={() => applyColorPreset('default')}
+                >
+                  本家デフォルト
+                </button>
+                <button
+                  className={`pill ${settings.colorPreset === 'colorblind-okabe' ? 'active' : ''}`}
+                  style={{ padding: '4px 10px', fontSize: 12 }}
+                  onClick={() => applyColorPreset('colorblind-okabe')}
+                >
+                  色覚配慮 (Okabe-Ito)
+                </button>
+                <button
+                  className={`pill ${settings.colorPreset === 'high-contrast' ? 'active' : ''}`}
+                  style={{ padding: '4px 10px', fontSize: 12 }}
+                  onClick={() => applyColorPreset('high-contrast')}
+                >
+                  高コントラスト
+                </button>
+              </div>
             </div>
             <div className="color-grid">
               {(
                 [
-                  { key: 'whiteKey', label: '白鍵 (1,3,5,7)' },
-                  { key: 'blueKey', label: '黒鍵 (2,4,6)' },
+                  { key: 'whiteKey', label: '白鍵 (1,3,5,7・白CN)' },
+                  { key: 'blueKey', label: '黒鍵 (2,4,6・青CN)' },
                   { key: 'scratch', label: 'スクラッチ (皿)' },
-                  { key: 'cnBody', label: 'チャージノーツ (CN帯)' },
                   { key: 'judgeLine', label: '判定ライン' },
                 ] as { key: keyof NoteColors; label: string }[]
               ).map((item) => (
@@ -379,6 +497,9 @@ export function HomeView({
                   </div>
                 </label>
               ))}
+            </div>
+            <div className="info-hint" style={{ marginTop: 8 }}>
+              ※ チャージノーツ（CN）は本家準拠で各鍵盤の色（白鍵＝白／黒鍵＝青／皿＝赤）に自動連動し、途中離し・始点失敗時は暗色化して残ります。
             </div>
           </div>
         </div>

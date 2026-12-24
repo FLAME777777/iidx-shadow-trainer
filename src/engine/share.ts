@@ -11,10 +11,14 @@ import {
 import type {
   ChartMode,
   CnStyle,
+  ColorPalettePreset,
   DifficultyLevel,
   DrillPatternId,
   GachiDivision,
+  GaugeType,
   GeneratorConfig,
+  JackMode,
+  JudgeStyle,
   KeySoundPreset,
   MixableMode,
   NoteColors,
@@ -25,6 +29,7 @@ import type {
   ScratchRhythmMode,
   ScratchSoundPreset,
   ScratchStyle,
+  ScratchVisualMode,
   SoflanType,
   StairsDivision,
 } from './types';
@@ -40,6 +45,25 @@ export const DEFAULT_NOTE_COLORS: NoteColors = {
   scratch: '#ff3b4e',
   cnBody: '#38bdf8',
   judgeLine: '#ef4444',
+};
+
+export const COLOR_PALETTES: Record<Exclude<ColorPalettePreset, 'custom'>, NoteColors> = {
+  default: { ...DEFAULT_NOTE_COLORS },
+  // Okabe-Ito 準拠（P型・D型・T型色覚でも白鍵/黒鍵/皿/CNを明瞭に識別できる配色）
+  'colorblind-okabe': {
+    whiteKey: '#f8fafc',
+    blueKey: '#0072b2',
+    scratch: '#e69f00',
+    cnBody: '#56b4e9',
+    judgeLine: '#d55e00',
+  },
+  'high-contrast': {
+    whiteKey: '#ffffff',
+    blueKey: '#00e5ff',
+    scratch: '#ff2a55',
+    cnBody: '#ffe600',
+    judgeLine: '#ff0040',
+  },
 };
 
 export const DEFAULT_PLAY_SETTINGS: PlaySettings = {
@@ -73,6 +97,15 @@ export const DEFAULT_PLAY_SETTINGS: PlaySettings = {
   metronomeQuarterVolume: 0.7,
   metronomeEighthVolume: 0.0,
   metronomeOffbeatVolume: 0.0,
+  judgeEnabled: true,
+  gaugeType: 'normal',
+  judgePositionPct: 38,
+  judgeStyle: 'fixed-color',
+  showFastSlow: true,
+  showEarlyLateMs: true,
+  scratchVisualMode: 'normal',
+  colorPreset: 'default',
+  breakReminderMinutes: 25,
   colors: { ...DEFAULT_NOTE_COLORS },
 };
 
@@ -84,6 +117,7 @@ export const DEFAULT_GENERATOR_CONFIG: GeneratorConfig = {
   measures: 32,
   infinite: false,
   sranGuardMs: 60,
+  jackMode: 'standard',
   scratchRate: 0.1,
   cnEnabled: false,
   cnRate: 0.08,
@@ -206,6 +240,11 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
   const obj = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
   const d = DEFAULT_GENERATOR_CONFIG;
 
+  const jackMode: JackMode =
+    obj.jackMode === 'standard' || obj.jackMode === 'strict' || obj.jackMode === 'wild'
+      ? obj.jackMode
+      : d.jackMode;
+
   const mode = VALID_MODES.includes(obj.mode as ChartMode) ? (obj.mode as ChartMode) : d.mode;
   const rawLevel = Math.round(clampNum(obj.level, 1, 16, d.level)) as DifficultyLevel;
   const stairsDivision: StairsDivision =
@@ -282,6 +321,7 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
     measures: Math.round(clampNum(obj.measures, 4, 1024, d.measures)),
     infinite: Boolean(obj.infinite),
     sranGuardMs: Math.round(clampNum(obj.sranGuardMs, 20, 120, d.sranGuardMs)),
+    jackMode,
     scratchRate: Number(clampNum(obj.scratchRate, 0, 0.85, d.scratchRate).toFixed(2)),
     cnEnabled: Boolean(obj.cnEnabled),
     cnRate: Number(clampNum(obj.cnRate, 0.02, 0.25, d.cnRate).toFixed(2)),
@@ -381,6 +421,40 @@ export function loadPlaySettings(): PlaySettings {
       metronomeOffbeatVolume: Number(
         clampNum(obj.metronomeOffbeatVolume, 0, 1, d.metronomeOffbeatVolume).toFixed(2)
       ),
+      judgeEnabled: obj.judgeEnabled === undefined ? d.judgeEnabled : Boolean(obj.judgeEnabled),
+      gaugeType:
+        obj.gaugeType === 'hard' || obj.gaugeType === 'ex-hard' || obj.gaugeType === 'normal'
+          ? (obj.gaugeType as GaugeType)
+          : d.gaugeType,
+      judgePositionPct: Math.round(clampNum(obj.judgePositionPct, 10, 85, d.judgePositionPct)),
+      judgeStyle:
+        obj.judgeStyle === 'arcade-flash' ||
+        obj.judgeStyle === 'fixed-color' ||
+        obj.judgeStyle === 'monochrome' ||
+        obj.judgeStyle === 'custom-image'
+          ? (obj.judgeStyle as JudgeStyle)
+          : d.judgeStyle,
+      showFastSlow: obj.showFastSlow === undefined ? d.showFastSlow : Boolean(obj.showFastSlow),
+      showEarlyLateMs:
+        obj.showEarlyLateMs === undefined ? d.showEarlyLateMs : Boolean(obj.showEarlyLateMs),
+      scratchVisualMode:
+        obj.scratchVisualMode === 'dim' ||
+        obj.scratchVisualMode === 'scratch-only' ||
+        obj.scratchVisualMode === 'normal'
+          ? (obj.scratchVisualMode as ScratchVisualMode)
+          : d.scratchVisualMode,
+      colorPreset:
+      
+        obj.colorPreset === 'default' ||
+        obj.colorPreset === 'colorblind-okabe' ||
+        obj.colorPreset === 'high-contrast' ||
+        obj.colorPreset === 'custom'
+          ? (obj.colorPreset as ColorPalettePreset)
+          : d.colorPreset,
+      breakReminderMinutes: Math.round(
+        clampNum(obj.breakReminderMinutes, 0, 120, d.breakReminderMinutes)
+      ),
+      
       colors: {
         whiteKey: safeHex(rawColors.whiteKey, DEFAULT_NOTE_COLORS.whiteKey),
         blueKey: safeHex(rawColors.blueKey, DEFAULT_NOTE_COLORS.blueKey),
