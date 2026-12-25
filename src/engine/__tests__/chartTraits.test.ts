@@ -105,9 +105,9 @@ describe('譜面の傾向とレーダー', () => {
     const notes = build(125, 40, (i, t, put) => put(t, [1 + (i % 3) * 2, 2 + (i % 3) * 2]));
     const { radar } = analyzeChart(notes, FLAT);
     // 毎秒 16 ノーツ・毎秒 8 組の2鍵同時押し（両端の数え方の差は1点以内）
-    expect(Math.abs(radar.NOTES - 133)).toBeLessThanOrEqual(1);
-    expect(radar.PEAK).toBe(100);
-    expect(Math.abs(radar.CHORD - 100)).toBeLessThanOrEqual(1);
+    expect(Math.abs(radar.NOTES - 151)).toBeLessThanOrEqual(1);
+    expect(radar.PEAK).toBe(84);
+    expect(Math.abs(radar.CHORD - 178)).toBeLessThanOrEqual(1);
     expect([radar.SCRATCH, radar.CHARGE, radar.SOFRAN]).toEqual([0, 0, 0]);
   });
 
@@ -117,6 +117,26 @@ describe('譜面の傾向とレーダー', () => {
     expect(value([{ timeMs: 30_000, speed: 300 }])).toBeGreaterThan(40);
     expect(value([{ timeMs: 20_000, speed: 150, stopMs: 500 }])).toBeGreaterThan(0);
     expect(value([{ timeMs: 90_000, speed: 300 }])).toBe(0);
+    // 同じ速度変化でも、直後のノーツが多い譜面ほど大きい
+    const sparse = notes.filter((_, i) => i % 2 === 0);
+    const change = [...FLAT, { timeMs: 20_000, speed: 300 }];
+    expect(analyzeChart(sparse, change).amounts.SOFRAN).toBeLessThan(
+      analyzeChart(notes, change).amounts.SOFRAN * 0.6
+    );
+  });
+
+  it('CHARGE は本数と保持中に叩く量、CHORD は皿との同時も数える', () => {
+    const at = (id: number, timeMs: number, l: number, endTimeMs?: number) =>
+      ({ id, l, timeMs, type: endTimeMs ? 1 : 0, endTimeMs }) as ChartNote;
+    // 0〜10秒。CN 1本の間に2ノーツ、最後は皿と鍵盤の同時
+    const notes = [at(0, 0, 1, 2000), at(1, 500, 3), at(2, 1000, 5), at(3, 10_000, 0), at(4, 10_000, 4)];
+    const { amounts } = analyzeChart(notes, FLAT);
+    expect(amounts.CHARGE).toBeCloseTo(0.3);
+    // CN を重ねて押さえても、間のノーツは重複して数えない（CN 2本＋保持中 4）
+    const stacked = [...notes, at(5, 0, 7, 2000)].sort((a, b) => a.timeMs - b.timeMs);
+    expect(analyzeChart(stacked, FLAT).amounts.CHARGE).toBeCloseTo(0.6);
+    expect(amounts.SCRATCH).toBeCloseTo(0.1);
+    expect(amounts.CHORD).toBeCloseTo(0.1);
   });
 
   it('倍率を上げると密度が上がり、空の譜面でも壊れない', () => {

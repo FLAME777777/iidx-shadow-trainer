@@ -5,20 +5,23 @@ import type { BpmSegment, ChartNote } from './types';
  * 生成設定・拍・小節には依存しないので、生成譜面にも外部の譜面にも同じ物差しを使える。
  * しきい値や基準量を変えたら TRAITS_VERSION を上げる。
  */
-export const TRAITS_VERSION = '1.0.0';
+export const TRAITS_VERSION = '1.1.0';
 
 export const RADAR_AXES = ['NOTES', 'PEAK', 'SCRATCH', 'CHARGE', 'CHORD', 'SOFRAN'] as const;
 export type RadarAxis = (typeof RADAR_AXES)[number];
 export type RadarValues = Record<RadarAxis, number>;
 
-/** 値 100 にあたる実測量。難易度ではなく「要素の量」の目盛り。 */
+/**
+ * 値 100 にあたる実測量。難易度ではなく「要素の量」の目盛り。
+ * 公式値との照合で決めた（docs/radar-calibration.md）。
+ */
 export const RADAR_REFERENCE: RadarValues = {
-  NOTES: 12, // 個/秒
-  PEAK: 16, // 個/秒
-  CHORD: 8, // 同時押しの余分な鍵盤数/秒
-  CHARGE: 10, // 点/秒
-  SCRATCH: 2, // 点/秒
-  SOFRAN: 50,
+  NOTES: 10.6, // 個/秒
+  PEAK: 19, // 個/秒
+  CHORD: 4.5, // 同時押しの余分なノーツ数/秒（皿を含む）
+  CHARGE: 1.5, // 点/秒
+  SCRATCH: 1.45, // 枚/秒
+  SOFRAN: 0.8, // 点/秒
 };
 
 export const TRAIT_TAGS = [
@@ -56,7 +59,8 @@ export const TAG_SHARE: Record<Exclude<TraitTag, 'sofran'>, number> = {
   rensara: 0.08,
   cn: 0.12,
 };
-const SOFRAN_MIN_RAW = 15;
+/** ソフランのタグは、レーダーの SOFRAN とは別の「速度のずれ」で判定する */
+const SOFRAN_MIN_DEVIATION = 15;
 
 // 全体では条件に届かなくても、その3分の1以上あり、濃い区間が合計 10 秒あればタグを付ける
 const SECTION_TOTAL_FACTOR = 1 / 3;
@@ -74,11 +78,14 @@ const STREAM_MAX_KEYS = 2.2;
 const TRILL_GAP_MS = 150;
 const DELAY_GAP_MS = 40;
 const RENSARA_GAP_MS = 180;
-const SCRATCH_KEY_WINDOW_MS = 120;
 const AXIS_MIN_MS = 140;
 const AXIS_MAX_MS = 420;
 const MIN_SECONDS = 10;
 const EPS = 1e-6;
+/** 速度変化のあと、読みに影響するとみなす時間 */
+const SOFRAN_EFFECT_MS = 4000;
+const SOFRAN_MIN_STEP = 0.01;
+const MIN_STOP_MS = 45;
 
 /** 速度の区間。speed は BPM×スクロール倍率、stopMs はこの時刻での停止時間。 */
 export interface SpeedPoint {
@@ -89,6 +96,8 @@ export interface SpeedPoint {
 
 export interface ChartTraits {
   radar: RadarValues;
+  /** 目盛りに直す前の実測量（単位は RADAR_REFERENCE を参照） */
+  amounts: RadarValues;
   /** 特徴が強い順 */
   tags: TraitTag[];
   /** 各タグに該当するノーツの割合（sofran のみ実測量/100） */
@@ -122,7 +131,7 @@ export function analyzeChart(
   const total = notes.length;
   const radar: RadarValues = { NOTES: 0, PEAK: 0, CHORD: 0, CHARGE: 0, SCRATCH: 0, SOFRAN: 0 };
   const shares = Object.fromEntries(TRAIT_TAGS.map((t) => [t, 0])) as Record<TraitTag, number>;
-  if (total === 0) return { radar, tags: [], shares };
+  if (total === 0) return { radar, amounts: { ...radar }, tags: [], shares };
 
   const times = notes.map((n) => n.t);
   const startMs = times[0];
@@ -149,28 +158,15 @@ export function analyzeChart(
   const stepTimes = steps.map((s) => s.timeMs);
 
   // --- レーダー ---
-  const scratchPoints = scratchIdx.reduce((sum, idx, k) => {
-    const t = times[idx];
-    const near = lowerBound(stepTimes, t - SCRATCH_KEY_WINDOW_MS);
-    const hasKey = near < steps.length && stepTimes[near] <= t + SCRATCH_KEY_WINDOW_MS;
-    const rapid = k > 0 && t - times[scratchIdx[k - 1]] <= RENSARA_GAP_MS + EPS;
-    return sum + 1 + (rapid ? 0.5 : 0) + (hasKey ? 0.5 : 0);
-  }, 0);
-  const chargePoints = notes.reduce((sum, n) => {
-    if (n.end === null) return sum;
-    const during =
-      lowerBound(times, n.end - SAME_TIME_MS) - lowerBound(times, n.t + SAME_TIME_MS + EPS);
-    return sum + 1 + (n.end - n.t) / 1000 + 0.5 * Math.max(0, during);
-  }, 0);
-  const raw: RadarValues = {
+  const amounts: RadarValues = {
     NOTES: total / seconds,
     PEAK: (peakPerSecond(times, 1000) + peakPerSecond(times, 4000)) / 2,
-    CHORD: steps.reduce((sum, s) => sum + s.notes.length - 1, 0) / seconds,
-    CHARGE: chargePoints / seconds,
-    SCRATCH: scratchPoints / seconds,
-    SOFRAN: measureSofran(times, speeds, rate, seconds),
+    CHORD: countExtraSimultaneous(times) / seconds,
+    CHARGE: chargePoints(notes) / seconds,
+    SCRATCH: scratchIdx.length / seconds,
+    SOFRAN: sofranPoints(times, speeds, rate) / seconds,
   };
-  for (const axis of RADAR_AXES) radar[axis] = Math.round((100 * raw[axis]) / RADAR_REFERENCE[axis]);
+  for (const axis of RADAR_AXES) radar[axis] = Math.round((100 * amounts[axis]) / RADAR_REFERENCE[axis]);
 
   // --- 傾向 ---
   const marks = Object.fromEntries(
@@ -271,14 +267,15 @@ export function analyzeChart(
       strength.set(tag, shares[tag] / TAG_SHARE[tag]);
     }
   }
-  shares.sofran = raw.SOFRAN / 100;
-  if (raw.SOFRAN >= SOFRAN_MIN_RAW) strength.set('sofran', raw.SOFRAN / SOFRAN_MIN_RAW);
+  const deviation = measureSpeedDeviation(times, speeds, rate, seconds);
+  shares.sofran = deviation / 100;
+  if (deviation >= SOFRAN_MIN_DEVIATION) strength.set('sofran', deviation / SOFRAN_MIN_DEVIATION);
 
   const tags = [...strength.keys()].sort(
     (a, b) =>
       strength.get(b)! - strength.get(a)! || TRAIT_TAGS.indexOf(a) - TRAIT_TAGS.indexOf(b)
   );
-  return { radar, tags, shares };
+  return { radar, amounts, tags, shares };
 }
 
 /** 昇順配列で value 以上になる最初の位置。 */
@@ -303,8 +300,72 @@ function peakPerSecond(times: readonly number[], windowMs: number): number {
   return peak / (windowMs / 1000);
 }
 
+/** 同時（皿を含む）に来るノーツの、2個目以降の数 */
+function countExtraSimultaneous(times: readonly number[]): number {
+  let extra = 0;
+  let head = times[0];
+  for (let i = 1; i < times.length; i++) {
+    if (times[i] - head <= SAME_TIME_MS) extra++;
+    else head = times[i];
+  }
+  return extra;
+}
+
+/**
+ * CN 1本につき1点と、別の CN を押さえている間に叩くノーツ1個につき1点。
+ * 何本押さえていても1点。両端との同時は「押さえている間」に含む。
+ */
+function chargePoints(notes: readonly { t: number; end: number | null }[]): number {
+  let points = 0;
+  // 始まった CN のうち、終わりが遅い2本。自分自身を除いて調べるために2本持つ
+  let latest = -1;
+  let second = -1;
+  let next = 0;
+  const endOf = (i: number) => (i < 0 ? -Infinity : (notes[i].end ?? -Infinity));
+  notes.forEach((n, i) => {
+    for (; next < notes.length && notes[next].t <= n.t + SAME_TIME_MS; next++) {
+      if (notes[next].end === null) continue;
+      if (endOf(next) > endOf(latest)) {
+        second = latest;
+        latest = next;
+      } else if (endOf(next) > endOf(second)) {
+        second = next;
+      }
+    }
+    if (n.end !== null) points++;
+    if (endOf(latest === i ? second : latest) >= n.t - SAME_TIME_MS) points++;
+  });
+  return points;
+}
+
+/** 速度変化・停止の直後に叩くノーツを数える。変化幅は小さくても効くので、4乗根で弱く重みを付ける。 */
+function sofranPoints(times: readonly number[], speeds: readonly SpeedPoint[], rate: number): number {
+  const events: { t: number; weight: number }[] = [];
+  let previous = 0;
+  for (const p of speeds) {
+    const t = p.timeMs / rate;
+    let weight = (p.stopMs ?? 0) / rate >= MIN_STOP_MS ? 1 : 0;
+    if (p.speed > 0) {
+      const step = previous > 0 ? Math.abs(Math.log2(p.speed / previous)) : 0;
+      previous = p.speed;
+      if (step > SOFRAN_MIN_STEP) weight = Math.max(weight, step ** 0.25);
+    }
+    // 最初のノーツより前の変化は、プレイに影響しない
+    if (weight > 0 && t > times[0]) events.push({ t, weight });
+  }
+  let first = 0;
+  return times.reduce((sum, t) => {
+    while (first < events.length && events[first].t + SOFRAN_EFFECT_MS <= t) first++;
+    let strongest = 0;
+    for (let i = first; i < events.length && events[i].t <= t + 1; i++) {
+      strongest = Math.max(strongest, events[i].weight);
+    }
+    return sum + strongest;
+  }, 0);
+}
+
 /** 主な速度からのずれ（2倍・半分で100、ノーツ平均）＋ 1分あたりの速度変化量。停止は変化1回分。 */
-function measureSofran(
+function measureSpeedDeviation(
   times: readonly number[],
   speeds: readonly SpeedPoint[],
   rate: number,
@@ -329,7 +390,7 @@ function measureSofran(
   let previous = points[0].speed;
   for (const p of speeds) {
     const t = p.timeMs / rate;
-    if ((p.stopMs ?? 0) / rate >= 45 && nearNotes(t)) change += 1;
+    if ((p.stopMs ?? 0) / rate >= MIN_STOP_MS && nearNotes(t)) change += 1;
     if (p.speed <= 0) continue;
     const step = Math.abs(Math.log2(p.speed / previous));
     previous = p.speed;

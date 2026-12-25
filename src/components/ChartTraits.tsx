@@ -29,10 +29,10 @@ export function TraitTagList({ tags }: { tags: readonly TraitTag[] }) {
 const AXIS_HELP: Record<RadarAxis, string> = {
   NOTES: '1秒あたりのノーツ数',
   PEAK: '最も密な1秒間と4秒間の、1秒あたりのノーツ数の平均',
-  SCRATCH: '皿の量（連続する皿・鍵盤と重なる皿は多めに数える）',
-  CHARGE: 'CN の本数・長さと、押さえている間に叩く量',
-  CHORD: '同時に押す鍵盤の多さ',
-  SOFRAN: '速度のずれと変化の量',
+  SCRATCH: '1秒あたりの皿の枚数',
+  CHARGE: 'CN の本数と、押さえている間に叩く量',
+  CHORD: '同時に押すノーツの多さ（皿を含む）',
+  SOFRAN: '速度変化の直後に叩く量',
 };
 const FULL_SCALE = 200;
 const RADIUS = 62;
