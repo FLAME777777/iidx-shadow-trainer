@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { decodeBms, parseBms } from '../../../tools/calibration/bmsParser';
-import { TRAIT_TAGS, analyzeChart } from '../chartTraits';
+import { RADAR_AXES, TRAIT_TAGS, analyzeChart } from '../chartTraits';
 import type { SpeedPoint, TraitTag } from '../chartTraits';
 import { generateChart } from '../generator';
 import { createRng } from '../prng';
@@ -130,6 +130,10 @@ describe('譜面の傾向とレーダー', () => {
         expect(other.radar).toEqual(base.radar);
       }
     }
+  });
+
+  it('レーダーの項目は IIDX と同じ配置（上から時計回り）', () => {
+    expect(RADAR_AXES).toEqual(['NOTES', 'PEAK', 'SCRATCH', 'SOFRAN', 'CHARGE', 'CHORD']);
   });
 
   it('レーダーは要素の量を表し、定義どおりの値になる', () => {

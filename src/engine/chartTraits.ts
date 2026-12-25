@@ -7,7 +7,8 @@ import type { BpmSegment, ChartNote } from './types';
  */
 export const TRAITS_VERSION = '1.3.0';
 
-export const RADAR_AXES = ['NOTES', 'PEAK', 'SCRATCH', 'CHARGE', 'CHORD', 'SOFRAN'] as const;
+/** 図では上から時計回りに並ぶ。IIDX のノーツレーダーと同じ配置 */
+export const RADAR_AXES = ['NOTES', 'PEAK', 'SCRATCH', 'SOFRAN', 'CHARGE', 'CHORD'] as const;
 export type RadarAxis = (typeof RADAR_AXES)[number];
 export type RadarValues = Record<RadarAxis, number>;
 
