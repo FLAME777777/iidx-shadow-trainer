@@ -577,6 +577,25 @@ export function applyLevelScaling(
   };
 }
 
+/**
+ * レベルだけを変える。プリセットの既定値から利用者が変えた項目（MIX の選択、CN タイプなど）は残す。
+ * BPM・密度などレベルに連動する値は、これまでどおりレベル側で決め直す。
+ */
+export function rescaleLevelKeepingEdits(
+  prev: GeneratorConfig,
+  level: DifficultyLevel,
+  presetId?: string
+): GeneratorConfig {
+  const next = applyLevelScaling(prev, level, presetId);
+  const preset = presetId ? TRAINING_PRESETS.find((p) => p.id === presetId) : undefined;
+  if (!preset) return next;
+  const untouched = applyLevelScaling(prev, prev.level, presetId);
+  const edited = (Object.keys(preset.patch) as (keyof GeneratorConfig)[]).filter(
+    (k) => JSON.stringify(prev[k]) !== JSON.stringify(untouched[k])
+  );
+  return { ...next, ...Object.fromEntries(edited.map((k) => [k, prev[k]])) };
+}
+
 // REV-15: 縦連モード（standard / strict / wild）に応じた同一レーン最小間隔(ms)を算出
 export function resolveEffectiveJackGuardMs(
   sranGuardMs: number,

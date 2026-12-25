@@ -57,6 +57,8 @@ export function computeDjLevel(
   return 'F';
 }
 
+const GAUGE_SAMPLE_STEP_MS = 500;
+
 type NoteState = 'pending' | 'holding' | 'hit' | 'missed' | 'skipped';
 
 export class JudgeEngine {
@@ -72,7 +74,7 @@ export class JudgeEngine {
   private gauge = 22;
   private gaugeDead = false;
   private gaugeDeadAtMs: number | null = null;
-  private lastGaugeSampleMs = -1e9;
+  private lastGaugeSampleMs = 0;
   private gaugeHistory: GaugeSample[] = [];
 
   private counts: JudgeCounts = {
@@ -93,6 +95,8 @@ export class JudgeEngine {
   private lastFeedback: JudgeFeedback | null = null;
   private records: JudgeRecord[] = [];
   private scanStartIdx = 0;
+  /** 見逃し処理をどの譜面時刻まで確定させたか。後戻りしない。 */
+  private watermarkMs = Number.NEGATIVE_INFINITY;
 
   public reset(notes: ChartNote[], gaugeType: GaugeType): void {
     this.notes = notes;
@@ -107,6 +111,7 @@ export class JudgeEngine {
     this.resetMetricsOnly(0);
     this.totalJudgements = this.countTotalJudgements(notes, 0);
     this.scanStartIdx = 0;
+    this.watermarkMs = Number.NEGATIVE_INFINITY;
   }
 
   public resetFromTime(startTimeMs: number): void {
@@ -131,6 +136,7 @@ export class JudgeEngine {
     }
 
     this.scanStartIdx = firstPendingIdx;
+    this.watermarkMs = Number.NEGATIVE_INFINITY;
     this.resetMetricsOnly(startTimeMs);
     this.totalJudgements = this.countTotalJudgements(this.notes, firstPendingIdx);
   }
@@ -162,6 +168,10 @@ export class JudgeEngine {
     perfNowMs: number
   ): JudgeRecord | null {
     if (lane < 0 || lane > 7) return null;
+
+    // 打鍵より前に期限が切れていた見逃しを先に確定させる。
+    // これを描画フレーム任せにすると、同じ打鍵でもコンボとゲージの結果が変わる。
+    this.update(chartTimeMs, perfNowMs);
 
     if (kind === 'release') {
       return this.handleRelease(lane, chartTimeMs, perfNowMs);
@@ -252,48 +262,71 @@ export class JudgeEngine {
       }
     }
 
+    // 期限切れを集め、ノーツ順ではなく「期限の早い順」に適用する。
+    // こうすると、1回でまとめて進めても細かく刻んで進めても結果が一致する。
+    const due: { idx: number; deadlineMs: number }[] = [];
     for (let i = this.scanStartIdx; i < this.notes.length; i++) {
       const n = this.notes[i];
-      if (n.timeMs > currentChartTimeMs + JUDGE_WINDOWS_MS.BAD) break;
-
+      if (currentChartTimeMs - n.timeMs <= JUDGE_WINDOWS_MS.BAD) break;
       const st = this.states[i];
-      if (st === 'pending' && currentChartTimeMs - n.timeMs > JUDGE_WINDOWS_MS.BAD) {
-        this.states[i] = 'missed';
-        this.consumedNoteIds.add(n.id);
-        if (n.type === 1) {
-          this.failedCnIds.add(n.id);
-          this.judgedCount += 1;
-        }
-        this.applyJudge(
-          n.id,
-          n.l,
-          n.type === 1 ? 'cn-head' : 'tap',
-          'POOR',
-          Number.NaN,
-          n.timeMs,
-          perfNowMs,
-          true
-        );
+      if (st === 'pending') {
+        due.push({ idx: i, deadlineMs: n.timeMs + JUDGE_WINDOWS_MS.BAD });
       } else if (st === 'holding') {
         const endMs = n.endTimeMs ?? n.timeMs;
         if (currentChartTimeMs - endMs > CN_TAIL_WINDOWS_MS.BAD) {
-          this.states[i] = 'missed';
-          this.holdingByLane.delete(n.l);
-          this.holdingNoteIds.delete(n.id);
-          this.consumedNoteIds.add(n.id);
-          this.failedCnIds.add(n.id);
-          this.applyJudge(n.id, n.l, 'cn-tail', 'POOR', Number.NaN, endMs, perfNowMs, true);
+          due.push({ idx: i, deadlineMs: endMs + CN_TAIL_WINDOWS_MS.BAD });
         }
       }
     }
+    due.sort((a, b) => a.deadlineMs - b.deadlineMs || a.idx - b.idx);
 
-    if (currentChartTimeMs >= 0 && currentChartTimeMs - this.lastGaugeSampleMs >= 500) {
-      this.lastGaugeSampleMs = currentChartTimeMs;
+    for (const { idx, deadlineMs } of due) {
+      this.sampleGaugeUntil(deadlineMs);
+      this.applyExpiry(idx, perfNowMs);
+    }
+    this.sampleGaugeUntil(currentChartTimeMs);
+    if (currentChartTimeMs > this.watermarkMs) this.watermarkMs = currentChartTimeMs;
+  }
+
+  private applyExpiry(idx: number, perfNowMs: number): void {
+    const n = this.notes[idx];
+    const wasHolding = this.states[idx] === 'holding';
+    this.states[idx] = 'missed';
+    this.consumedNoteIds.add(n.id);
+    if (wasHolding) {
+      this.holdingByLane.delete(n.l);
+      this.holdingNoteIds.delete(n.id);
+      this.failedCnIds.add(n.id);
+      const endMs = n.endTimeMs ?? n.timeMs;
+      this.applyJudge(n.id, n.l, 'cn-tail', 'POOR', Number.NaN, endMs, perfNowMs, true);
+      return;
+    }
+    if (n.type === 1) {
+      this.failedCnIds.add(n.id);
+      this.judgedCount += 1;
+    }
+    const phase = n.type === 1 ? 'cn-head' : 'tap';
+    this.applyJudge(n.id, n.l, phase, 'POOR', Number.NaN, n.timeMs, perfNowMs, true);
+  }
+
+  /** ゲージ推移はフレーム時刻ではなく 500ms の固定格子で記録する。 */
+  private sampleGaugeUntil(untilMs: number): void {
+    while (this.lastGaugeSampleMs + GAUGE_SAMPLE_STEP_MS <= untilMs) {
+      this.lastGaugeSampleMs += GAUGE_SAMPLE_STEP_MS;
       this.gaugeHistory.push({
-        timeMs: Math.round(currentChartTimeMs),
+        timeMs: Math.round(this.lastGaugeSampleMs),
         gauge: Number(this.gauge.toFixed(1)),
       });
     }
+  }
+
+  public getWatermarkMs(): number {
+    return this.watermarkMs;
+  }
+
+  /** 譜面の先頭ノーツから判定対象になっているか（途中開始なら false）。 */
+  public coversAllNotes(): boolean {
+    return this.states[0] !== 'skipped';
   }
 
   public getRecords(): readonly JudgeRecord[] {

@@ -77,15 +77,6 @@ export type JudgeStyle = 'arcade-flash' | 'fixed-color' | 'monochrome' | 'custom
 export type ScratchVisualMode = 'normal' | 'dim' | 'scratch-only';
 export type ColorPalettePreset = 'default' | 'colorblind-okabe' | 'high-contrast' | 'custom';
 
-export interface InputEventRecord {
-  lane: number; // 0: スクラッチ, 1-7: 鍵盤
-  kind: InputEdgeKind;
-  source: InputSource;
-  perfTimeMs: number;
-  chartTimeMs: number;
-  quantizationMs: number;
-}
-
 export interface TimingDiagnosticsSnapshot {
   estimatedHz: number;
   medianFrameMs: number;
@@ -382,7 +373,7 @@ export interface ResultSummary {
 }
 
 export interface PlayResultPayload {
-  completed: boolean;
+  outcome: 'full' | 'partial' | 'loop' | 'interrupted';
   modeLabel: string;
   levelLabel: string;
   tableTag: string;
@@ -404,7 +395,8 @@ export interface PlayHistoryEntry {
   mode: ChartMode;
   level: DifficultyLevel;
   bpm: number;
-  playbackRate: number;
+  playbackRate: number; // 開始時の倍率
+  finalPlaybackRate?: number; // 途中で倍率が変わった場合の終了時の倍率
   placement: PlacementOption;
   seed: number;
   scoreRate: number; // 0..1

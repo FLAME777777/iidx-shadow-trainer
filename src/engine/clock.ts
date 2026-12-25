@@ -1,5 +1,4 @@
-import { INPUT_LOG_MAX_EVENTS, LOW_REFRESH_WARN_HZ } from './limits';
-import type { InputEdgeKind, InputEventRecord, InputSource } from './types';
+import { LOW_REFRESH_WARN_HZ } from './limits';
 
 export interface AudioTimestampLike {
   contextTime?: number;
@@ -202,54 +201,6 @@ export class FrameRateMonitor {
       estimatedHz,
       isLowRefreshWarning: estimatedHz < LOW_REFRESH_WARN_HZ,
     };
-  }
-}
-
-/**
- * Phase 2 判定・同期度分析向けの打鍵イベント記録バッファ（useRef 管理前提）。
- */
-export class InputRecorder {
-  private events: InputEventRecord[] = [];
-  private pressCount = 0;
-
-  public record(
-    lane: number,
-    kind: InputEdgeKind,
-    source: InputSource,
-    perfTimeMs: number,
-    rawChartTimeMs: number,
-    judgeOffsetMs: number,
-    quantizationMs: number
-  ): InputEventRecord {
-    const rec: InputEventRecord = {
-      lane,
-      kind,
-      source,
-      perfTimeMs,
-      chartTimeMs: rawChartTimeMs - judgeOffsetMs,
-      quantizationMs: Number(Math.max(0, quantizationMs).toFixed(2)),
-    };
-    if (this.events.length >= INPUT_LOG_MAX_EVENTS) {
-      this.events.shift();
-    }
-    this.events.push(rec);
-    if (kind === 'press') {
-      this.pressCount++;
-    }
-    return rec;
-  }
-
-  public clear(): void {
-    this.events = [];
-    this.pressCount = 0;
-  }
-
-  public getEvents(): readonly InputEventRecord[] {
-    return this.events;
-  }
-
-  public getPressCount(): number {
-    return this.pressCount;
   }
 }
 

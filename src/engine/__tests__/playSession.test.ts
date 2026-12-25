@@ -1,0 +1,186 @@
+import { describe, expect, it } from 'vitest';
+import { appendInfiniteMeasures, createPlacementProcessor, generateChart } from '../generator';
+import { PlaySession } from '../playSession';
+import { createRng } from '../prng';
+import { verifyReplay } from '../replay';
+import type { InputSample, RunBundle } from '../runTypes';
+import { DEFAULT_GENERATOR_CONFIG, DEFAULT_PLAY_SETTINGS } from '../share';
+import type { ChartData, GaugeType, GeneratorConfig } from '../types';
+
+export function makeSession(rate = 1) {
+  const bundles: RunBundle[] = [];
+  const session = new PlaySession(
+    () => ({
+      settings: DEFAULT_PLAY_SETTINGS,
+      rate,
+      gamepadId: null,
+      estimatedHz: 60,
+      appVersion: 'test',
+    }),
+    (b) => bundles.push(b)
+  );
+  return { session, bundles };
+}
+
+/** 抜け・ズレ・空打ちを含む、人間らしい打鍵列を作る。 */
+export function humanInputs(chart: ChartData, seed: number, fromMs = 0): InputSample[] {
+  const rng = createRng(seed);
+  const out: InputSample[] = [];
+  const add = (lane: number, kind: 'press' | 'release', chartMs: number) =>
+    out.push({ lane, kind, source: 'keyboard', chartMs, perfMs: chartMs, quantMs: 0 });
+  for (const n of chart.notes) {
+    if (n.timeMs < fromMs) continue;
+    if (rng() < 0.12) continue;
+    const t = n.timeMs + (rng() + rng() - 1) * 160;
+    add(n.l, 'press', t);
+    add(n.l, 'release', n.type === 1 ? n.endTimeMs! + (rng() - 0.6) * 300 : t + 20 + rng() * 60);
+    if (rng() < 0.03) add(1 + Math.floor(rng() * 7), 'press', t + 40);
+  }
+  return out.sort((a, b) => a.chartMs - b.chartMs);
+}
+
+function play(chart: ChartData, gauge: GaugeType, hz: number, eventDelayMs = 0): RunBundle {
+  const { session, bundles } = makeSession();
+  session.loadChart(chart, 'regular', 1, gauge);
+  session.resume(0);
+  const inputs = humanInputs(chart, 99);
+  let i = 0;
+  for (let t = 0; t < chart.totalDurationMs; t += 1000 / hz) {
+    while (i < inputs.length && inputs[i].chartMs + eventDelayMs <= t) session.input(inputs[i++], true);
+    session.frame(t, t);
+  }
+  while (i < inputs.length) session.input(inputs[i++], true);
+  session.finish('end', chart.totalDurationMs, 0);
+  expect(bundles.length).toBe(1);
+  return bundles[0];
+}
+
+const cfg = (p: Partial<GeneratorConfig>): GeneratorConfig => ({
+  ...DEFAULT_GENERATOR_CONFIG,
+  measures: 16,
+  ...p,
+});
+
+describe('PlaySession と再生', () => {
+  it('60/144/240Hz でも、イベント到着が遅れても、同じ打鍵なら成績・判定列・ゲージ推移が一致する', () => {
+    for (const mode of ['mix', 'cn', 'soflan'] as const) {
+      const chart = generateChart(cfg({ mode, level: 9, cnEnabled: true }));
+      for (const gauge of ['normal', 'hard', 'ex-hard'] as const) {
+        const a = play(chart, gauge, 60).record.digest;
+        expect(a.counts.POOR).toBeGreaterThan(5);
+        expect(play(chart, gauge, 144).record.digest).toEqual(a);
+        expect(play(chart, gauge, 240).record.digest).toEqual(a);
+        expect(play(chart, gauge, 60, 20).record.digest).toEqual(a);
+      }
+    }
+  });
+
+  it('2倍速でイベントが20ms遅れて届いても、窓の内側の打鍵を見逃しにしない', () => {
+    const chart = generateChart(cfg({}));
+    const n = chart.notes[0];
+    const { session } = makeSession(2);
+    session.loadChart(chart, 'regular', 1, 'normal');
+    session.resume(0);
+    session.frame(n.timeMs + 149 + 20 * 2, 0);
+    session.input(
+      { lane: n.l, kind: 'press', source: 'keyboard', chartMs: n.timeMs + 149, perfMs: 0, quantMs: 0 },
+      true
+    );
+    expect(session.judge.getRecords().find((r) => r.noteId === n.id)?.judge).toBe('BAD');
+  });
+
+  it('フレームが大きく乱れて到着順が前後しても、記録からの再生は一致する', () => {
+    const chart = generateChart(cfg({ mode: 'mix', level: 9 }));
+    expect(verifyReplay(play(chart, 'hard', 7, 120)).matches).toBe(true);
+  });
+
+  it('一時停止・倍率変更・ゲージ変更・判定OFF・無限モードの追記を挟んでも再生が一致する', () => {
+    const chart = generateChart(cfg({ mode: 'mix', infinite: true, level: 8 }));
+    const proc = createPlacementProcessor('h-random', 7, chart.config.sranGuardMs, chart.leadInBeats);
+    chart.notes = proc.process(chart.notes);
+    const { session, bundles } = makeSession();
+    session.loadChart(chart, 'h-random', 7, 'normal');
+    session.resume(0);
+    const run = (from: number, to: number, judged = true) => {
+      for (const s of humanInputs(chart, 5).filter((x) => x.chartMs >= from && x.chartMs < to)) {
+        session.input(s, judged);
+        if (judged) session.frame(s.chartMs + 8, 0);
+      }
+    };
+    run(0, 9000);
+    session.pause(9000);
+    session.resume(9000);
+    session.setRate(1.2, 9000);
+    run(9000, 15000);
+    session.setGaugeType('hard', 15000);
+    run(15000, 20000);
+    run(20000, 22000, false);
+    appendInfiniteMeasures(chart, 16, proc);
+    session.extendChart(22000);
+    run(22000, 50000);
+    session.pause(50000);
+
+    const last = bundles.at(-1)!;
+    expect(new Set(bundles.map((b) => b.record.id)).size).toBe(1);
+    expect(last.record.outcome).toBe('interrupted');
+    expect(last.record.controls.map((c) => c.type)).toEqual([
+      'pause', 'resume', 'rate', 'gauge', 'extend', 'pause',
+    ]);
+    expect(last.record.entry.playbackRate).toBe(1);
+    expect(last.record.entry.finalPlaybackRate).toBe(1.2);
+    for (const b of bundles) expect(verifyReplay(b).matches).toBe(true);
+  });
+
+  it('終盤から始めて最後まで叩いても完走扱い・フルコンボにならない', () => {
+    const chart = generateChart(cfg({}));
+    const from = chart.notes[chart.notes.length - 20].timeMs;
+    const { session, bundles } = makeSession();
+    session.loadChart(chart, 'regular', 1, 'normal');
+    session.restart('seek', from);
+    session.resume(from);
+    for (const n of chart.notes.filter((x) => x.timeMs >= from - 100)) {
+      session.input(
+        { lane: n.l, kind: 'press', source: 'keyboard', chartMs: n.timeMs, perfMs: 0, quantMs: 0 },
+        true
+      );
+    }
+    expect(session.finish('end', chart.totalDurationMs, 0)).toBe('partial');
+    expect(bundles[0].record.entry.clearLamp).toBe('PRACTICE');
+    expect(verifyReplay(bundles[0]).matches).toBe(true);
+  });
+
+  it('ループは1周ごとに別の記録になり、打鍵のない再生は残さない', () => {
+    const chart = generateChart(cfg({}));
+    const { session, bundles } = makeSession();
+    session.loadChart(chart, 'regular', 1, 'normal');
+    for (let pass = 0; pass < 3; pass++) {
+      session.restart('loop', 3000);
+      session.resume(3000);
+      if (pass < 2) {
+        for (const s of humanInputs(chart, pass, 3000).filter((x) => x.chartMs < 7000)) {
+          session.input(s, true);
+        }
+      }
+      session.finish('loop', 7000, 0);
+    }
+    expect(bundles.map((b) => b.record.outcome)).toEqual(['loop', 'loop']);
+    expect(bundles[0].record.id).not.toBe(bundles[1].record.id);
+    expect(bundles[0].record.chartHash).toBe(bundles[1].record.chartHash);
+    for (const b of bundles) expect(verifyReplay(b).matches).toBe(true);
+  });
+
+  it('2万件を超える入力も欠けずに残る', () => {
+    const { session, bundles } = makeSession();
+    session.loadChart(generateChart(cfg({})), 'regular', 1, 'normal');
+    session.resume(0);
+    for (let i = 0; i < 25_000; i++) {
+      session.input(
+        { lane: 1, kind: i % 2 ? 'release' : 'press', source: 'gamepad', chartMs: i, perfMs: i, quantMs: 4 },
+        true
+      );
+    }
+    session.pause(25_000);
+    expect(bundles[0].inputs.count).toBe(25_000);
+    expect(bundles[0].inputs.chartMs[0]).toBe(0);
+  });
+});

@@ -1,3 +1,4 @@
+import { ACCEPTED_SHARE_PREFIXES, SHARE_PREFIX, storageKey } from './identity';
 import {
   GENERATOR_VERSION,
   JUDGE_OFFSET_MAX,
@@ -34,10 +35,8 @@ import type {
   StairsDivision,
 } from './types';
 
-const SETTINGS_KEY = 'iidx-shadow-trainer:play-settings-v1';
-const SAVED_CHARTS_KEY = 'iidx-shadow-trainer:saved-charts-v1';
-const SHARE_PREFIX_V1 = 'IIDX1-';
-const SHARE_PREFIX_V2 = 'IIDX2-';
+const SETTINGS_KEY = storageKey('play-settings-v1');
+const SAVED_CHARTS_KEY = storageKey('saved-charts-v1');
 
 export const DEFAULT_NOTE_COLORS: NoteColors = {
   whiteKey: '#f8fafc',
@@ -521,7 +520,7 @@ export function saveSavedCharts(items: SavedChartItem[]): void {
   }
 }
 
-// --- 共有コード v2 (IIDX2-) ＆ v1 (IIDX1-) 互換デコーダ ---
+// --- 共有コード ---
 
 export interface ShareExtras {
   placement?: PlacementOption;
@@ -530,7 +529,7 @@ export interface ShareExtras {
 }
 
 export interface DecodedShareResult {
-  schemaVersion: 1 | 2;
+  schemaVersion: 2;
   generatorVersion: string;
   title: string;
   comment: string;
@@ -566,7 +565,7 @@ export function encodeShareCode(
 
   const body = encodeBase64Url(JSON.stringify(payload));
   const checksum = fnv1aHex(body);
-  return `${SHARE_PREFIX_V2}${checksum}.${body}`;
+  return `${SHARE_PREFIX}${checksum}.${body}`;
 }
 
 export function decodeShareCode(code: string): DecodedShareResult {
@@ -578,11 +577,12 @@ export function decodeShareCode(code: string): DecodedShareResult {
     throw new Error(`共有コードが長すぎます（上限 ${SHARE_CODE_MAX_LEN} 文字）。`);
   }
 
-  if (trimmed.startsWith(SHARE_PREFIX_V2)) {
-    const rest = trimmed.slice(SHARE_PREFIX_V2.length);
+  const prefix = ACCEPTED_SHARE_PREFIXES.find((p) => trimmed.startsWith(p));
+  if (prefix) {
+    const rest = trimmed.slice(prefix.length);
     const dotIdx = rest.indexOf('.');
     if (dotIdx !== 8) {
-      throw new Error('IIDX2- 共有コードの形式が不正です。');
+      throw new Error('共有コードの形式が不正です。');
     }
     const givenHash = rest.slice(0, 8).toLowerCase();
     const body = rest.slice(9);
@@ -623,21 +623,5 @@ export function decodeShareCode(code: string): DecodedShareResult {
     };
   }
 
-  if (trimmed.startsWith(SHARE_PREFIX_V1)) {
-    const body = trimmed.slice(SHARE_PREFIX_V1.length);
-    const parsed = JSON.parse(decodeBase64Url(body)) as {
-      t?: unknown;
-      c?: unknown;
-      g?: unknown;
-    };
-    return {
-      schemaVersion: 1,
-      generatorVersion: '1.0.0',
-      title: typeof parsed.t === 'string' && parsed.t.trim() ? parsed.t.slice(0, 60) : '共有譜面',
-      comment: typeof parsed.c === 'string' ? parsed.c.slice(0, 140) : '',
-      config: sanitizeGeneratorConfig(parsed.g),
-    };
-  }
-
-  throw new Error('共有コードは「IIDX2-」または「IIDX1-」で始まる形式を入力してください。');
+  throw new Error(`共有コードは「${SHARE_PREFIX}」で始まる形式を入力してください。`);
 }

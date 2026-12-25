@@ -8,12 +8,10 @@ import { HomeView } from './components/HomeView';
 import type { HomeTab } from './components/HomeView';
 import { InlineNumberInput } from './components/InlineNumberInput';
 import { ResultView } from './components/ResultView';
-import { loadPlayHistory, savePlayHistory } from './engine/analytics';
 import { HandclapEngine } from './engine/audio';
 import {
   ClockMap,
   FrameRateMonitor,
-  InputRecorder,
   normalizeEventTimestamp,
 } from './engine/clock';
 import {
@@ -37,10 +35,11 @@ import {
   getGachiIntervalInfo,
   getLevelMeta,
   rebuildMeasureStats,
+  rescaleLevelKeepingEdits,
   resolveEffectiveJackGuardMs,
 } from './engine/generator';
 import type { PlacementProcessor } from './engine/generator';
-import { JudgeEngine } from './engine/judge';
+import { APP_NAME, SHARE_PREFIX, storageKey } from './engine/identity';
 import {
   JUDGE_OFFSET_MAX,
   JUDGE_OFFSET_MIN,
@@ -61,6 +60,7 @@ import {
   saveCustomSoundFile,
   saveJudgeSkinImage,
 } from './engine/mediaStore';
+import { PlaySession } from './engine/playSession';
 import { randomSeed } from './engine/prng';
 import {
   computeEffectiveWhite,
@@ -69,6 +69,7 @@ import {
   renderPlayfield,
 } from './engine/renderer';
 import { computeResultSummary } from './engine/resultStats';
+import type { RunOutcome } from './engine/runTypes';
 import {
   DEFAULT_GENERATOR_CONFIG,
   encodeShareCode,
@@ -77,6 +78,7 @@ import {
   savePlaySettings,
   saveSavedCharts,
 } from './engine/share';
+import { useRunHistory } from './useRunHistory';
 import type { DecodedShareResult } from './engine/share';
 import type {
   CaptureTarget,
@@ -98,7 +100,6 @@ import type {
   KeySoundPreset,
   MixableMode,
   PlacementOption,
-  PlayHistoryEntry,
   PlayResultPayload,
   PlaySettings,
   ReliefLevel,
@@ -171,7 +172,7 @@ const KEYBOARD_LANE_MAP: Record<string, number> = {
   KeyV: 7,
 };
 
-const DAILY_PRACTICE_KEY = 'iidx-shadow-trainer:daily-practice-v1';
+const DAILY_PRACTICE_KEY = storageKey('daily-practice-v1');
 
 function todayKey(): string {
   const d = new Date();
@@ -213,7 +214,7 @@ export default function App() {
   const [selectedPresetId, setSelectedPresetId] = useState<string>('');
   const [settings, setSettings] = useState<PlaySettings>(() => loadPlaySettings());
   const [savedCharts, setSavedCharts] = useState<SavedChartItem[]>(() => loadSavedCharts());
-  const [playHistory, setPlayHistory] = useState<PlayHistoryEntry[]>(() => loadPlayHistory());
+  const runHistory = useRunHistory();
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentMeasure, setCurrentMeasure] = useState(0);
@@ -281,17 +282,28 @@ export default function App() {
 
   const clockMapRef = useRef<ClockMap | null>(null);
   const frameMonitorRef = useRef<FrameRateMonitor>(new FrameRateMonitor(30));
-  const inputRecorderRef = useRef<InputRecorder>(new InputRecorder());
   const calibrationTapRef = useRef<CalibrationTapHandler | null>(null);
-  const judgeRef = useRef<JudgeEngine>(new JudgeEngine());
-  const recordedThisRunRef = useRef(false);
+  const sessionRef = useRef<PlaySession | null>(null);
+  if (!sessionRef.current) {
+    sessionRef.current = new PlaySession(
+      () => ({
+        settings: settingsRef.current,
+        rate: liveRateRef.current,
+        gamepadId: controllerRef.current?.getDebugSnapshot().name ?? null,
+        estimatedHz: frameMonitorRef.current.getStats().estimatedHz,
+        appVersion: __APP_VERSION__,
+      }),
+      (bundle) => runHistory.record(bundle)
+    );
+  }
+  const session = sessionRef.current;
   const [liveJudge, setLiveJudge] = useState<JudgeLiveSnapshot>(() =>
-    judgeRef.current.getSnapshot()
+    session.judge.getSnapshot()
   );
 
   const baseChart = useMemo(() => generateChart(genConfig), [genConfig]);
 
-  const { chart, placementProcessor } = useMemo(() => {
+  const { chart, placementProcessor, placement, placementSeed } = useMemo(() => {
     const effectiveGuard = resolveEffectiveJackGuardMs(
       baseChart.config.sranGuardMs,
       baseChart.config.jackMode
@@ -310,6 +322,8 @@ export default function App() {
     return {
       chart: { ...baseChart, notes: transformedNotes, measureStats: nextStats },
       placementProcessor: proc,
+      placement: settings.placement,
+      placementSeed: settings.placementSeed,
     };
   }, [baseChart, settings.placement, settings.placementSeed]);
 
@@ -389,10 +403,6 @@ export default function App() {
   }, [savedCharts]);
 
   useEffect(() => {
-    savePlayHistory(playHistory);
-  }, [playHistory]);
-
-  useEffect(() => {
     try {
       window.localStorage.setItem(DAILY_PRACTICE_KEY, JSON.stringify(dailyPractice));
     } catch {
@@ -415,9 +425,9 @@ export default function App() {
   }, [isPlaying, view]);
 
   useEffect(() => {
-    judgeRef.current.setGaugeType(settings.gaugeType);
-    setLiveJudge(judgeRef.current.getSnapshot());
-  }, [settings.gaugeType]);
+    session.setGaugeType(settings.gaugeType, audioRef.current?.getCurrentTimeMs() ?? 0);
+    setLiveJudge(session.judge.getSnapshot());
+  }, [session, settings.gaugeType]);
 
   useEffect(() => {
     audioRef.current?.updateAudioConfig(
@@ -502,20 +512,23 @@ export default function App() {
     return engine.getCurrentTimeMs();
   };
 
+  /** 判定に使う時刻。打鍵とフレームの両方に同じ補正をかけないと、遅めの打鍵が先に見逃し扱いになる。 */
+  const toJudgeMs = (audibleChartMs: number): number =>
+    audibleChartMs - settingsRef.current.judgeOffsetMs;
+
   useEffect(() => {
     liveRateRef.current = settings.playbackRate;
     setLiveRate(settings.playbackRate);
     audioRef.current?.setPlaybackRate(settings.playbackRate);
+    session.setRate(settings.playbackRate, audioRef.current?.getCurrentTimeMs() ?? 0);
     lastStepUpBlockRef.current = 0;
-  }, [settings.playbackRate]);
+  }, [session, settings.playbackRate]);
 
   useEffect(() => {
     audioRef.current?.reset();
     audioRef.current?.setChartTiming(chart.bpmTimeline);
-    inputRecorderRef.current.clear();
-    judgeRef.current.reset(chart.notes, settingsRef.current.gaugeType);
-    recordedThisRunRef.current = false;
-    setLiveJudge(judgeRef.current.getSnapshot());
+    session.loadChart(chart, placement, placementSeed, settingsRef.current.gaugeType);
+    setLiveJudge(session.judge.getSnapshot());
     setIsPlaying(false);
     setCurrentMeasure(0);
     setInfiniteTick(0);
@@ -540,7 +553,7 @@ export default function App() {
     liveBpmRef.current = startEffBpm;
     setLiveBpm(startEffBpm);
     setLiveGreen(computeGreenFromHiSpeed(startEffBpm, initialHs, effW));
-  }, [chart]);
+  }, [session, chart, placement, placementSeed]);
 
   const setFhsMode = (nextFhs: boolean) => {
     setSettings((prev) => {
@@ -641,12 +654,13 @@ export default function App() {
     );
   };
 
-  const openResultModal = (completed: boolean) => {
+  const openResultModal = (outcome: RunOutcome) => {
+    const completed = outcome === 'full';
     const curChart = chartRef.current;
-    const snap = judgeRef.current.getSnapshot();
+    const snap = session.judge.getSnapshot();
     const summary = computeResultSummary(
       curChart.notes,
-      judgeRef.current.getRecords(),
+      session.judge.getRecords(),
       snap,
       completed
     );
@@ -658,35 +672,8 @@ export default function App() {
     const plInfo = PLACEMENT_OPTIONS.find((p) => p.id === settingsRef.current.placement);
     const fr = frameMonitorRef.current.getStats();
 
-    // 完走時かつ判定数4以上のプレイを自動で匿名ローカル履歴へ蓄積（同一ラン二重記録を防止）
-    if (completed && !recordedThisRunRef.current && snap.judgedCount >= 4) {
-      recordedThisRunRef.current = true;
-      const totalMiss = snap.counts.BAD + Math.max(0, snap.counts.POOR - snap.counts.emptyPoor);
-      const entry: PlayHistoryEntry = {
-        id: `${Date.now()}-${Math.floor(Math.random() * 10000)}`,
-        playedAt: new Date().toISOString(),
-        mode: curChart.config.mode,
-        level: curChart.config.level,
-        bpm: curChart.config.bpm,
-        playbackRate: liveRateRef.current,
-        placement: settingsRef.current.placement,
-        seed: curChart.config.seed,
-        scoreRate: Number(snap.scoreRate.toFixed(4)),
-        exScore: snap.exScore,
-        maxPossibleEx: snap.maxPossibleEx,
-        djLevel: snap.djLevel,
-        clearLamp: summary.clearLamp,
-        gaugeType: snap.gaugeType,
-        missRate: Number((totalMiss / Math.max(1, snap.judgedCount)).toFixed(4)),
-        meanMs: summary.meanMs,
-        sdMs: summary.sdMs,
-        weakestLane: summary.weakestLane,
-      };
-      setPlayHistory((prev) => [entry, ...prev].slice(0, 300));
-    }
-
     setPlayResult({
-      completed,
+      outcome,
       modeLabel,
       levelLabel: meta.shortLabel,
       tableTag: meta.tableTag,
@@ -695,7 +682,7 @@ export default function App() {
       placementLabel: plInfo?.label ?? '正規',
       seed: curChart.config.seed,
       snapshot: snap,
-      gaugeHistory: [...judgeRef.current.getGaugeHistory()],
+      gaugeHistory: [...session.judge.getGaugeHistory()],
       summary,
       chartDurationMs: curChart.totalDurationMs,
       estimatedHz: fr.estimatedHz,
@@ -703,12 +690,19 @@ export default function App() {
     });
   };
 
+  /** 再生を止める唯一の経路。音声の停止と記録の途中保存を必ず揃える。 */
+  const pausePlayback = () => {
+    const engine = audioRef.current;
+    if (!engine?.isPlaying()) return;
+    session.pause(engine.pause());
+    setIsPlaying(false);
+  };
+
   const togglePlay = () => {
     const engine = audioRef.current;
     if (!engine) return;
     if (engine.isPlaying()) {
-      engine.pause();
-      setIsPlaying(false);
+      pausePlayback();
     } else {
       const curChart = chartRef.current;
       const lr = loopRangeRef.current;
@@ -740,14 +734,8 @@ export default function App() {
         }
       }
       if (shouldResetJudge) {
-        inputRecorderRef.current.clear();
-        recordedThisRunRef.current = false;
-        if (startMs === 0) {
-          judgeRef.current.reset(curChart.notes, settingsRef.current.gaugeType);
-        } else {
-          judgeRef.current.resetFromTime(startMs);
-        }
-        setLiveJudge(judgeRef.current.getSnapshot());
+        session.restart(lr.start !== null && lr.end !== null ? 'loop' : 'start', startMs);
+        setLiveJudge(session.judge.getSnapshot());
       }
       engine.setChartTiming(curChart.bpmTimeline);
       engine.start(
@@ -763,6 +751,7 @@ export default function App() {
         }
         clockMapRef.current.sample(performance.now());
       }
+      session.resume(startMs);
       setIsPlaying(true);
     }
   };
@@ -789,6 +778,7 @@ export default function App() {
     handleCaptureComplete,
     openResultModal,
     bumpDailyPress,
+    pausePlayback,
   });
   actionsRef.current = {
     togglePlay,
@@ -798,6 +788,7 @@ export default function App() {
     handleCaptureComplete,
     openResultModal,
     bumpDailyPress,
+    pausePlayback,
   };
 
   useEffect(() => {
@@ -839,7 +830,7 @@ export default function App() {
           isLowRefreshWarning: fr.isLowRefreshWarning,
           outputLatencyMs: cm ? cm.getEstimatedOutputLatencyMs() : 0,
           clockMode: cm ? cm.getMode() : 'uninitialized',
-          recordedPressCount: inputRecorderRef.current.getPressCount(),
+          recordedPressCount: session.pressCount,
         });
       }
 
@@ -938,7 +929,7 @@ export default function App() {
           onConnectionChange: (name) => setConnectedGamepad(name),
           onCaptureComplete: (target, index) =>
             actionsRef.current.handleCaptureComplete(target, index),
-          onLaneInput: (lane, kind, perfTimeMs, frameDeltaMs) => {
+          onLaneInput: (lane, kind, perfTimeMs, frameDeltaMs, deviceTimeMs) => {
             if (showCalibrationModalRef.current) {
               if (kind === 'press') {
                 calibrationTapRef.current?.('gamepad', perfTimeMs, frameDeltaMs);
@@ -947,22 +938,19 @@ export default function App() {
             }
             if (playResultRef.current) return;
             if (viewRef.current === 'play' && engine.isPlaying() && engine.getCountdownMs() <= 0) {
-              const rawChartMs = getAudibleChartMs(perfTimeMs);
-              const rec = inputRecorderRef.current.record(
-                lane,
-                kind,
-                'gamepad',
-                perfTimeMs,
-                rawChartMs,
-                settingsRef.current.judgeOffsetMs,
-                frameDeltaMs
+              if (kind === 'press') actionsRef.current.bumpDailyPress();
+              session.input(
+                {
+                  lane,
+                  kind,
+                  source: 'gamepad',
+                  chartMs: toJudgeMs(getAudibleChartMs(perfTimeMs)),
+                  perfMs: perfTimeMs,
+                  deviceMs: deviceTimeMs,
+                  quantMs: frameDeltaMs,
+                },
+                settingsRef.current.judgeEnabled
               );
-              if (kind === 'press') {
-                actionsRef.current.bumpDailyPress();
-              }
-              if (settingsRef.current.judgeEnabled) {
-                judgeRef.current.handleInput(lane, kind, rec.chartTimeMs, perfTimeMs);
-              }
             }
           },
         });
@@ -998,8 +986,10 @@ export default function App() {
                 currentChart.leadInBeats + (lr.start! - 1) * 4
               );
               const preRollMs = Math.min(1000, Math.round(settingsRef.current.startDelaySec * 1000));
+              if (settingsRef.current.judgeEnabled) session.finish('loop', loopEndMs, perfNow);
               engine.start(currentChart.notes, loopStartMs, preRollMs, liveRateRef.current);
-              judgeRef.current.resetFromTime(loopStartMs);
+              session.restart('loop', loopStartMs);
+              session.resume(loopStartMs);
               nowPlayMs = getAudibleChartMs(performance.now());
             }
           } else if (
@@ -1008,9 +998,9 @@ export default function App() {
             nowPlayMs >= currentChart.totalDurationMs
           ) {
             if (settingsRef.current.judgeEnabled) {
-              judgeRef.current.update(nowPlayMs, perfNow);
-              setLiveJudge(judgeRef.current.getSnapshot());
-              actionsRef.current.openResultModal(true);
+              const outcome = session.finish('end', currentChart.totalDurationMs, perfNow);
+              setLiveJudge(session.judge.getSnapshot());
+              actionsRef.current.openResultModal(outcome);
             }
             engine.reset();
             setIsPlaying(false);
@@ -1018,10 +1008,10 @@ export default function App() {
 
           const countdownMs = engine.getCountdownMs();
           if (settingsRef.current.judgeEnabled && engine.isPlaying() && countdownMs <= 0) {
-            judgeRef.current.update(nowPlayMs, perfNow);
+            session.frame(toJudgeMs(nowPlayMs), perfNow);
           }
           const judgeSnapshot = settingsRef.current.judgeEnabled
-            ? judgeRef.current.getSnapshot()
+            ? session.judge.getSnapshot()
             : null;
 
           if (judgeSnapshot && nowMs - lastJudgeHudMs >= 80) {
@@ -1056,7 +1046,7 @@ export default function App() {
               appendInfiniteMeasures(currentChart, 16, processorRef.current);
               engine.setChartTiming(currentChart.bpmTimeline);
               engine.updateNotes(currentChart.notes);
-              judgeRef.current.updateNotes(currentChart.notes);
+              session.extendChart(nowPlayMs);
               setInfiniteTick((t) => t + 1);
             }
           }
@@ -1086,6 +1076,7 @@ export default function App() {
                 liveRateRef.current = nextRate;
                 setLiveRate(nextRate);
                 engine.setPlaybackRate(nextRate);
+                session.setRate(nextRate, nowPlayMs);
               }
             }
           }
@@ -1126,10 +1117,7 @@ export default function App() {
     const onVisibilityChange = () => {
       if (document.hidden) {
         releaseAllKeyboardLanes();
-        if (audioRef.current?.isPlaying()) {
-          audioRef.current.pause();
-          setIsPlaying(false);
-        }
+        actionsRef.current.pausePlayback();
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1165,20 +1153,18 @@ export default function App() {
           audioRef.current.getCountdownMs() <= 0
         ) {
           const perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
-          const rawChartMs = getAudibleChartMs(perfMs);
-          const rec = inputRecorderRef.current.record(
-            lane,
-            'press',
-            'keyboard',
-            perfMs,
-            rawChartMs,
-            settingsRef.current.judgeOffsetMs,
-            0
-          );
           actionsRef.current.bumpDailyPress();
-          if (settingsRef.current.judgeEnabled) {
-            judgeRef.current.handleInput(lane, 'press', rec.chartTimeMs, perfMs);
-          }
+          session.input(
+            {
+              lane,
+              kind: 'press',
+              source: 'keyboard',
+              chartMs: toJudgeMs(getAudibleChartMs(perfMs)),
+              perfMs,
+              quantMs: 0,
+            },
+            settingsRef.current.judgeEnabled
+          );
         }
       }
     };
@@ -1194,19 +1180,17 @@ export default function App() {
           audioRef.current.getCountdownMs() <= 0
         ) {
           const perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
-          const rawChartMs = getAudibleChartMs(perfMs);
-          const rec = inputRecorderRef.current.record(
-            lane,
-            'release',
-            'keyboard',
-            perfMs,
-            rawChartMs,
-            settingsRef.current.judgeOffsetMs,
-            0
+          session.input(
+            {
+              lane,
+              kind: 'release',
+              source: 'keyboard',
+              chartMs: toJudgeMs(getAudibleChartMs(perfMs)),
+              perfMs,
+              quantMs: 0,
+            },
+            settingsRef.current.judgeEnabled
           );
-          if (settingsRef.current.judgeEnabled) {
-            judgeRef.current.handleInput(lane, 'release', rec.chartTimeMs, perfMs);
-          }
         }
       }
     };
@@ -1224,10 +1208,8 @@ export default function App() {
 
   const handleReset = () => {
     audioRef.current?.reset();
-    inputRecorderRef.current.clear();
-    judgeRef.current.reset(chartRef.current.notes, settingsRef.current.gaugeType);
-    recordedThisRunRef.current = false;
-    setLiveJudge(judgeRef.current.getSnapshot());
+    session.restart('start', 0);
+    setLiveJudge(session.judge.getSnapshot());
     setIsPlaying(false);
     setCurrentMeasure(0);
     lastStepUpBlockRef.current = 0;
@@ -1246,8 +1228,7 @@ export default function App() {
   };
 
   const handleLeaveToHome = (targetTab: HomeTab = 'hub') => {
-    audioRef.current?.pause();
-    setIsPlaying(false);
+    pausePlayback();
     setPlayResult(null);
     setHomeInitialTab(targetTab);
     setView('home');
@@ -1274,10 +1255,7 @@ export default function App() {
   };
 
   const handleOpenCalibration = () => {
-    if (audioRef.current?.isPlaying()) {
-      audioRef.current.pause();
-      setIsPlaying(false);
-    }
+    pausePlayback();
     setShowCalibrationModal(true);
   };
 
@@ -1333,9 +1311,9 @@ export default function App() {
       chart.leadInBeats + (measureNumberOneBased - 1) * 4
     );
     audioRef.current?.seek(targetMs, chart.notes);
-    judgeRef.current.resetFromTime(targetMs);
-    recordedThisRunRef.current = false;
-    setLiveJudge(judgeRef.current.getSnapshot());
+    session.restart('seek', targetMs);
+    if (audioRef.current?.isPlaying()) session.resume(targetMs);
+    setLiveJudge(session.judge.getSnapshot());
     setCurrentMeasure(measureNumberOneBased);
   };
 
@@ -1350,7 +1328,7 @@ export default function App() {
 
   const handleSelectLevel = (level: DifficultyLevel) => {
     setGenConfig((prev) => ({
-      ...applyLevelScaling(prev, level, selectedPresetId || undefined),
+      ...rescaleLevelKeepingEdits(prev, level, selectedPresetId || undefined),
       seed: randomSeed(),
     }));
   };
@@ -1521,7 +1499,7 @@ export default function App() {
     try {
       await navigator.clipboard.writeText(code);
       setShareFeedback(
-        `共有コード（IIDX2-：配置・倍率同梱）を発行し、コピーしました！（${code.length}文字）`
+        `共有コード（${SHARE_PREFIX}：配置・倍率同梱）を発行し、コピーしました！（${code.length}文字）`
       );
       window.setTimeout(() => setShareFeedback(null), 4000);
     } catch {
@@ -1600,8 +1578,7 @@ export default function App() {
               ← ホーム
             </button>
           )}
-          <span>IIDX Shadow Trainer</span>
-          <span className="badge">Phase 2 Final</span>
+          <span>{APP_NAME}</span>
         </div>
         <div className="topbar-actions">
           {view === 'play' ? (
@@ -1636,11 +1613,8 @@ export default function App() {
                 <button
                   className="btn"
                   onClick={() => {
-                    if (audioRef.current?.isPlaying()) {
-                      audioRef.current.pause();
-                      setIsPlaying(false);
-                    }
-                    openResultModal(false);
+                    pausePlayback();
+                    openResultModal('interrupted');
                   }}
                 >
                   リザルト表示
@@ -1661,54 +1635,13 @@ export default function App() {
         </div>
       </header>
 
-      {view === 'play' && isTheaterActive && (
-        <div className="theater-mini-strip">
-          <div className="theater-mini-row">
-            <span>
-              <strong>
-                {currentLevelMeta.shortLabel} ({currentLevelMeta.tableTag}) / {currentPatternLabel}
-              </strong>{' '}
-              — MEASURE{' '}
-              <span className="mono-accent">
-                {currentMeasure} / {genConfig.infinite ? '∞' : chart.totalMeasures}
-              </span>
-              {loopStartMeasure !== null && loopEndMeasure !== null && (
-                <span className="rate-badge" style={{ marginLeft: 10 }}>
-                  LOOP #{loopStartMeasure}–#{loopEndMeasure}
-                </span>
-              )}
-            </span>
-            {settings.judgeEnabled && (
-              <span className="mono-accent">
-                {settings.gaugeType.toUpperCase()} {liveJudge.gauge.toFixed(0)}%
-                {liveJudge.gaugeDead ? ' [DEAD・完走継続]' : ''} ／ EX {liveJudge.exScore} (
-                {liveJudge.djLevel}) ／{' '}
-                <span className="fs-fast">F:{liveJudge.fastCount}</span>{' '}
-                <span className="fs-slow">S:{liveJudge.slowCount}</span>
-              </span>
-            )}
-          </div>
-          {!genConfig.infinite && (
-            <div className="theater-progress-track">
-              {loopWidthPct > 0 && (
-                <div
-                  className="theater-loop-mark"
-                  style={{ left: `${loopLeftPct}%`, width: `${loopWidthPct}%` }}
-                />
-              )}
-              <div className="theater-progress-fill" style={{ width: `${progressPct}%` }} />
-            </div>
-          )}
-        </div>
-      )}
-
       {view === 'home' ? (
         <HomeView
           initialTab={homeInitialTab}
           settings={settings}
           currentLevel={genConfig.level}
           savedCharts={savedCharts}
-          playHistory={playHistory}
+          runHistory={runHistory}
           connectedGamepad={connectedGamepad}
           suddenMedia={suddenMedia}
           liftMedia={liftMedia}
@@ -1721,10 +1654,6 @@ export default function App() {
           onDeleteSavedChart={(id) =>
             setSavedCharts((prev) => prev.filter((item) => item.id !== id))
           }
-          onDeleteHistoryEntry={(id) =>
-            setPlayHistory((prev) => prev.filter((item) => item.id !== id))
-          }
-          onClearHistory={() => setPlayHistory([])}
           onUpdateSettings={(updater) => setSettings(updater)}
           onOpenControllerModal={() => setShowControllerModal(true)}
           onUploadCoverMedia={(slot, e) => void handleUploadCoverMedia(slot, e)}
@@ -1837,6 +1766,47 @@ export default function App() {
             />
           </section>
 
+          {/* 右パネルと同じ場所に出す。レーンの上に挿入するとレーンが動いてしまう */}
+          {isTheaterActive && (
+            <div className="theater-mini-strip">
+              <div className="theater-mini-row">
+                <span>
+                  <strong>
+                    {currentLevelMeta.shortLabel} ({currentLevelMeta.tableTag}) / {currentPatternLabel}
+                  </strong>{' '}
+                  — MEASURE{' '}
+                  <span className="mono-accent">
+                    {currentMeasure} / {genConfig.infinite ? '∞' : chart.totalMeasures}
+                  </span>
+                  {loopStartMeasure !== null && loopEndMeasure !== null && (
+                    <span className="rate-badge" style={{ marginLeft: 10 }}>
+                      LOOP #{loopStartMeasure}–#{loopEndMeasure}
+                    </span>
+                  )}
+                </span>
+                {settings.judgeEnabled && (
+                  <span className="mono-accent">
+                    {settings.gaugeType.toUpperCase()} {liveJudge.gauge.toFixed(0)}%
+                    {liveJudge.gaugeDead ? ' [DEAD・完走継続]' : ''} ／ EX {liveJudge.exScore} (
+                    {liveJudge.djLevel}) ／{' '}
+                    <span className="fs-fast">F:{liveJudge.fastCount}</span>{' '}
+                    <span className="fs-slow">S:{liveJudge.slowCount}</span>
+                  </span>
+                )}
+              </div>
+              {!genConfig.infinite && (
+                <div className="theater-progress-track">
+                  {loopWidthPct > 0 && (
+                    <div
+                      className="theater-loop-mark"
+                      style={{ left: `${loopLeftPct}%`, width: `${loopWidthPct}%` }}
+                    />
+                  )}
+                  <div className="theater-progress-fill" style={{ width: `${progressPct}%` }} />
+                </div>
+              )}
+            </div>
+          )}
           <section className="control-section" ref={controlSectionRef}>
             <div className="panel" style={{ padding: '10px 14px' }}>
               <div className="panel-header" style={{ marginBottom: 6 }}>
@@ -3569,7 +3539,7 @@ export default function App() {
             {activeTab === 'share' && (
               <div className="panel">
                 <div className="panel-header">
-                  <h2 className="panel-title">現在の譜面を保存・共有コード（IIDX2-...）発行</h2>
+                  <h2 className="panel-title">現在の譜面を保存・共有コード（{SHARE_PREFIX}...）発行</h2>
                   <span className="panel-sub">
                     Seed {genConfig.seed} / 配置({activePlacementInfo?.label})・
                     {settings.playbackRate.toFixed(2)}x 同梱
@@ -3595,7 +3565,7 @@ export default function App() {
                       マイ譜面へ保存
                     </button>
                     <button className="btn" onClick={() => void handleCopyShareCode()}>
-                      共有コード（IIDX2-...）を発行・コピー
+                      共有コード（{SHARE_PREFIX}...）を発行・コピー
                     </button>
                   </div>
                   {shareFeedback && <div className="status-ok">{shareFeedback}</div>}

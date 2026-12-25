@@ -1,6 +1,7 @@
+import { storageKey } from './identity';
 import type { CaptureTarget, ControllerMapping, InputEdgeKind } from './types';
 
-const STORAGE_KEY = 'iidx-shadow-trainer:controller-mapping-v1';
+const STORAGE_KEY = storageKey('controller-mapping-v1');
 
 export const DEFAULT_CONTROLLER_MAPPING: ControllerMapping = {
   keys: [0, 1, 2, 3, 4, 5, 6],
@@ -71,7 +72,8 @@ export interface ControllerActions {
     lane: number,
     kind: InputEdgeKind,
     perfTimeMs: number,
-    frameDeltaMs: number
+    frameDeltaMs: number,
+    deviceTimeMs: number
   ) => void;
 }
 
@@ -252,9 +254,9 @@ export class ControllerManager {
       for (let k = 0; k < 7; k++) {
         const btn = this.mapping.keys[k];
         if (rising(btn)) {
-          actions.onLaneInput?.(k + 1, 'press', pollPerfMs, frameDeltaMs);
+          actions.onLaneInput?.(k + 1, 'press', pollPerfMs, frameDeltaMs, gp.timestamp);
         } else if (falling(btn)) {
-          actions.onLaneInput?.(k + 1, 'release', pollPerfMs, frameDeltaMs);
+          actions.onLaneInput?.(k + 1, 'release', pollPerfMs, frameDeltaMs, gp.timestamp);
         }
       }
 
@@ -267,9 +269,9 @@ export class ControllerManager {
           (reversed && pollPerfMs - this.lastScratchEmitMs >= 32)
         ) {
           this.lastScratchEmitMs = pollPerfMs;
-          actions.onLaneInput?.(0, 'press', pollPerfMs, frameDeltaMs);
+          actions.onLaneInput?.(0, 'press', pollPerfMs, frameDeltaMs, gp.timestamp);
         } else if (this.scratchWasActive && !scratchActive) {
-          actions.onLaneInput?.(0, 'release', pollPerfMs, frameDeltaMs);
+          actions.onLaneInput?.(0, 'release', pollPerfMs, frameDeltaMs, gp.timestamp);
         }
         if (curSign !== 0) this.prevScratchSign = curSign;
         if (!scratchActive) this.prevScratchSign = 0;

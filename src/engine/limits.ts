@@ -6,9 +6,12 @@ export const JUDGE_OFFSET_MIN = -150;
 export const JUDGE_OFFSET_MAX = 150;
 
 export const LOW_REFRESH_WARN_HZ = 75;
-export const INPUT_LOG_MAX_EVENTS = 20_000;
 
 export const GENERATOR_VERSION = '1.1.0';
+// 配置変換・判定の結果が変わる改修をしたら上げる（プレイ記録に保存される）
+export const PLACEMENT_VERSION = '1.0.0';
+export const JUDGE_VERSION = '1.1.0';
+
 export const SUPPORTED_GENERATOR_VERSIONS = ['1.1.0'] as const;
 
 export const SHARE_CODE_MAX_LEN = 6000;

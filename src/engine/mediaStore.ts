@@ -1,7 +1,8 @@
+import { STORAGE_NAMESPACE } from './identity';
 import { MAX_AUDIO_FILE_BYTES, MAX_MEDIA_BYTES } from './limits';
 import type { CoverMediaAsset, JudgeKind, JudgeSkinAsset } from './types';
 
-const DB_NAME = 'iidx-shadow-trainer-media-v1';
+const DB_NAME = `${STORAGE_NAMESPACE}-media-v1`;
 const DB_VERSION = 3;
 const COVER_STORE = 'covers';
 const SOUND_STORE = 'sounds';
