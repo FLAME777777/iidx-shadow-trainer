@@ -75,6 +75,20 @@ describe('PlaySession と再生', () => {
     }
   });
 
+  it('2倍速でイベントが20ms遅れて届いても、窓の内側の打鍵を見逃しにしない', () => {
+    const chart = generateChart(cfg({}));
+    const n = chart.notes[0];
+    const { session } = makeSession(2);
+    session.loadChart(chart, 'regular', 1, 'normal');
+    session.resume(0);
+    session.frame(n.timeMs + 149 + 20 * 2, 0);
+    session.input(
+      { lane: n.l, kind: 'press', source: 'keyboard', chartMs: n.timeMs + 149, perfMs: 0, quantMs: 0 },
+      true
+    );
+    expect(session.judge.getRecords().find((r) => r.noteId === n.id)?.judge).toBe('BAD');
+  });
+
   it('フレームが大きく乱れて到着順が前後しても、記録からの再生は一致する', () => {
     const chart = generateChart(cfg({ mode: 'mix', level: 9 }));
     expect(verifyReplay(play(chart, 'hard', 7, 120)).matches).toBe(true);

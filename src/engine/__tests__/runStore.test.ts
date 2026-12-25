@@ -79,6 +79,7 @@ describe('プレイ記録の保存', () => {
 
   it('旧履歴は一度だけ取り込み、消した後に復活しない', async () => {
     const legacy = { ...makeBundle(1).record.entry, id: 'old-1' };
+    expect(await importLegacyHistory([])).toBe(0);
     expect(await importLegacyHistory([legacy])).toBe(1);
     expect(toPlayHistory(await loadRuns())).toEqual([legacy]);
     await clearRuns();
@@ -104,6 +105,9 @@ describe('書き出しと読み込み', () => {
     const score = structuredClone(line);
     score.record.digest.exScore += 1;
     expect(() => parseBundle(score)).toThrow(/一致しません/);
+    const hang = structuredClone(line);
+    hang.record.finalWatermarkMs = 1e300;
+    expect(() => parseBundle(hang)).toThrow(/範囲外/);
     const note = structuredClone(line);
     note.chart.notes[3].l = 7 - note.chart.notes[3].l;
     expect(() => parseBundle(note)).toThrow(/破損/);

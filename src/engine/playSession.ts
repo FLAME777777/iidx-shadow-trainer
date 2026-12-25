@@ -22,7 +22,7 @@ import type {
 } from './types';
 
 /**
- * 描画フレームからの見逃し処理をこの分だけ遅らせる。
+ * 描画フレームからの見逃し処理をこの分（実時間）だけ遅らせる。
  * 打鍵イベントは発生より少し遅れて届くため、先に見逃しを確定させると結果が環境に左右される。
  */
 export const FRAME_SETTLE_MS = 25;
@@ -161,8 +161,9 @@ export class PlaySession {
     }
   }
 
+  /** chartMs には打鍵と同じ判定オフセットを適用した時刻を渡す。 */
   public frame(chartMs: number, perfMs: number): void {
-    this.judge.update(chartMs - FRAME_SETTLE_MS, perfMs);
+    this.judge.update(chartMs - FRAME_SETTLE_MS * (this.run?.rate ?? 1), perfMs);
   }
 
   /** 譜面の終わり（またはループ終点）へ到達した。 */

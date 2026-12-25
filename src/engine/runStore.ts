@@ -131,6 +131,8 @@ export async function clearRuns(): Promise<void> {
 
 /** localStorage 時代の履歴を一度だけ取り込む。取り込んだ件数を返す。 */
 export async function importLegacyHistory(entries: readonly PlayHistoryEntry[]): Promise<number> {
+  // 空のときに取り込み済みにすると、後から見つかった旧履歴を拾えなくなる
+  if (entries.length === 0) return 0;
   const db = await openRunDb();
   const tx = db.transaction([RUNS, META], 'readwrite');
   const finished = done(tx);

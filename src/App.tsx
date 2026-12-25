@@ -512,6 +512,10 @@ export default function App() {
     return engine.getCurrentTimeMs();
   };
 
+  /** 判定に使う時刻。打鍵とフレームの両方に同じ補正をかけないと、遅めの打鍵が先に見逃し扱いになる。 */
+  const toJudgeMs = (audibleChartMs: number): number =>
+    audibleChartMs - settingsRef.current.judgeOffsetMs;
+
   useEffect(() => {
     liveRateRef.current = settings.playbackRate;
     setLiveRate(settings.playbackRate);
@@ -940,7 +944,7 @@ export default function App() {
                   lane,
                   kind,
                   source: 'gamepad',
-                  chartMs: getAudibleChartMs(perfTimeMs) - settingsRef.current.judgeOffsetMs,
+                  chartMs: toJudgeMs(getAudibleChartMs(perfTimeMs)),
                   perfMs: perfTimeMs,
                   deviceMs: deviceTimeMs,
                   quantMs: frameDeltaMs,
@@ -1004,7 +1008,7 @@ export default function App() {
 
           const countdownMs = engine.getCountdownMs();
           if (settingsRef.current.judgeEnabled && engine.isPlaying() && countdownMs <= 0) {
-            session.frame(nowPlayMs, perfNow);
+            session.frame(toJudgeMs(nowPlayMs), perfNow);
           }
           const judgeSnapshot = settingsRef.current.judgeEnabled
             ? session.judge.getSnapshot()
@@ -1155,7 +1159,7 @@ export default function App() {
               lane,
               kind: 'press',
               source: 'keyboard',
-              chartMs: getAudibleChartMs(perfMs) - settingsRef.current.judgeOffsetMs,
+              chartMs: toJudgeMs(getAudibleChartMs(perfMs)),
               perfMs,
               quantMs: 0,
             },
@@ -1181,7 +1185,7 @@ export default function App() {
               lane,
               kind: 'release',
               source: 'keyboard',
-              chartMs: getAudibleChartMs(perfMs) - settingsRef.current.judgeOffsetMs,
+              chartMs: toJudgeMs(getAudibleChartMs(perfMs)),
               perfMs,
               quantMs: 0,
             },

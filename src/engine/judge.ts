@@ -74,7 +74,7 @@ export class JudgeEngine {
   private gauge = 22;
   private gaugeDead = false;
   private gaugeDeadAtMs: number | null = null;
-  private lastGaugeSampleMs = -1e9;
+  private lastGaugeSampleMs = 0;
   private gaugeHistory: GaugeSample[] = [];
 
   private counts: JudgeCounts = {

@@ -10,6 +10,13 @@ import { sanitizeGeneratorConfig } from './share';
 // 書き出し形式は JSON Lines（1行目が見出し、以降は1プレイ1行）。件数が増えても1行ずつ処理できる。
 const FORMAT = `${STORAGE_NAMESPACE}/runs`;
 
+/** 記録として受け付ける譜面時刻の上限（24時間）。異常な値で再生処理が終わらなくなるのを防ぐ。 */
+const MAX_CHART_MS = 24 * 60 * 60 * 1000;
+
+function isChartTime(v: unknown): boolean {
+  return typeof v === 'number' && Math.abs(v) <= MAX_CHART_MS;
+}
+
 const COLUMN_TYPES = {
   lane: Uint8Array,
   kind: Uint8Array,
@@ -52,6 +59,9 @@ function parseColumns(raw: unknown): InputColumns {
     out[name] = COLUMN_TYPES[name].from(nums);
   }
   const cols = out as unknown as InputColumns;
+  if (![...cols.chartMs, ...cols.watermarkMs].every((v) => Number.isNaN(v) || isChartTime(v))) {
+    throw new Error('入力ログの時刻が範囲外です。');
+  }
   if (cols.lane.some((l) => l > 7)) throw new Error('入力ログのレーンが不正です。');
   return cols;
 }
@@ -74,6 +84,14 @@ export function parseBundle(raw: unknown): RunBundle {
   if (!entry) throw new Error('成績の形式が不正です。');
   if (computeChartHash(chart) !== chart.hash || chart.hash !== record.chartHash) {
     throw new Error('譜面データが破損しています。');
+  }
+  const times = [record.finalWatermarkMs, ...record.controls.map((c) => c.watermarkMs)];
+  if (
+    !isChartTime(record.start.chartMs) ||
+    !times.every((v) => v === null || isChartTime(v)) ||
+    !chart.notes.every((n) => isChartTime(n.timeMs) && isChartTime(n.endTimeMs ?? 0))
+  ) {
+    throw new Error('記録の時刻が範囲外です。');
   }
   const bundle: RunBundle = {
     record: { ...record, config: sanitizeGeneratorConfig(record.config), entry },
