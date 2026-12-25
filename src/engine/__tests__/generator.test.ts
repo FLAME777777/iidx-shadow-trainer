@@ -8,6 +8,7 @@ import {
   generateChart,
   getGachiIntervalInfo,
   rebuildMeasureStats,
+  rescaleLevelKeepingEdits,
   resolveGachiDivision,
 } from '../generator';
 import { DEFAULT_GENERATOR_CONFIG } from '../share';
@@ -154,5 +155,22 @@ describe('generator.ts & chartValidator.ts', () => {
     expect(chart.totalMeasures).toBe(48);
     const errors = validateChart(chart).filter((i) => i.severity === 'error');
     expect(errors).toEqual([]);
+  });
+
+  it('プリセット選択中にレベルを変えても、利用者が選んだ MIX 要素が残る', () => {
+    const preset = applyLevelScaling(DEFAULT_GENERATOR_CONFIG, 5, 'all-mix');
+    const edited = { ...preset, mixModes: ['cn' as const, 'scratch' as const] };
+    const next = rescaleLevelKeepingEdits(edited, 9, 'all-mix');
+    expect(next.mixModes).toEqual(['cn', 'scratch']);
+    expect(next.level).toBe(9);
+    // 触っていない設定は従来と同じ結果になる
+    expect(rescaleLevelKeepingEdits(preset, 9, 'all-mix')).toEqual(
+      applyLevelScaling(preset, 9, 'all-mix')
+    );
+    // 低レベルで自動的に粗くなった階段は、レベルを戻せば元の細かさに戻る
+    const stairs = applyLevelScaling(DEFAULT_GENERATOR_CONFIG, 8, 'stairs-24');
+    const low = rescaleLevelKeepingEdits(stairs, 2, 'stairs-24');
+    expect(low.stairsDivision).toBe(16);
+    expect(rescaleLevelKeepingEdits(low, 8, 'stairs-24').stairsDivision).toBe(24);
   });
 });

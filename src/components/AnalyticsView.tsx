@@ -6,18 +6,14 @@ import {
   computeAnalyticsProfile,
   getChartModeLabel,
 } from '../engine/analytics';
-import type {
-  CountermeasureLaunchSpec,
-  DifficultyLevel,
-  PlayHistoryEntry,
-} from '../engine/types';
+import type { CountermeasureLaunchSpec, DifficultyLevel } from '../engine/types';
+import type { RunHistory } from '../useRunHistory';
+import { BackupPanel } from './BackupPanel';
 
 interface AnalyticsViewProps {
-  history: PlayHistoryEntry[];
+  runHistory: RunHistory;
   currentLevel: DifficultyLevel;
   onLaunchSpec: (spec: CountermeasureLaunchSpec) => void;
-  onDeleteHistoryEntry: (id: string) => void;
-  onClearHistory: () => void;
 }
 
 const LANE_LABELS = ['皿', '1鍵', '2鍵', '3鍵', '4鍵', '5鍵', '6鍵', '7鍵'];
@@ -35,18 +31,19 @@ function formatShortDate(iso: string): string {
 }
 
 export function AnalyticsView({
-  history,
+  runHistory,
   currentLevel,
   onLaunchSpec,
-  onDeleteHistoryEntry,
-  onClearHistory,
 }: AnalyticsViewProps) {
+  const history = runHistory.entries;
   const profile = useMemo(() => computeAnalyticsProfile(history), [history]);
   const primaryWeakness = profile.topWeaknesses[0] ?? null;
 
   const handleClearConfirm = () => {
-    if (window.confirm('ローカルに保存されたプレイ履歴と系統別分析データをすべて消去しますか？')) {
-      onClearHistory();
+    if (window.confirm(
+        '保存されたプレイ履歴・入力ログ・系統別分析データをすべて消去しますか？（途中で止めたプレイの記録も消えます）'
+      )) {
+      runHistory.clear();
     }
   };
 
@@ -236,11 +233,13 @@ export function AnalyticsView({
         </div>
       </div>
 
+      <BackupPanel runHistory={runHistory} />
+
       {/* 4. 最近の完走履歴（直近20件） */}
       <div className="panel">
         <div className="panel-header">
-          <h2 className="panel-title">最近のプレイ履歴（直近 20 件 / ローカル保存）</h2>
-          <span className="panel-sub">最大 300 件まで自動保持</span>
+          <h2 className="panel-title">最近のプレイ履歴（直近 20 件）</h2>
+          <span className="panel-sub">件数の上限なし・この端末内に保存</span>
         </div>
         {history.length === 0 ? (
           <p className="panel-sub">履歴はまだありません。</p>
@@ -268,6 +267,7 @@ export function AnalyticsView({
                     <td>Lv.{item.level}</td>
                     <td>
                       {item.bpm}×{item.playbackRate.toFixed(2)}x
+                      {item.finalPlaybackRate ? `→${item.finalPlaybackRate.toFixed(2)}x` : ''}
                     </td>
                     <td>{item.clearLamp}</td>
                     <td>
@@ -279,7 +279,7 @@ export function AnalyticsView({
                       <button
                         className="btn btn-sm btn-danger"
                         style={{ padding: '2px 7px', fontSize: 11 }}
-                        onClick={() => onDeleteHistoryEntry(item.id)}
+                        onClick={() => runHistory.remove(item.id)}
                       >
                         削除
                       </button>

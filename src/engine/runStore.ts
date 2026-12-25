@@ -1,0 +1,170 @@
+import { STORAGE_NAMESPACE } from './identity';
+import { RUN_SCHEMA_VERSION } from './runTypes';
+import type { InputColumns, RunBundle, RunRecord, StoredChart, StoredRun } from './runTypes';
+import type { PlayHistoryEntry } from './types';
+
+const DB_NAME = `${STORAGE_NAMESPACE}-runs-v1`;
+const DB_VERSION = 1;
+const RUNS = 'runs'; // 一覧・分析用の軽い記録
+const INPUTS = 'inputs'; // 入力ログ（重いので分離）
+const CHARTS = 'charts'; // 譜面。同じ譜面は1つだけ持つ
+const META = 'meta';
+const LEGACY_FLAG = 'legacyHistoryImported';
+
+interface InputRow {
+  runId: string;
+  inputs: InputColumns;
+}
+
+let dbPromise: Promise<IDBDatabase> | null = null;
+
+function openRunDb(): Promise<IDBDatabase> {
+  dbPromise ??= new Promise<IDBDatabase>((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(RUNS)) {
+        db.createObjectStore(RUNS, { keyPath: 'id' }).createIndex('chartHash', 'chartHash');
+      }
+      if (!db.objectStoreNames.contains(INPUTS)) db.createObjectStore(INPUTS, { keyPath: 'runId' });
+      if (!db.objectStoreNames.contains(CHARTS)) db.createObjectStore(CHARTS, { keyPath: 'hash' });
+      if (!db.objectStoreNames.contains(META)) db.createObjectStore(META);
+    };
+    req.onsuccess = () => {
+      const db = req.result;
+      const forget = () => {
+        dbPromise = null;
+      };
+      db.onclose = forget;
+      db.onversionchange = () => {
+        db.close();
+        forget();
+      };
+      resolve(db);
+    };
+    req.onerror = () => reject(req.error ?? new Error('IndexedDB を開けませんでした。'));
+  }).catch((err: unknown) => {
+    dbPromise = null;
+    throw err;
+  });
+  return dbPromise;
+}
+
+function done(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error('プレイ記録の書き込みに失敗しました。'));
+  });
+}
+
+function result<T>(req: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+/** 同じ id の記録は上書きする（一時停止時の途中保存 → 完走時の確定）。 */
+export async function saveRun({ record, chart, inputs }: RunBundle): Promise<void> {
+  const db = await openRunDb();
+  const tx = db.transaction([RUNS, INPUTS, CHARTS], 'readwrite');
+  const finished = done(tx);
+  const runs = tx.objectStore(RUNS);
+  const prevReq = runs.get(record.id) as IDBRequest<StoredRun | undefined>;
+  prevReq.onsuccess = () => {
+    runs.put(record);
+    tx.objectStore(INPUTS).put({ runId: record.id, inputs } satisfies InputRow);
+    tx.objectStore(CHARTS).put(chart);
+    // 無限モードは途中保存のたびに譜面が伸びるので、古い版を残さない
+    const prev = prevReq.result;
+    if (prev?.kind === 'run' && prev.chartHash !== record.chartHash) {
+      dropChartIfUnused(tx, prev.chartHash);
+    }
+  };
+  await finished;
+}
+
+function dropChartIfUnused(tx: IDBTransaction, hash: string): void {
+  const req = tx.objectStore(RUNS).index('chartHash').count(hash);
+  req.onsuccess = () => {
+    if (req.result === 0) tx.objectStore(CHARTS).delete(hash);
+  };
+}
+
+/** 新しい順。 */
+export async function loadRuns(): Promise<StoredRun[]> {
+  const db = await openRunDb();
+  const rows = (await result(db.transaction(RUNS).objectStore(RUNS).getAll())) as StoredRun[];
+  return rows.sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0));
+}
+
+export async function loadRunBundle(record: RunRecord): Promise<RunBundle | null> {
+  const db = await openRunDb();
+  const tx = db.transaction([INPUTS, CHARTS]);
+  const [row, chart] = await Promise.all([
+    result(tx.objectStore(INPUTS).get(record.id)) as Promise<InputRow | undefined>,
+    result(tx.objectStore(CHARTS).get(record.chartHash)) as Promise<StoredChart | undefined>,
+  ]);
+  return row && chart ? { record, chart, inputs: row.inputs } : null;
+}
+
+export async function deleteRun(id: string): Promise<void> {
+  const db = await openRunDb();
+  const tx = db.transaction([RUNS, INPUTS, CHARTS], 'readwrite');
+  const finished = done(tx);
+  const runs = tx.objectStore(RUNS);
+  const req = runs.get(id) as IDBRequest<StoredRun | undefined>;
+  req.onsuccess = () => {
+    runs.delete(id);
+    tx.objectStore(INPUTS).delete(id);
+    if (req.result?.kind === 'run') dropChartIfUnused(tx, req.result.chartHash);
+  };
+  await finished;
+}
+
+export async function clearRuns(): Promise<void> {
+  const db = await openRunDb();
+  const tx = db.transaction([RUNS, INPUTS, CHARTS], 'readwrite');
+  for (const name of [RUNS, INPUTS, CHARTS]) tx.objectStore(name).clear();
+  await done(tx);
+}
+
+/** localStorage 時代の履歴を一度だけ取り込む。取り込んだ件数を返す。 */
+export async function importLegacyHistory(entries: readonly PlayHistoryEntry[]): Promise<number> {
+  const db = await openRunDb();
+  const tx = db.transaction([RUNS, META], 'readwrite');
+  const finished = done(tx);
+  let added = 0;
+  const flag = tx.objectStore(META).get(LEGACY_FLAG);
+  flag.onsuccess = () => {
+    if (flag.result) return;
+    for (const entry of entries) {
+      tx.objectStore(RUNS).put({
+        kind: 'legacy',
+        id: entry.id,
+        startedAt: entry.playedAt,
+        entry,
+      } satisfies StoredRun);
+      added++;
+    }
+    tx.objectStore(META).put(true, LEGACY_FLAG);
+  };
+  await finished;
+  return added;
+}
+
+export async function putLegacyRun(run: Extract<StoredRun, { kind: 'legacy' }>): Promise<void> {
+  const db = await openRunDb();
+  const tx = db.transaction(RUNS, 'readwrite');
+  tx.objectStore(RUNS).put(run);
+  await done(tx);
+}
+
+/** 分析と履歴一覧の対象になる成績（通しプレイと旧履歴のみ）。 */
+export function toPlayHistory(runs: readonly StoredRun[]): PlayHistoryEntry[] {
+  return runs
+    .filter((r) =>
+      r.kind === 'legacy' ? true : r.schemaVersion <= RUN_SCHEMA_VERSION && r.outcome === 'full'
+    )
+    .map((r) => r.entry);
+}

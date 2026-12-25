@@ -2,13 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   ClockMap,
   FrameRateMonitor,
-  InputRecorder,
   computeCalibrationStats,
   normalizeEventTimestamp,
 } from '../clock';
 import type { AudioContextLike } from '../clock';
 
-describe('clock.ts (ClockMap / FrameRateMonitor / InputRecorder / Calibration)', () => {
+describe('clock.ts (ClockMap / FrameRateMonitor / Calibration)', () => {
   it('ClockMap が getOutputTimestamp の移動中央値から出力遅延を正確に補正し外れ値に耐える', () => {
     let ctxTime = 10.04;
     let outCtxTime = 10.0;
@@ -93,18 +92,5 @@ describe('clock.ts (ClockMap / FrameRateMonitor / InputRecorder / Calibration)',
     expect(stats!.recommendedJudgeOffsetMs).toBe(50);
     expect(stats!.sdMs).toBeLessThan(3);
     expect(computeCalibrationStats([10, 20])).toBeNull();
-  });
-
-  it('InputRecorder が judgeOffsetMs を適用した時刻を記録し、clear() で初期化できる', () => {
-    const rec = new InputRecorder();
-    const ev = rec.record(1, 'press', 'keyboard', 5025, 2025, 25, 0);
-    expect(ev.chartTimeMs).toBe(2000);
-    expect(rec.getPressCount()).toBe(1);
-    rec.record(1, 'release', 'keyboard', 5100, 2100, 25, 0);
-    expect(rec.getPressCount()).toBe(1);
-    expect(rec.getEvents().length).toBe(2);
-    rec.clear();
-    expect(rec.getPressCount()).toBe(0);
-    expect(rec.getEvents().length).toBe(0);
   });
 });

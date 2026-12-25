@@ -99,7 +99,11 @@ export function ResultView({
             <div className="panel-sub" style={{ marginTop: 4 }}>
               BPM {result.bpm} × {result.playbackRate.toFixed(2)}x ／ 配置:{' '}
               {result.placementLabel} ／ Seed {result.seed} ／{' '}
-              {result.completed ? '完走リザルト' : '途中・手動確認リザルト'}
+              {result.outcome === 'full'
+                ? '完走リザルト'
+                : result.outcome === 'partial'
+                  ? '途中から開始したリザルト（分析の対象外）'
+                  : '途中・手動確認リザルト'}
             </div>
           </div>
           <button className="btn btn-sm" onClick={onClose}>

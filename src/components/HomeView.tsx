@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { MIXABLE_MODE_LABELS } from '../engine/generator';
+import { APP_NAME, SHARE_PREFIX } from '../engine/identity';
 import { ALL_JUDGE_KINDS } from '../engine/mediaStore';
 import { COLOR_PALETTES, decodeShareCode, encodeShareCode } from '../engine/share';
 import type { DecodedShareResult } from '../engine/share';
@@ -12,10 +13,10 @@ import type {
   JudgeKind,
   JudgeSkinAsset,
   NoteColors,
-  PlayHistoryEntry,
   PlaySettings,
   SavedChartItem,
 } from '../engine/types';
+import type { RunHistory } from '../useRunHistory';
 import { AnalyticsView } from './AnalyticsView';
 
 export type HomeTab = 'hub' | 'analytics' | 'saved' | 'config';
@@ -25,7 +26,7 @@ interface HomeViewProps {
   settings: PlaySettings;
   currentLevel: DifficultyLevel;
   savedCharts: SavedChartItem[];
-  playHistory: PlayHistoryEntry[];
+  runHistory: RunHistory;
   connectedGamepad: string | null;
   suddenMedia: CoverMediaAsset | null;
   liftMedia: CoverMediaAsset | null;
@@ -36,8 +37,6 @@ interface HomeViewProps {
   onLoadSavedChart: (item: SavedChartItem) => void;
   onLoadSharedChart: (decoded: DecodedShareResult) => void;
   onDeleteSavedChart: (id: string) => void;
-  onDeleteHistoryEntry: (id: string) => void;
-  onClearHistory: () => void;
   onUpdateSettings: (updater: (prev: PlaySettings) => PlaySettings) => void;
   onOpenControllerModal: () => void;
   onUploadCoverMedia: (slot: 'sudden' | 'lift', e: ChangeEvent<HTMLInputElement>) => void;
@@ -51,7 +50,7 @@ export function HomeView({
   settings,
   currentLevel,
   savedCharts,
-  playHistory,
+  runHistory,
   connectedGamepad,
   suddenMedia,
   liftMedia,
@@ -62,8 +61,6 @@ export function HomeView({
   onLoadSavedChart,
   onLoadSharedChart,
   onDeleteSavedChart,
-  onDeleteHistoryEntry,
-  onClearHistory,
   onUpdateSettings,
   onOpenControllerModal,
   onUploadCoverMedia,
@@ -125,7 +122,7 @@ export function HomeView({
     <div className="home-container">
       <div className="home-hero">
         <div>
-          <h1 className="home-title">IIDX Shadow Trainer</h1>
+          <h1 className="home-title">{APP_NAME}</h1>
           <p className="home-sub">
             曲ファイル不要・16段階レベル自動譜面生成＆打鍵判定・系統別分析トレーニング機（PHOENIXWAN+ / LMT 対応・非公式ファンメイドツール）
           </p>
@@ -141,7 +138,7 @@ export function HomeView({
             className={`pill ${tab === 'analytics' ? 'active' : ''}`}
             onClick={() => setTab('analytics')}
           >
-            分析・弱点対策 ({playHistory.length})
+            分析・弱点対策 ({runHistory.entries.length})
           </button>
           <button
             className={`pill ${tab === 'saved' ? 'active' : ''}`}
@@ -161,7 +158,7 @@ export function HomeView({
       {tab === 'hub' && (
         <div className="home-grid">
           <div className="hub-card primary" onClick={onStartTraining}>
-            <div className="hub-badge">Phase 2 稼働中</div>
+            <div className="hub-badge">自動生成</div>
             <h2>1. 自動生成トレーニング</h2>
             <p>
               乱打・階段・ガチ押し・同時押し・皿複合・連皿・CN・S乱・ズレ・ソフラン・軸・パターン練習・総合Mixを、リアルタイム打鍵判定＆仮想ゲージ付きで練習します。
@@ -182,7 +179,7 @@ export function HomeView({
             <div className="hub-badge">ローカル保存 ＆ コード共有</div>
             <h2>3. 保存済み・共有譜面</h2>
             <p>
-              お気に入り譜面の保存リストや、サーバー不要の共有コード（IIDX2-... / 旧IIDX1-...互換）から設定・配置・速度倍率をまとめて再現できます。
+              お気に入り譜面の保存リストや、サーバー不要の共有コード（{SHARE_PREFIX}...）から設定・配置・速度倍率をまとめて再現できます。
             </p>
             <div className="hub-cta">マイ譜面・コード読込を開く →</div>
           </div>
@@ -218,11 +215,9 @@ export function HomeView({
 
       {tab === 'analytics' && (
         <AnalyticsView
-          history={playHistory}
+          runHistory={runHistory}
           currentLevel={currentLevel}
           onLaunchSpec={onLaunchSpec}
-          onDeleteHistoryEntry={onDeleteHistoryEntry}
-          onClearHistory={onClearHistory}
         />
       )}
 
@@ -230,14 +225,14 @@ export function HomeView({
         <div className="home-stack">
           <div className="panel">
             <div className="panel-header">
-              <h2 className="panel-title">共有コード（IIDX2-... / IIDX1-...）から譜面を読み込む</h2>
-              <span className="panel-sub">個人情報・ログイン不要／IIDX2-は配置・速度倍率も再現</span>
+              <h2 className="panel-title">共有コード（{SHARE_PREFIX}...）から譜面を読み込む</h2>
+              <span className="panel-sub">個人情報・ログイン不要／配置・速度倍率も再現</span>
             </div>
             <div className="inline-row">
               <input
                 type="text"
                 className="text-input"
-                placeholder="IIDX2-... または IIDX1-... の共有コードをここに貼り付け"
+                placeholder={`${SHARE_PREFIX}... の共有コードをここに貼り付け`}
                 value={importCode}
                 onChange={(e) => setImportCode(e.target.value)}
               />

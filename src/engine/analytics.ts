@@ -1,4 +1,5 @@
 import { MIXABLE_MODE_LABELS, applyLevelScaling } from './generator';
+import { storageKey } from './identity';
 import { RATE_MAX, RATE_MIN } from './limits';
 import { DEFAULT_GENERATOR_CONFIG } from './share';
 import type {
@@ -15,7 +16,7 @@ import type {
   WeaknessMenuItem,
 } from './types';
 
-const PLAY_HISTORY_KEY = 'iidx-shadow-trainer:play-history-v1';
+const PLAY_HISTORY_KEY = storageKey('play-history-v1');
 const MAX_HISTORY_ENTRIES = 300;
 
 export const ALL_CHART_MODES: ChartMode[] = [
@@ -223,6 +224,87 @@ export function buildCountermeasureLaunch(
   };
 }
 
+const VALID_MODES = new Set<string>(ALL_CHART_MODES);
+
+export function sanitizeHistoryEntry(item: Record<string, unknown>): PlayHistoryEntry | null {
+  if (typeof item.mode !== 'string' || !VALID_MODES.has(item.mode)) return null;
+  const lv =
+    typeof item.level === 'number' && Number.isFinite(item.level)
+      ? (Math.max(1, Math.min(16, Math.round(item.level))) as DifficultyLevel)
+      : (5 as DifficultyLevel);
+  const rate =
+    typeof item.playbackRate === 'number' && Number.isFinite(item.playbackRate)
+      ? Number(Math.max(RATE_MIN, Math.min(RATE_MAX, item.playbackRate)).toFixed(2))
+      : 1.0;
+  const scoreRate =
+    typeof item.scoreRate === 'number' && Number.isFinite(item.scoreRate)
+      ? Math.max(0, Math.min(1, item.scoreRate))
+      : 0;
+  const missRate =
+    typeof item.missRate === 'number' && Number.isFinite(item.missRate)
+      ? Math.max(0, Math.min(1, item.missRate))
+      : 0;
+  const djLevel = VALID_DJ_LEVELS.includes(item.djLevel as PlayHistoryEntry['djLevel'])
+    ? (item.djLevel as PlayHistoryEntry['djLevel'])
+    : 'F';
+  const clearLamp = VALID_LAMPS.includes(item.clearLamp as ClearLamp)
+    ? (item.clearLamp as ClearLamp)
+    : 'PRACTICE';
+  const gaugeType: GaugeType =
+    item.gaugeType === 'hard' || item.gaugeType === 'ex-hard' || item.gaugeType === 'normal'
+      ? item.gaugeType
+      : 'normal';
+
+  return {
+    id: typeof item.id === 'string' ? item.id.slice(0, 40) : String(Date.now()),
+    playedAt: typeof item.playedAt === 'string' ? item.playedAt : new Date().toISOString(),
+    mode: item.mode as ChartMode,
+    level: lv,
+    bpm:
+      typeof item.bpm === 'number' && Number.isFinite(item.bpm)
+        ? Math.max(60, Math.min(360, Math.round(item.bpm)))
+        : 180,
+    playbackRate: rate,
+      ...(typeof item.finalPlaybackRate === 'number' && Number.isFinite(item.finalPlaybackRate)
+        ? { finalPlaybackRate: Math.max(RATE_MIN, Math.min(RATE_MAX, item.finalPlaybackRate)) }
+        : {}),
+    placement:
+      typeof item.placement === 'string' ? (item.placement as PlacementOption) : 'regular',
+    seed:
+      typeof item.seed === 'number' && Number.isFinite(item.seed)
+        ? Math.round(item.seed)
+        : 0,
+    scoreRate,
+    exScore:
+      typeof item.exScore === 'number' && Number.isFinite(item.exScore)
+        ? Math.max(0, Math.round(item.exScore))
+        : 0,
+    maxPossibleEx:
+      typeof item.maxPossibleEx === 'number' && Number.isFinite(item.maxPossibleEx)
+        ? Math.max(2, Math.round(item.maxPossibleEx))
+        : 2,
+    djLevel,
+    clearLamp,
+    gaugeType,
+    missRate,
+    meanMs:
+      typeof item.meanMs === 'number' && Number.isFinite(item.meanMs)
+        ? Number(item.meanMs.toFixed(1))
+        : null,
+    sdMs:
+      typeof item.sdMs === 'number' && Number.isFinite(item.sdMs)
+        ? Number(item.sdMs.toFixed(1))
+        : null,
+    weakestLane:
+      typeof item.weakestLane === 'number' &&
+      Number.isInteger(item.weakestLane) &&
+      item.weakestLane >= 0 &&
+      item.weakestLane <= 7
+        ? item.weakestLane
+        : null,
+  };
+}
+
 export function loadPlayHistory(): PlayHistoryEntry[] {
   if (typeof window === 'undefined') return [];
   try {
@@ -230,85 +312,10 @@ export function loadPlayHistory(): PlayHistoryEntry[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    const validModes = new Set<string>(ALL_CHART_MODES);
     return parsed
       .filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
       .slice(0, MAX_HISTORY_ENTRIES)
-      .map((item): PlayHistoryEntry | null => {
-        if (typeof item.mode !== 'string' || !validModes.has(item.mode)) return null;
-        const lv =
-          typeof item.level === 'number' && Number.isFinite(item.level)
-            ? (Math.max(1, Math.min(16, Math.round(item.level))) as DifficultyLevel)
-            : (5 as DifficultyLevel);
-        const rate =
-          typeof item.playbackRate === 'number' && Number.isFinite(item.playbackRate)
-            ? Number(Math.max(RATE_MIN, Math.min(RATE_MAX, item.playbackRate)).toFixed(2))
-            : 1.0;
-        const scoreRate =
-          typeof item.scoreRate === 'number' && Number.isFinite(item.scoreRate)
-            ? Math.max(0, Math.min(1, item.scoreRate))
-            : 0;
-        const missRate =
-          typeof item.missRate === 'number' && Number.isFinite(item.missRate)
-            ? Math.max(0, Math.min(1, item.missRate))
-            : 0;
-        const djLevel = VALID_DJ_LEVELS.includes(item.djLevel as PlayHistoryEntry['djLevel'])
-          ? (item.djLevel as PlayHistoryEntry['djLevel'])
-          : 'F';
-        const clearLamp = VALID_LAMPS.includes(item.clearLamp as ClearLamp)
-          ? (item.clearLamp as ClearLamp)
-          : 'PRACTICE';
-        const gaugeType: GaugeType =
-          item.gaugeType === 'hard' || item.gaugeType === 'ex-hard' || item.gaugeType === 'normal'
-            ? item.gaugeType
-            : 'normal';
-
-        return {
-          id: typeof item.id === 'string' ? item.id.slice(0, 40) : String(Date.now()),
-          playedAt: typeof item.playedAt === 'string' ? item.playedAt : new Date().toISOString(),
-          mode: item.mode as ChartMode,
-          level: lv,
-          bpm:
-            typeof item.bpm === 'number' && Number.isFinite(item.bpm)
-              ? Math.max(60, Math.min(360, Math.round(item.bpm)))
-              : 180,
-          playbackRate: rate,
-          placement:
-            typeof item.placement === 'string' ? (item.placement as PlacementOption) : 'regular',
-          seed:
-            typeof item.seed === 'number' && Number.isFinite(item.seed)
-              ? Math.round(item.seed)
-              : 0,
-          scoreRate,
-          exScore:
-            typeof item.exScore === 'number' && Number.isFinite(item.exScore)
-              ? Math.max(0, Math.round(item.exScore))
-              : 0,
-          maxPossibleEx:
-            typeof item.maxPossibleEx === 'number' && Number.isFinite(item.maxPossibleEx)
-              ? Math.max(2, Math.round(item.maxPossibleEx))
-              : 2,
-          djLevel,
-          clearLamp,
-          gaugeType,
-          missRate,
-          meanMs:
-            typeof item.meanMs === 'number' && Number.isFinite(item.meanMs)
-              ? Number(item.meanMs.toFixed(1))
-              : null,
-          sdMs:
-            typeof item.sdMs === 'number' && Number.isFinite(item.sdMs)
-              ? Number(item.sdMs.toFixed(1))
-              : null,
-          weakestLane:
-            typeof item.weakestLane === 'number' &&
-            Number.isInteger(item.weakestLane) &&
-            item.weakestLane >= 0 &&
-            item.weakestLane <= 7
-              ? item.weakestLane
-              : null,
-        };
-      })
+      .map(sanitizeHistoryEntry)
       .filter((x): x is PlayHistoryEntry => x !== null);
   } catch {
     return [];
@@ -322,6 +329,15 @@ export function savePlayHistory(entries: readonly PlayHistoryEntry[]): void {
       PLAY_HISTORY_KEY,
       JSON.stringify(entries.slice(0, MAX_HISTORY_ENTRIES))
     );
+  } catch {
+    // 無視
+  }
+}
+
+export function clearPlayHistory(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(PLAY_HISTORY_KEY);
   } catch {
     // 無視
   }
