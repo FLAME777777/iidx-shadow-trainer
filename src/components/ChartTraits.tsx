@@ -1,0 +1,132 @@
+import {
+  RADAR_AXES,
+  RADAR_REFERENCE,
+  TRAIT_LABELS,
+  TRAIT_TAGS,
+} from '../engine/chartTraits';
+import type { RadarAxis, RadarValues, TraitTag } from '../engine/chartTraits';
+
+/** 曲名の下に並べる最大数。残りは title で読める。 */
+const MAX_SHOWN = 4;
+
+export function formatTags(tags: readonly TraitTag[], max = MAX_SHOWN): string {
+  return tags.slice(0, max).map((t) => TRAIT_LABELS[t]).join('・') || '目立つ傾向なし';
+}
+
+export function TraitTagList({ tags }: { tags: readonly TraitTag[] }) {
+  if (tags.length === 0) return <span className="trait-none">目立つ傾向なし</span>;
+  return (
+    <span className="trait-tags" title={tags.map((t) => TRAIT_LABELS[t]).join('・')}>
+      {tags.slice(0, MAX_SHOWN).map((t) => (
+        <span key={t} className="trait-tag">
+          {TRAIT_LABELS[t]}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+const AXIS_HELP: Record<RadarAxis, string> = {
+  NOTES: '1秒あたりのノーツ数',
+  PEAK: '最も密な1秒間と4秒間の、1秒あたりのノーツ数の平均',
+  SCRATCH: '1秒あたりの皿の枚数',
+  CHARGE: 'CN の本数と、押さえている間に叩く量',
+  CHORD: '同時に押すノーツの多さ（皿を含む）',
+  SOFRAN: '速度変化の直後に叩く量',
+};
+const FULL_SCALE = 200;
+const RADIUS = 62;
+const CX = 130;
+const CY = 96;
+
+function point(index: number, value: number, radius = RADIUS): [number, number] {
+  const angle = (Math.PI * 2 * index) / RADAR_AXES.length - Math.PI / 2;
+  const r = (radius * Math.min(FULL_SCALE, value)) / FULL_SCALE;
+  return [CX + r * Math.cos(angle), CY + r * Math.sin(angle)];
+}
+
+const ring = (value: number) =>
+  RADAR_AXES.map((_, i) => point(i, value).map((v) => v.toFixed(1)).join(',')).join(' ');
+
+export function NotesRadar({ radar }: { radar: RadarValues }) {
+  const shape = RADAR_AXES.map((axis, i) => point(i, radar[axis]));
+  return (
+    <svg
+      className="notes-radar"
+      viewBox="0 0 260 194"
+      role="img"
+      aria-label={`ノーツレーダー: ${RADAR_AXES.map((a) => `${a} ${radar[a]}`).join('、')}`}
+    >
+      {[50, 100, 150, FULL_SCALE].map((v) => (
+        <polygon key={v} className={`radar-ring ${v === 100 ? 'base' : ''}`} points={ring(v)} />
+      ))}
+      {RADAR_AXES.map((axis, i) => {
+        const [x, y] = point(i, FULL_SCALE);
+        return <line key={axis} className="radar-spoke" x1={CX} y1={CY} x2={x} y2={y} />;
+      })}
+      <polygon className="radar-shape" points={shape.map((p) => p.join(',')).join(' ')} />
+      {shape.map(([x, y], i) => (
+        <circle key={RADAR_AXES[i]} className="radar-dot" cx={x} cy={y} r={3} />
+      ))}
+      {RADAR_AXES.map((axis, i) => {
+        const [x, y] = point(i, FULL_SCALE, RADIUS + 14);
+        const side = Math.abs(x - CX) < 1 ? 'middle' : x > CX ? 'start' : 'end';
+        return (
+          <text key={axis} x={x} y={i === 0 ? y - 10 : y - 1} textAnchor={side}>
+            <title>{`${AXIS_HELP[axis]}（100 = 基準量 ${RADAR_REFERENCE[axis]}）`}</title>
+            <tspan className="radar-name">{axis}</tspan>
+            <tspan className="radar-value" x={x} dy={12}>
+              {radar[axis]}
+            </tspan>
+          </text>
+        );
+      })}
+    </svg>
+  );
+}
+
+interface TraitPickerProps {
+  targets: readonly TraitTag[];
+  tags: readonly TraitTag[];
+  radar: RadarValues;
+  maxTargets: number;
+  onToggle: (tag: TraitTag) => void;
+}
+
+export function TraitPicker({ targets, tags, radar, maxTargets, onToggle }: TraitPickerProps) {
+  const missing = targets.filter((t) => !tags.includes(t));
+  return (
+    <div className="trait-picker">
+      <div>
+        <div className="trait-picker-title">
+          鍛えたい傾向 <span className="panel-sub">（{maxTargets}つまで組み合わせ可）</span>
+        </div>
+        <div className="mode-pills">
+          {TRAIT_TAGS.map((t) => {
+            const active = targets.includes(t);
+            return (
+              <button
+                key={t}
+                className={`pill ${active ? 'active' : ''}`}
+                aria-pressed={active}
+                disabled={!active && targets.length >= maxTargets}
+                onClick={() => onToggle(t)}
+              >
+                {TRAIT_LABELS[t]}
+              </button>
+            );
+          })}
+        </div>
+        <div className="trait-result">
+          <span className="panel-sub">この譜面の傾向:</span> <TraitTagList tags={tags} />
+        </div>
+        {missing.length > 0 && (
+          <div className="error-text" role="status">
+            「{missing.map((t) => TRAIT_LABELS[t]).join('・')}」は、今のレベル・配置・倍率では十分に出ていません。
+          </div>
+        )}
+      </div>
+      <NotesRadar radar={radar} />
+    </div>
+  );
+}

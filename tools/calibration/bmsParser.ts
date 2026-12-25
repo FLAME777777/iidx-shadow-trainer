@@ -1,0 +1,155 @@
+// 物差しの調整用の最小限の BMS 読み取り（7鍵のみ、音声は扱わない）。
+// アプリの BMS 再生機能ではない。#RANDOM は常に 1 とする。
+import type { SpeedPoint } from '../../src/engine/chartTraits.ts';
+import type { ChartNote } from '../../src/engine/types.ts';
+
+export interface ParsedBms {
+  headers: Record<string, string>;
+  notes: ChartNote[];
+  speeds: SpeedPoint[];
+  warnings: string[];
+}
+
+const LANE: Record<string, number> = { '6': 0, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '8': 6, '9': 7 };
+
+export function decodeBms(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder('shift_jis').decode(bytes);
+  }
+}
+
+interface RowEvent {
+  pos: number;
+  order: number;
+  kind: 'bpm' | 'scroll' | 'stop' | 'note' | 'ln';
+  value: number;
+  lane: number;
+  id: string;
+}
+
+export function parseBms(text: string): ParsedBms {
+  const headers: Record<string, string> = {};
+  const defs: Record<string, number> = {};
+  const lines: { measure: number; channel: string; data: string }[] = [];
+  const warnings: string[] = [];
+  const active: boolean[] = [];
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line.startsWith('#')) continue;
+    const flow = /^#(RANDOM|SETRANDOM|IF|ELSEIF|ELSE|ENDIF|ENDRANDOM)\b\s*(\d*)/i.exec(line);
+    if (flow) {
+      const word = flow[1].toUpperCase();
+      if (word === 'RANDOM') warnings.push('#RANDOM は 1 として読みました');
+      if (word === 'IF') active.push(flow[2] === '1');
+      else if (word === 'ELSEIF' || word === 'ELSE') active[active.length - 1] = false;
+      else if (word === 'ENDIF') active.pop();
+      continue;
+    }
+    if (active.includes(false)) continue;
+    const data = /^#(\d{3})([0-9A-Z]{2}):(.*)$/i.exec(line);
+    if (data) {
+      lines.push({ measure: Number(data[1]), channel: data[2].toUpperCase(), data: data[3].trim() });
+      continue;
+    }
+    const def = /^#(BPM|EXBPM|STOP|SCROLL)([0-9A-Z]{2})\s+(\S+)/i.exec(line);
+    if (def) {
+      defs[`${def[1].toUpperCase().replace('EXBPM', 'BPM')}${def[2]}`] = Number(def[3]);
+      continue;
+    }
+    const header = /^#([A-Z]+)\s+(.*)$/i.exec(line);
+    if (header) headers[header[1].toUpperCase()] = header[2].trim();
+  }
+
+  const lastMeasure = lines.reduce((m, l) => Math.max(m, l.measure), 0);
+  const lengths = new Array<number>(lastMeasure + 2).fill(1);
+  for (const l of lines) if (l.channel === '02') lengths[l.measure] = Number(l.data) || 1;
+  const starts = [0];
+  for (let m = 0; m <= lastMeasure; m++) starts.push(starts[m] + lengths[m] * 4);
+
+  // BMS の ID は通常大文字小文字を区別しない（#BASE 62 のときだけ区別する）
+  const normalizeId = (id: string) => (headers.BASE === '62' ? id : id.toUpperCase());
+  const lookup = (kind: string, id: string) =>
+    defs[`${kind}${id}`] ?? defs[`${kind}${id.toUpperCase()}`] ?? defs[`${kind}${id.toLowerCase()}`];
+
+  const events: RowEvent[] = [];
+  for (const { measure, channel, data } of lines) {
+    if (channel === '02') continue;
+    if (/^[2-4][1-9]$|^6[1-9]$/.test(channel) && channel[0] !== '3' && channel[0] !== '4') {
+      throw new Error('2P 側のノーツがあります（7鍵専用）');
+    }
+    const cells = Math.floor(data.length / 2);
+    for (let i = 0; i < cells; i++) {
+      const id = data.slice(i * 2, i * 2 + 2);
+      if (id === '00') continue;
+      const pos = starts[measure] + (i / cells) * lengths[measure] * 4;
+      const add = (order: number, kind: RowEvent['kind'], value: number, lane = -1) =>
+        events.push({ pos, order, kind, value, lane, id: normalizeId(id) });
+      if (channel === '03') add(0, 'bpm', parseInt(id, 16));
+      else if (channel === '08') add(0, 'bpm', lookup('BPM', id) ?? Number.NaN);
+      else if (channel === 'SC') add(1, 'scroll', lookup('SCROLL', id) ?? Number.NaN);
+      else if (channel === '09') add(3, 'stop', lookup('STOP', id) ?? Number.NaN);
+      else if (channel[0] === '1' && channel[1] in LANE) add(2, 'note', 0, LANE[channel[1]]);
+      else if (channel[0] === '5' && channel[1] in LANE) add(2, 'ln', 0, LANE[channel[1]]);
+    }
+  }
+  events.sort((a, b) => a.pos - b.pos || a.order - b.order);
+
+  let bpm = Number(headers.BPM) || 130;
+  let scroll = 1;
+  let beat = 0;
+  let timeMs = 0;
+  const speeds: SpeedPoint[] = [{ timeMs: 0, speed: bpm }];
+  const notes: ChartNote[] = [];
+  const openLn = new Map<number, ChartNote>();
+  const lastByLane = new Map<number, ChartNote>();
+  const lnObj = headers.LNOBJ ? normalizeId(headers.LNOBJ) : null;
+  for (const e of events) {
+    timeMs += ((e.pos - beat) * 60_000) / bpm;
+    beat = e.pos;
+    if (e.kind === 'note' || e.kind === 'ln') {
+      const note: ChartNote = { id: 0, t: beat, timeMs, l: e.lane, type: 0 };
+      if (e.kind === 'ln') {
+        const head = openLn.get(e.lane);
+        if (head) {
+          Object.assign(head, { type: 1, end: beat, endTimeMs: timeMs });
+          openLn.delete(e.lane);
+          continue;
+        }
+        openLn.set(e.lane, note);
+      } else if (e.id === lnObj) {
+        const head = lastByLane.get(e.lane);
+        if (head) Object.assign(head, { type: 1, end: beat, endTimeMs: timeMs });
+        continue;
+      }
+      const previous = lastByLane.get(e.lane);
+      if (previous && Math.abs(previous.timeMs - timeMs) < 0.01) continue; // 同じ位置の重複定義
+      lastByLane.set(e.lane, note);
+      notes.push(note);
+      continue;
+    }
+    if (!Number.isFinite(e.value)) {
+      warnings.push(`${e.kind} の定義 ${e.id} がありません`);
+      continue;
+    }
+    if (e.kind === 'stop') {
+      const stopMs = ((e.value / 48) * 60_000) / bpm; // 192 = 4拍
+      speeds.push({ timeMs, speed: bpm * scroll, stopMs });
+      timeMs += stopMs;
+    } else {
+      if (e.kind === 'bpm' && e.value > 0) bpm = e.value;
+      if (e.kind === 'scroll') scroll = e.value;
+      speeds.push({ timeMs, speed: bpm * scroll });
+    }
+  }
+  if (notes.length > 0 && !notes.some((n) => n.l >= 6)) {
+    throw new Error('6・7鍵を使っていません（5鍵の譜面とみなして対象外）');
+  }
+  if (openLn.size > 0) warnings.push(`終点のない LN が ${openLn.size} 本あります`);
+  notes.forEach((n, i) => {
+    n.id = i + 1;
+  });
+  return { headers, notes, speeds, warnings: [...new Set(warnings)] };
+}

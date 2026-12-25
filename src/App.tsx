@@ -4,11 +4,13 @@ import './App.css';
 import { CalibrationModal } from './components/CalibrationModal';
 import type { CalibrationTapHandler } from './components/CalibrationModal';
 import { ControllerModal } from './components/ControllerModal';
+import { TraitPicker, TraitTagList, formatTags } from './components/ChartTraits';
 import { HomeView } from './components/HomeView';
 import type { HomeTab } from './components/HomeView';
 import { InlineNumberInput } from './components/InlineNumberInput';
 import { ResultView } from './components/ResultView';
 import { HandclapEngine } from './engine/audio';
+import type { TraitTag } from './engine/chartTraits';
 import {
   ClockMap,
   FrameRateMonitor,
@@ -78,6 +80,7 @@ import {
   savePlaySettings,
   saveSavedCharts,
 } from './engine/share';
+import { analyzeGenerated, configForTraits, reseedForTraits } from './engine/traitGenerator';
 import { useRunHistory } from './useRunHistory';
 import type { DecodedShareResult } from './engine/share';
 import type {
@@ -112,6 +115,9 @@ import type {
   StairsDivision,
   TimingDiagnosticsSnapshot,
 } from './engine/types';
+
+/** 同時に狙える傾向の数。増やすほど1つあたりが薄まり、狙いが外れやすくなる。 */
+const MAX_TARGET_TAGS = 3;
 
 type ControlTab = 'generator' | 'display' | 'sound' | 'share';
 
@@ -212,6 +218,8 @@ export default function App() {
     ...DEFAULT_GENERATOR_CONFIG,
   }));
   const [selectedPresetId, setSelectedPresetId] = useState<string>('');
+  /** 利用者が「鍛えたい」と選んだ傾向。実際に出た傾向は traits.tags */
+  const [targetTags, setTargetTags] = useState<TraitTag[]>([]);
   const [settings, setSettings] = useState<PlaySettings>(() => loadPlaySettings());
   const [savedCharts, setSavedCharts] = useState<SavedChartItem[]>(() => loadSavedCharts());
   const runHistory = useRunHistory();
@@ -665,16 +673,12 @@ export default function App() {
       completed
     );
     const meta = getLevelMeta(curChart.config.level);
-    const modeLabel =
-      curChart.config.mode === 'mix'
-        ? '総合Mix'
-        : MIXABLE_MODE_LABELS[curChart.config.mode];
     const plInfo = PLACEMENT_OPTIONS.find((p) => p.id === settingsRef.current.placement);
     const fr = frameMonitorRef.current.getStats();
 
     setPlayResult({
       outcome,
-      modeLabel,
+      traitLabel: formatTags(analyzeGenerated(curChart, liveRateRef.current).tags),
       levelLabel: meta.shortLabel,
       tableTag: meta.tableTag,
       bpm: curChart.config.bpm,
@@ -688,6 +692,20 @@ export default function App() {
       estimatedHz: fr.estimatedHz,
       isLowRefreshWarning: fr.isLowRefreshWarning,
     });
+  };
+
+  const rerollChart = () => {
+    const seed = randomSeed();
+    setGenConfig((c) => reseedForTraits(c, targetTags, seed).config);
+  };
+
+  const toggleTargetTag = (tag: TraitTag) => {
+    const next = targetTags.includes(tag)
+      ? targetTags.filter((t) => t !== tag)
+      : [...targetTags, tag];
+    setTargetTags(next);
+    setSelectedPresetId('');
+    if (next.length > 0) setGenConfig((c) => configForTraits(c, c.level, next).config);
   };
 
   /** 再生を止める唯一の経路。音声の停止と記録の途中保存を必ず揃える。 */
@@ -779,6 +797,7 @@ export default function App() {
     openResultModal,
     bumpDailyPress,
     pausePlayback,
+    rerollChart,
   });
   actionsRef.current = {
     togglePlay,
@@ -789,6 +808,7 @@ export default function App() {
     openResultModal,
     bumpDailyPress,
     pausePlayback,
+    rerollChart,
   };
 
   useEffect(() => {
@@ -923,7 +943,7 @@ export default function App() {
               !showCalibrationModalRef.current &&
               !playResultRef.current
             ) {
-              setGenConfig((c) => ({ ...c, seed: randomSeed() }));
+              actionsRef.current.rerollChart();
             }
           },
           onConnectionChange: (name) => setConnectedGamepad(name),
@@ -1236,6 +1256,7 @@ export default function App() {
 
   const handleLaunchSpec = (spec: CountermeasureLaunchSpec) => {
     setSelectedPresetId(spec.presetId ?? '');
+    setTargetTags([]);
     setGenConfig({ ...spec.config, seed: randomSeed() });
     setSettings((s) => ({
       ...s,
@@ -1261,6 +1282,7 @@ export default function App() {
 
   const handleLoadSavedChart = (item: SavedChartItem) => {
     setGenConfig(item.config);
+    setTargetTags([]);
     setSelectedPresetId('');
     if (
       item.placement !== undefined ||
@@ -1279,6 +1301,7 @@ export default function App() {
 
   const handleLoadSharedChart = (decoded: DecodedShareResult) => {
     setGenConfig(decoded.config);
+    setTargetTags([]);
     setSelectedPresetId('');
     if (
       decoded.placement !== undefined ||
@@ -1320,6 +1343,7 @@ export default function App() {
   const handleSelectPreset = (presetId: string) => {
     setSelectedPresetId(presetId);
     if (!presetId) return;
+    setTargetTags([]);
     setGenConfig((prev) => ({
       ...applyLevelScaling(prev, prev.level, presetId),
       seed: randomSeed(),
@@ -1327,10 +1351,12 @@ export default function App() {
   };
 
   const handleSelectLevel = (level: DifficultyLevel) => {
-    setGenConfig((prev) => ({
-      ...rescaleLevelKeepingEdits(prev, level, selectedPresetId || undefined),
-      seed: randomSeed(),
-    }));
+    const seed = randomSeed();
+    setGenConfig((prev) =>
+      targetTags.length > 0
+        ? configForTraits({ ...prev, seed }, level, targetTags).config
+        : { ...rescaleLevelKeepingEdits(prev, level, selectedPresetId || undefined), seed }
+    );
   };
 
   const toggleMixMode = (mode: MixableMode) => {
@@ -1462,11 +1488,9 @@ export default function App() {
   };
 
   const handleSaveCurrentChart = () => {
-    const modeLabel =
-      genConfig.mode === 'mix' ? '総合Mix' : MIXABLE_MODE_LABELS[genConfig.mode];
     const meta = getLevelMeta(genConfig.level);
     const title =
-      saveTitle.trim() || `${meta.shortLabel}(${meta.tableTag}) ${modeLabel} BPM${genConfig.bpm}`;
+      saveTitle.trim() || `${meta.shortLabel}(${meta.tableTag}) ${formatTags(traits.tags)} BPM${genConfig.bpm}`;
     const item: SavedChartItem = {
       id: `${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       title: title.slice(0, 60),
@@ -1485,11 +1509,9 @@ export default function App() {
   };
 
   const handleCopyShareCode = async () => {
-    const modeLabel =
-      genConfig.mode === 'mix' ? '総合Mix' : MIXABLE_MODE_LABELS[genConfig.mode];
     const meta = getLevelMeta(genConfig.level);
     const title =
-      saveTitle.trim() || `${meta.shortLabel}(${meta.tableTag}) ${modeLabel} BPM${genConfig.bpm}`;
+      saveTitle.trim() || `${meta.shortLabel}(${meta.tableTag}) ${formatTags(traits.tags)} BPM${genConfig.bpm}`;
     const code = encodeShareCode(genConfig, title, saveComment, {
       placement: settings.placement,
       placementSeed: settings.placementSeed,
@@ -1523,11 +1545,11 @@ export default function App() {
     [chart, liveRate, infiniteTick]
   );
 
+  // 実際に流れる譜面（配置・倍率・無限モードの追記を反映）の特徴
+  const traits = useMemo(() => analyzeGenerated(chart, liveRate), [chart, liveRate, infiniteTick]);
+
   const effectiveWhite = computeEffectiveWhite(settings);
   const maxMeasureNotes = Math.max(1, ...displayedStats.map((s) => s.total));
-  const currentStat =
-    currentMeasure > 0 ? chart.measureStats[currentMeasure - 1] : chart.measureStats[0];
-  const currentPatternLabel = currentStat ? MIXABLE_MODE_LABELS[currentStat.mode] : '-';
   const currentLevelMeta = getLevelMeta(genConfig.level);
   const gachiInfo = getGachiIntervalInfo(genConfig.bpm, genConfig.gachiDivision, genConfig.level);
   const isTheaterActive = settings.theaterMode || (settings.theaterAutoOnPlay && isPlaying);
@@ -1731,9 +1753,7 @@ export default function App() {
                 <div className="hud-label">
                   {currentLevelMeta.shortLabel} ({currentLevelMeta.tableTag})
                 </div>
-                <div className="hud-value small" style={{ color: '#fbbf24' }}>
-                  {currentPatternLabel}
-                </div>
+                <TraitTagList tags={traits.tags} />
                 <div className="hud-label" style={{ marginTop: 6 }}>
                   MEASURE
                 </div>
@@ -1772,7 +1792,7 @@ export default function App() {
               <div className="theater-mini-row">
                 <span>
                   <strong>
-                    {currentLevelMeta.shortLabel} ({currentLevelMeta.tableTag}) / {currentPatternLabel}
+                    {currentLevelMeta.shortLabel} ({currentLevelMeta.tableTag}) / {formatTags(traits.tags)}
                   </strong>{' '}
                   — MEASURE{' '}
                   <span className="mono-accent">
@@ -1855,7 +1875,7 @@ export default function App() {
                           className={`hist-bar-col ${currentMeasure === stat.measure ? 'current' : ''} ${
                             inLoop ? 'in-loop' : ''
                           }`}
-                          title={`#${stat.measure}小節 [${MIXABLE_MODE_LABELS[stat.mode]} / BPM${stat.bpm}]: 計${stat.total} (通常${stat.normal} / CN${stat.cn} / 皿${stat.scratch})`}
+                          title={`#${stat.measure}小節 [BPM${stat.bpm}]: 計${stat.total} (通常${stat.normal} / CN${stat.cn} / 皿${stat.scratch})`}
                           onClick={() => handleBarClick(stat.measure)}
                         >
                           {scratchPct > 0 && (
@@ -1956,7 +1976,7 @@ export default function App() {
             {activeTab === 'generator' && (
               <div className="panel">
                 <div className="panel-header">
-                  <h2 className="panel-title">プリセット × 16段階練習強度（参考帯域）</h2>
+                  <h2 className="panel-title">鍛えたい傾向 × 16段階練習強度（参考帯域）</h2>
                   <div className="inline-row">
                     <span className="panel-sub">Seed:</span>
                     <input
@@ -1969,30 +1989,20 @@ export default function App() {
                     />
                     <button
                       className="btn btn-primary"
-                      onClick={() => setGenConfig((c) => ({ ...c, seed: randomSeed() }))}
+                      onClick={rerollChart}
                     >
                       新譜面生成
                     </button>
                   </div>
                 </div>
 
-                <div className="preset-bar">
-                  <span className="panel-sub" style={{ fontWeight: 700, color: '#38bdf8' }}>
-                    練習プリセット:
-                  </span>
-                  <select
-                    className="preset-select"
-                    value={selectedPresetId}
-                    onChange={(e) => handleSelectPreset(e.target.value)}
-                  >
-                    <option value="">-- プリセットを選んでレベルと連動 --</option>
-                    {TRAINING_PRESETS.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <TraitPicker
+                  targets={targetTags}
+                  tags={traits.tags}
+                  radar={traits.radar}
+                  maxTargets={MAX_TARGET_TAGS}
+                  onToggle={toggleTargetTag}
+                />
 
                 <div className="info-hint" style={{ marginBottom: 6, color: '#cbd5e1' }}>
                   選択中（独自強度・参考値）: <strong>{currentLevelMeta.title}</strong>
@@ -2010,21 +2020,6 @@ export default function App() {
                     >
                       <span className="lv-num">{meta.shortLabel}</span>
                       <span className="lv-tag">{meta.tableTag}</span>
-                    </button>
-                  ))}
-                </div>
-
-                <div className="mode-pills">
-                  {MODE_LABELS.map((m) => (
-                    <button
-                      key={m.id}
-                      className={`pill ${genConfig.mode === m.id ? 'active' : ''}`}
-                      onClick={() => {
-                        setSelectedPresetId('');
-                        setGenConfig((c) => ({ ...c, mode: m.id }));
-                      }}
-                    >
-                      {m.label}
                     </button>
                   ))}
                 </div>
@@ -2235,377 +2230,414 @@ export default function App() {
                   </div>
                 </div>
 
-                {genConfig.mode === 'gachi' && (
-                  <div
-                    className="sub-options"
-                    style={{ flexDirection: 'column', alignItems: 'flex-start' }}
-                  >
-                    <div className="inline-row">
-                      <span className="panel-sub">腕押し間隔:</span>
+                <details className="recipe-details">
+                  <summary>詳細設定（プリセット・生成部品を直接選ぶ）</summary>
+                  <div className="preset-bar">
+                    <span className="panel-sub" style={{ fontWeight: 700, color: '#38bdf8' }}>
+                      練習プリセット:
+                    </span>
+                    <select
+                      className="preset-select"
+                      value={selectedPresetId}
+                      onChange={(e) => handleSelectPreset(e.target.value)}
+                    >
+                      <option value="">-- プリセットを選んでレベルと連動 --</option>
+                      {TRAINING_PRESETS.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="mode-pills">
+                    {MODE_LABELS.map((m) => (
+                      <button
+                        key={m.id}
+                        className={`pill ${genConfig.mode === m.id ? 'active' : ''}`}
+                        onClick={() => {
+                          setSelectedPresetId('');
+                          setTargetTags([]);
+                          setGenConfig((c) => ({ ...c, mode: m.id }));
+                        }}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {genConfig.mode === 'gachi' && (
+                    <div
+                      className="sub-options"
+                      style={{ flexDirection: 'column', alignItems: 'flex-start' }}
+                    >
+                      <div className="inline-row">
+                        <span className="panel-sub">腕押し間隔:</span>
+                        {(
+                          [
+                            { id: 'auto', label: '自動（4分〜16分・安全下限付き）' },
+                            { id: 8, label: '8分' },
+                            { id: 12, label: '12分' },
+                            { id: 16, label: '16分' },
+                          ] as { id: GachiDivision; label: string }[]
+                        ).map((gd) => (
+                          <button
+                            key={String(gd.id)}
+                            className={`pill ${genConfig.gachiDivision === gd.id ? 'active' : ''}`}
+                            style={{ padding: '4px 10px', fontSize: 12 }}
+                            onClick={() => setGenConfig((c) => ({ ...c, gachiDivision: gd.id }))}
+                          >
+                            {gd.label}
+                          </button>
+                        ))}
+                        <label className="toggle-chip">
+                          <input
+                            type="checkbox"
+                            checked={genConfig.gachiSran}
+                            onChange={(e) =>
+                              setGenConfig((c) => ({ ...c, gachiSran: e.target.checked }))
+                            }
+                          />
+                          縦連混入（腕押し標準）ON
+                        </label>
+                      </div>
+                      <div className="info-hint">
+                        実効間隔: <strong>{gachiInfo.div}分音符</strong>（
+                        <strong>{(gachiInfo.intervalMs / liveRate).toFixed(1)} ms</strong> ≒ BPM{' '}
+                        <strong>{Math.round(gachiInfo.equiv16thBpm * liveRate)}</strong> の16分 ／
+                        BPM <strong>{Math.round(gachiInfo.equiv8thBpm * liveRate)}</strong> の8分・1打平均{' '}
+                        <strong>
+                          {Math.min(
+                            currentLevelMeta.gachiMaxSimul,
+                            (genConfig.density * gachiInfo.intervalMs) / 1000
+                          ).toFixed(1)}
+                          個
+                        </strong>
+                        ・Lv.14〜16はアクセント7個全押しあり／連続禁止）
+                      </div>
+                      {gachiInfo.belowMinWarning && (
+                        <div className="error-text" style={{ marginTop: 2 }}>
+                          ※ 現在の分割設定は Lv.{genConfig.level} の推奨下限（{gachiInfo.minAllowedMs}ms）より短い間隔です。BPMを下げるか「自動」を推奨します。
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {genConfig.mode === 'drill' && (
+                    <div
+                      className="sub-options"
+                      style={{ flexDirection: 'column', alignItems: 'flex-start' }}
+                    >
+                      <div className="inline-row">
+                        <span className="panel-sub">反復パターン:</span>
+                        <label className="toggle-chip" style={{ marginLeft: 8 }}>
+                          <input
+                            type="checkbox"
+                            checked={genConfig.drillMirrorAlternate}
+                            onChange={(e) =>
+                              setGenConfig((c) => ({
+                                ...c,
+                                drillMirrorAlternate: e.target.checked,
+                              }))
+                            }
+                          />
+                          2小節ごとに自動で左右反転（両手均等練習）
+                        </label>
+                      </div>
+                      <div className="mix-chip-grid">
+                        {DRILL_PATTERN_LIST.map((d) => (
+                          <button
+                            key={d.id}
+                            title={d.desc}
+                            className={`mix-chip ${genConfig.drillPattern === d.id ? 'selected' : ''}`}
+                            onClick={() =>
+                              setGenConfig((c) => ({ ...c, drillPattern: d.id as DrillPatternId }))
+                            }
+                          >
+                            {d.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="info-hint">
+                        {DRILL_PATTERN_LIST.find((d) => d.id === genConfig.drillPattern)?.desc}
+                      </div>
+                    </div>
+                  )}
+
+                  {genConfig.mode === 'cn' && (
+                    <div
+                      className="sub-options"
+                      style={{ flexDirection: 'column', alignItems: 'flex-start' }}
+                    >
+                      <div className="inline-row">
+                        <span className="panel-sub">CNタイプ:</span>
+                        {(
+                          [
+                            { id: 'hold-and-tap', label: '拘束＋鍵盤処理' },
+                            { id: 'complex-swap', label: '複雑入れ替え' },
+                            { id: 'mixed', label: '混合（2小節切替）' },
+                          ] as { id: CnStyle; label: string }[]
+                        ).map((cs) => (
+                          <button
+                            key={cs.id}
+                            className={`pill ${genConfig.cnStyle === cs.id ? 'active' : ''}`}
+                            style={{ padding: '4px 10px', fontSize: 12 }}
+                            onClick={() => setGenConfig((c) => ({ ...c, cnStyle: cs.id }))}
+                          >
+                            {cs.label}
+                          </button>
+                        ))}
+                        <span className="panel-sub" style={{ marginLeft: 6 }}>
+                          最大本数:
+                        </span>
+                        {([1, 2, 3] as const).map((cnt) => (
+                          <button
+                            key={cnt}
+                            className={`pill ${genConfig.cnMaxHolds === cnt ? 'active' : ''}`}
+                            style={{ padding: '4px 9px', fontSize: 12 }}
+                            onClick={() => setGenConfig((c) => ({ ...c, cnMaxHolds: cnt }))}
+                          >
+                            {cnt}本
+                          </button>
+                        ))}
+                      </div>
+                      <div className="info-hint">
+                        Lv.1〜3 は 1本・左右の手分離＆余白あり／Lv.4〜8 で 2本・Lv.9以上で 3本同時CNが解放されます。
+                      </div>
+                    </div>
+                  )}
+
+                  {genConfig.mode === 'scratch' && (
+                    <div
+                      className="sub-options"
+                      style={{ flexDirection: 'column', alignItems: 'flex-start' }}
+                    >
+                      <div className="inline-row">
+                        <span className="panel-sub">皿タイプ:</span>
+                        {(
+                          [
+                            { id: 'complex', label: '皿複合（裏皿・2〜3枚皿）' },
+                            { id: 'rensara', label: '連皿特化' },
+                          ] as { id: ScratchStyle; label: string }[]
+                        ).map((st) => (
+                          <button
+                            key={st.id}
+                            className={`pill ${genConfig.scratchStyle === st.id ? 'active' : ''}`}
+                            style={{ padding: '4px 10px', fontSize: 12 }}
+                            onClick={() => setGenConfig((c) => ({ ...c, scratchStyle: st.id }))}
+                          >
+                            {st.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="inline-row">
+                        <span className="panel-sub">皿リズム地帯:</span>
+                        {(
+                          [
+                            { id: '16', label: '16分地帯' },
+                            { id: '12', label: '12分地帯' },
+                            { id: '24', label: '24分地帯' },
+                            { id: 'musical-mix', label: '音楽的混合（16/12/24分）' },
+                          ] as { id: ScratchRhythmMode; label: string }[]
+                        ).map((rh) => (
+                          <button
+                            key={rh.id}
+                            className={`pill ${genConfig.scratchRhythm === rh.id ? 'active' : ''}`}
+                            style={{ padding: '4px 10px', fontSize: 12 }}
+                            onClick={() => setGenConfig((c) => ({ ...c, scratchRhythm: rh.id }))}
+                          >
+                            {rh.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {genConfig.mode === 'stairs' && (
+                    <div className="sub-options">
+                      <span className="panel-sub">階段間隔:</span>
                       {(
                         [
-                          { id: 'auto', label: '自動（4分〜16分・安全下限付き）' },
-                          { id: 8, label: '8分' },
                           { id: 12, label: '12分' },
                           { id: 16, label: '16分' },
-                        ] as { id: GachiDivision; label: string }[]
-                      ).map((gd) => (
+                          { id: 24, label: '24分' },
+                          { id: 32, label: '32分' },
+                          { id: 'mix', label: '16/24分混合' },
+                        ] as { id: StairsDivision; label: string }[]
+                      ).map((div) => (
                         <button
-                          key={String(gd.id)}
-                          className={`pill ${genConfig.gachiDivision === gd.id ? 'active' : ''}`}
+                          key={String(div.id)}
+                          className={`pill ${genConfig.stairsDivision === div.id ? 'active' : ''}`}
                           style={{ padding: '4px 10px', fontSize: 12 }}
-                          onClick={() => setGenConfig((c) => ({ ...c, gachiDivision: gd.id }))}
+                          onClick={() => setGenConfig((c) => ({ ...c, stairsDivision: div.id }))}
                         >
-                          {gd.label}
+                          {div.label}
                         </button>
                       ))}
                       <label className="toggle-chip">
                         <input
                           type="checkbox"
-                          checked={genConfig.gachiSran}
+                          checked={genConfig.stairsTurn}
                           onChange={(e) =>
-                            setGenConfig((c) => ({ ...c, gachiSran: e.target.checked }))
+                            setGenConfig((c) => ({ ...c, stairsTurn: e.target.checked }))
                           }
                         />
-                        縦連混入（腕押し標準）ON
+                        折り返し
                       </label>
-                    </div>
-                    <div className="info-hint">
-                      実効間隔: <strong>{gachiInfo.div}分音符</strong>（
-                      <strong>{(gachiInfo.intervalMs / liveRate).toFixed(1)} ms</strong> ≒ BPM{' '}
-                      <strong>{Math.round(gachiInfo.equiv16thBpm * liveRate)}</strong> の16分 ／
-                      BPM <strong>{Math.round(gachiInfo.equiv8thBpm * liveRate)}</strong> の8分・1打平均{' '}
-                      <strong>
-                        {Math.min(
-                          currentLevelMeta.gachiMaxSimul,
-                          (genConfig.density * gachiInfo.intervalMs) / 1000
-                        ).toFixed(1)}
-                        個
-                      </strong>
-                      ・Lv.14〜16はアクセント7個全押しあり／連続禁止）
-                    </div>
-                    {gachiInfo.belowMinWarning && (
-                      <div className="error-text" style={{ marginTop: 2 }}>
-                        ※ 現在の分割設定は Lv.{genConfig.level} の推奨下限（{gachiInfo.minAllowedMs}ms）より短い間隔です。BPMを下げるか「自動」を推奨します。
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {genConfig.mode === 'drill' && (
-                  <div
-                    className="sub-options"
-                    style={{ flexDirection: 'column', alignItems: 'flex-start' }}
-                  >
-                    <div className="inline-row">
-                      <span className="panel-sub">反復パターン:</span>
-                      <label className="toggle-chip" style={{ marginLeft: 8 }}>
+                      <label className="toggle-chip">
                         <input
                           type="checkbox"
-                          checked={genConfig.drillMirrorAlternate}
+                          checked={genConfig.stairsRandomize}
                           onChange={(e) =>
-                            setGenConfig((c) => ({
-                              ...c,
-                              drillMirrorAlternate: e.target.checked,
-                            }))
+                            setGenConfig((c) => ({ ...c, stairsRandomize: e.target.checked }))
                           }
                         />
-                        2小節ごとに自動で左右反転（両手均等練習）
+                        ランダム崩し
                       </label>
                     </div>
-                    <div className="mix-chip-grid">
-                      {DRILL_PATTERN_LIST.map((d) => (
+                  )}
+
+                  {genConfig.mode === 'zure' && (
+                    <div className="sub-options">
+                      <span className="panel-sub">微ズレ間隔:</span>
+                      {([24, 32, 48] as const).map((div) => (
                         <button
-                          key={d.id}
-                          title={d.desc}
-                          className={`mix-chip ${genConfig.drillPattern === d.id ? 'selected' : ''}`}
-                          onClick={() =>
-                            setGenConfig((c) => ({ ...c, drillPattern: d.id as DrillPatternId }))
-                          }
+                          key={div}
+                          className={`pill ${genConfig.zureDivision === div ? 'active' : ''}`}
+                          style={{ padding: '4px 10px', fontSize: 12 }}
+                          onClick={() => setGenConfig((c) => ({ ...c, zureDivision: div }))}
                         >
-                          {d.label}
+                          {div}分
                         </button>
                       ))}
+                      <span className="panel-sub">混入率:</span>
+                      <InlineNumberInput
+                        value={Math.round(genConfig.zureRate * 100)}
+                        min={5}
+                        max={50}
+                        step={2}
+                        width={54}
+                        unit="%"
+                        onChange={(v) =>
+                          setGenConfig((c) => ({ ...c, zureRate: Number((v / 100).toFixed(2)) }))
+                        }
+                      />
+                      <input
+                        type="range"
+                        min={0.05}
+                        max={0.5}
+                        step={0.02}
+                        value={genConfig.zureRate}
+                        onChange={(e) =>
+                          setGenConfig((c) => ({ ...c, zureRate: Number(e.target.value) }))
+                        }
+                      />
                     </div>
-                    <div className="info-hint">
-                      {DRILL_PATTERN_LIST.find((d) => d.id === genConfig.drillPattern)?.desc}
-                    </div>
-                  </div>
-                )}
+                  )}
 
-                {genConfig.mode === 'cn' && (
-                  <div
-                    className="sub-options"
-                    style={{ flexDirection: 'column', alignItems: 'flex-start' }}
-                  >
-                    <div className="inline-row">
-                      <span className="panel-sub">CNタイプ:</span>
+                  {genConfig.mode === 'soflan' && (
+                    <div className="sub-options">
+                      <span className="panel-sub">加速タイプ:</span>
                       {(
                         [
-                          { id: 'hold-and-tap', label: '拘束＋鍵盤処理' },
-                          { id: 'complex-swap', label: '複雑入れ替え' },
-                          { id: 'mixed', label: '混合（2小節切替）' },
-                        ] as { id: CnStyle; label: string }[]
-                      ).map((cs) => (
+                          { id: 'step-up', label: '段階加速' },
+                          { id: 'rapid-ramp', label: '急勾配加速' },
+                          { id: 'sudden-shift', label: '急加減速' },
+                        ] as { id: SoflanType; label: string }[]
+                      ).map((t) => (
                         <button
-                          key={cs.id}
-                          className={`pill ${genConfig.cnStyle === cs.id ? 'active' : ''}`}
+                          key={t.id}
+                          className={`pill ${genConfig.soflanType === t.id ? 'active' : ''}`}
                           style={{ padding: '4px 10px', fontSize: 12 }}
-                          onClick={() => setGenConfig((c) => ({ ...c, cnStyle: cs.id }))}
+                          onClick={() => setGenConfig((c) => ({ ...c, soflanType: t.id }))}
                         >
-                          {cs.label}
+                          {t.label}
                         </button>
                       ))}
-                      <span className="panel-sub" style={{ marginLeft: 6 }}>
-                        最大本数:
-                      </span>
-                      {([1, 2, 3] as const).map((cnt) => (
+                    </div>
+                  )}
+
+                  {genConfig.mode === 'axis' && (
+                    <div className="sub-options">
+                      <span className="panel-sub">軸本数:</span>
+                      {([1, 2] as const).map((cnt) => (
                         <button
                           key={cnt}
-                          className={`pill ${genConfig.cnMaxHolds === cnt ? 'active' : ''}`}
-                          style={{ padding: '4px 9px', fontSize: 12 }}
-                          onClick={() => setGenConfig((c) => ({ ...c, cnMaxHolds: cnt }))}
+                          className={`pill ${genConfig.axisCount === cnt ? 'active' : ''}`}
+                          style={{ padding: '4px 10px', fontSize: 12 }}
+                          onClick={() => setGenConfig((c) => ({ ...c, axisCount: cnt }))}
                         >
                           {cnt}本
                         </button>
                       ))}
-                    </div>
-                    <div className="info-hint">
-                      Lv.1〜3 は 1本・左右の手分離＆余白あり／Lv.4〜8 で 2本・Lv.9以上で 3本同時CNが解放されます。
-                    </div>
-                  </div>
-                )}
-
-                {genConfig.mode === 'scratch' && (
-                  <div
-                    className="sub-options"
-                    style={{ flexDirection: 'column', alignItems: 'flex-start' }}
-                  >
-                    <div className="inline-row">
-                      <span className="panel-sub">皿タイプ:</span>
-                      {(
-                        [
-                          { id: 'complex', label: '皿複合（裏皿・2〜3枚皿）' },
-                          { id: 'rensara', label: '連皿特化' },
-                        ] as { id: ScratchStyle; label: string }[]
-                      ).map((st) => (
+                      <span className="panel-sub">軸間隔:</span>
+                      {([8, 16] as const).map((div) => (
                         <button
-                          key={st.id}
-                          className={`pill ${genConfig.scratchStyle === st.id ? 'active' : ''}`}
+                          key={div}
+                          className={`pill ${genConfig.axisDivision === div ? 'active' : ''}`}
                           style={{ padding: '4px 10px', fontSize: 12 }}
-                          onClick={() => setGenConfig((c) => ({ ...c, scratchStyle: st.id }))}
+                          onClick={() => setGenConfig((c) => ({ ...c, axisDivision: div }))}
                         >
-                          {st.label}
+                          {div}分
                         </button>
                       ))}
-                    </div>
-                    <div className="inline-row">
-                      <span className="panel-sub">皿リズム地帯:</span>
-                      {(
-                        [
-                          { id: '16', label: '16分地帯' },
-                          { id: '12', label: '12分地帯' },
-                          { id: '24', label: '24分地帯' },
-                          { id: 'musical-mix', label: '音楽的混合（16/12/24分）' },
-                        ] as { id: ScratchRhythmMode; label: string }[]
-                      ).map((rh) => (
-                        <button
-                          key={rh.id}
-                          className={`pill ${genConfig.scratchRhythm === rh.id ? 'active' : ''}`}
-                          style={{ padding: '4px 10px', fontSize: 12 }}
-                          onClick={() => setGenConfig((c) => ({ ...c, scratchRhythm: rh.id }))}
-                        >
-                          {rh.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {genConfig.mode === 'stairs' && (
-                  <div className="sub-options">
-                    <span className="panel-sub">階段間隔:</span>
-                    {(
-                      [
-                        { id: 12, label: '12分' },
-                        { id: 16, label: '16分' },
-                        { id: 24, label: '24分' },
-                        { id: 32, label: '32分' },
-                        { id: 'mix', label: '16/24分混合' },
-                      ] as { id: StairsDivision; label: string }[]
-                    ).map((div) => (
-                      <button
-                        key={String(div.id)}
-                        className={`pill ${genConfig.stairsDivision === div.id ? 'active' : ''}`}
-                        style={{ padding: '4px 10px', fontSize: 12 }}
-                        onClick={() => setGenConfig((c) => ({ ...c, stairsDivision: div.id }))}
-                      >
-                        {div.label}
-                      </button>
-                    ))}
-                    <label className="toggle-chip">
-                      <input
-                        type="checkbox"
-                        checked={genConfig.stairsTurn}
-                        onChange={(e) =>
-                          setGenConfig((c) => ({ ...c, stairsTurn: e.target.checked }))
+                      <span className="panel-sub">トリル/デニム率:</span>
+                      <InlineNumberInput
+                        value={Math.round(genConfig.axisTrillRate * 100)}
+                        min={0}
+                        max={80}
+                        step={5}
+                        width={54}
+                        unit="%"
+                        onChange={(v) =>
+                          setGenConfig((c) => ({ ...c, axisTrillRate: Number((v / 100).toFixed(2)) }))
                         }
                       />
-                      折り返し
-                    </label>
-                    <label className="toggle-chip">
                       <input
-                        type="checkbox"
-                        checked={genConfig.stairsRandomize}
+                        type="range"
+                        min={0}
+                        max={0.8}
+                        step={0.05}
+                        value={genConfig.axisTrillRate}
                         onChange={(e) =>
-                          setGenConfig((c) => ({ ...c, stairsRandomize: e.target.checked }))
+                          setGenConfig((c) => ({ ...c, axisTrillRate: Number(e.target.value) }))
                         }
                       />
-                      ランダム崩し
-                    </label>
-                  </div>
-                )}
-
-                {genConfig.mode === 'zure' && (
-                  <div className="sub-options">
-                    <span className="panel-sub">微ズレ間隔:</span>
-                    {([24, 32, 48] as const).map((div) => (
-                      <button
-                        key={div}
-                        className={`pill ${genConfig.zureDivision === div ? 'active' : ''}`}
-                        style={{ padding: '4px 10px', fontSize: 12 }}
-                        onClick={() => setGenConfig((c) => ({ ...c, zureDivision: div }))}
-                      >
-                        {div}分
-                      </button>
-                    ))}
-                    <span className="panel-sub">混入率:</span>
-                    <InlineNumberInput
-                      value={Math.round(genConfig.zureRate * 100)}
-                      min={5}
-                      max={50}
-                      step={2}
-                      width={54}
-                      unit="%"
-                      onChange={(v) =>
-                        setGenConfig((c) => ({ ...c, zureRate: Number((v / 100).toFixed(2)) }))
-                      }
-                    />
-                    <input
-                      type="range"
-                      min={0.05}
-                      max={0.5}
-                      step={0.02}
-                      value={genConfig.zureRate}
-                      onChange={(e) =>
-                        setGenConfig((c) => ({ ...c, zureRate: Number(e.target.value) }))
-                      }
-                    />
-                  </div>
-                )}
-
-                {genConfig.mode === 'soflan' && (
-                  <div className="sub-options">
-                    <span className="panel-sub">加速タイプ:</span>
-                    {(
-                      [
-                        { id: 'step-up', label: '段階加速' },
-                        { id: 'rapid-ramp', label: '急勾配加速' },
-                        { id: 'sudden-shift', label: '急加減速' },
-                      ] as { id: SoflanType; label: string }[]
-                    ).map((t) => (
-                      <button
-                        key={t.id}
-                        className={`pill ${genConfig.soflanType === t.id ? 'active' : ''}`}
-                        style={{ padding: '4px 10px', fontSize: 12 }}
-                        onClick={() => setGenConfig((c) => ({ ...c, soflanType: t.id }))}
-                      >
-                        {t.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {genConfig.mode === 'axis' && (
-                  <div className="sub-options">
-                    <span className="panel-sub">軸本数:</span>
-                    {([1, 2] as const).map((cnt) => (
-                      <button
-                        key={cnt}
-                        className={`pill ${genConfig.axisCount === cnt ? 'active' : ''}`}
-                        style={{ padding: '4px 10px', fontSize: 12 }}
-                        onClick={() => setGenConfig((c) => ({ ...c, axisCount: cnt }))}
-                      >
-                        {cnt}本
-                      </button>
-                    ))}
-                    <span className="panel-sub">軸間隔:</span>
-                    {([8, 16] as const).map((div) => (
-                      <button
-                        key={div}
-                        className={`pill ${genConfig.axisDivision === div ? 'active' : ''}`}
-                        style={{ padding: '4px 10px', fontSize: 12 }}
-                        onClick={() => setGenConfig((c) => ({ ...c, axisDivision: div }))}
-                      >
-                        {div}分
-                      </button>
-                    ))}
-                    <span className="panel-sub">トリル/デニム率:</span>
-                    <InlineNumberInput
-                      value={Math.round(genConfig.axisTrillRate * 100)}
-                      min={0}
-                      max={80}
-                      step={5}
-                      width={54}
-                      unit="%"
-                      onChange={(v) =>
-                        setGenConfig((c) => ({ ...c, axisTrillRate: Number((v / 100).toFixed(2)) }))
-                      }
-                    />
-                    <input
-                      type="range"
-                      min={0}
-                      max={0.8}
-                      step={0.05}
-                      value={genConfig.axisTrillRate}
-                      onChange={(e) =>
-                        setGenConfig((c) => ({ ...c, axisTrillRate: Number(e.target.value) }))
-                      }
-                    />
-                  </div>
-                )}
-
-                {genConfig.mode === 'mix' && (
-                  <div
-                    className="sub-options"
-                    style={{ flexDirection: 'column', alignItems: 'flex-start' }}
-                  >
-                    <div className="inline-row">
-                      <span className="panel-sub">切替区間:</span>
-                      {([4, 8] as const).map((blk) => (
-                        <button
-                          key={blk}
-                          className={`pill ${genConfig.mixBlockMeasures === blk ? 'active' : ''}`}
-                          style={{ padding: '4px 10px', fontSize: 12 }}
-                          onClick={() => setGenConfig((c) => ({ ...c, mixBlockMeasures: blk }))}
-                        >
-                          {blk}小節ごと
-                        </button>
-                      ))}
                     </div>
-                    <div className="mix-chip-grid">
-                      {ALL_MIX_MODES.map((m) => (
-                        <button
-                          key={m}
-                          className={`mix-chip ${genConfig.mixModes.includes(m) ? 'selected' : ''}`}
-                          onClick={() => toggleMixMode(m)}
-                        >
-                          {MIXABLE_MODE_LABELS[m]}
-                        </button>
-                      ))}
+                  )}
+
+                  {genConfig.mode === 'mix' && (
+                    <div
+                      className="sub-options"
+                      style={{ flexDirection: 'column', alignItems: 'flex-start' }}
+                    >
+                      <div className="inline-row">
+                        <span className="panel-sub">切替区間:</span>
+                        {([4, 8] as const).map((blk) => (
+                          <button
+                            key={blk}
+                            className={`pill ${genConfig.mixBlockMeasures === blk ? 'active' : ''}`}
+                            style={{ padding: '4px 10px', fontSize: 12 }}
+                            onClick={() => setGenConfig((c) => ({ ...c, mixBlockMeasures: blk }))}
+                          >
+                            {blk}小節ごと
+                          </button>
+                        ))}
+                      </div>
+                      <div className="mix-chip-grid">
+                        {ALL_MIX_MODES.map((m) => (
+                          <button
+                            key={m}
+                            className={`mix-chip ${genConfig.mixModes.includes(m) ? 'selected' : ''}`}
+                            onClick={() => toggleMixMode(m)}
+                          >
+                            {MIXABLE_MODE_LABELS[m]}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
+                </details>
               </div>
             )}
 
@@ -3691,7 +3723,7 @@ export default function App() {
           }}
           onNextNewSeed={() => {
             setPlayResult(null);
-            setGenConfig((c) => ({ ...c, seed: randomSeed() }));
+            rerollChart();
           }}
           onResetBreakTimer={() => setContinuousPlaySec(0)}
           onClose={() => setPlayResult(null)}
