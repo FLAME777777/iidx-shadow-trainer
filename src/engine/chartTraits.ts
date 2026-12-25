@@ -5,7 +5,7 @@ import type { BpmSegment, ChartNote } from './types';
  * 生成設定・拍・小節には依存しないので、生成譜面にも外部の譜面にも同じ物差しを使える。
  * しきい値や基準量を変えたら TRAITS_VERSION を上げる。
  */
-export const TRAITS_VERSION = '1.5.0';
+export const TRAITS_VERSION = '1.6.0';
 
 /** 図では上から時計回りに並ぶ。IIDX のノーツレーダーと同じ配置 */
 export const RADAR_AXES = ['NOTES', 'PEAK', 'SCRATCH', 'SOFRAN', 'CHARGE', 'CHORD'] as const;
@@ -60,8 +60,9 @@ export const TAG_SHARE: Record<Exclude<TraitTag, 'sofran'>, number> = {
   rensara: 0.08,
   cn: 0.12,
 };
-/** ソフランのタグは、レーダーの SOFRAN とは別の「速度のずれ」で判定する */
+/** ソフランのタグは、「速度のずれ」かレーダーの SOFRAN のどちらかが届けば付ける */
 const SOFRAN_MIN_DEVIATION = 15;
+const SOFRAN_MIN_RADAR = 60;
 
 // 同時押しとガチ押しは「譜面の主体かどうか」を表すので、一部の区間だけ濃くても付けない
 const WHOLE_CHART_ONLY: ReadonlySet<TraitTag> = new Set(['chord', 'gachi']);
@@ -97,6 +98,8 @@ const RIGHT_HAND = 0b1110_0000; // 5〜7鍵
 const SLOW_STREAM_MAX_KEYS = 2.2;
 /** 速い打鍵がこの回数以上続く部分は「流れ」とみなし、同時押しに数えない */
 const FAST_RUN_STEPS = 4;
+/** 階段: 1つ飛ばし（1357 など）までを同じ流れとみなす */
+const STAIRS_MAX_MOVE = 2;
 const TRILL_GAP_MS = 150;
 const DELAY_GAP_MS = 40;
 const RENSARA_GAP_MS = 180;
@@ -231,18 +234,27 @@ export function analyzeChart(
     if (pairKeys(i) < THICK_PAIR_KEYS || steps[i].mask === steps[i - 1].mask) continue;
     for (const n of [...steps[i - 1].notes, ...steps[i].notes]) fastThick[n] = 1;
   }
-  for (const direction of [1, -1]) {
-    markRuns('stairs', 4, (i) => {
-      const a = steps[i - 1].notes;
-      const b = steps[i].notes;
-      return (
-        gap(i) <= STREAM_GAP_MS + EPS &&
-        a.length === 1 &&
-        b.length === 1 &&
-        notes[b[0]].l - notes[a[0]].l === direction
-      );
-    });
-  }
+  const markStairs = (minGapMs: number, maxMove: number) => {
+    for (const direction of [1, -1]) {
+      markRuns('stairs', 4, (i) => {
+        const a = steps[i - 1].notes;
+        const b = steps[i].notes;
+        const move = (notes[b[0]].l - notes[a[0]].l) * direction;
+        return (
+          gap(i) > minGapMs &&
+          gap(i) <= STREAM_GAP_MS + EPS &&
+          a.length === 1 &&
+          b.length === 1 &&
+          move >= 1 &&
+          move <= maxMove
+        );
+      });
+    }
+  };
+  markStairs(0, 1);
+  // 1つ飛ばしを含む階段は乱打などでもあるので、ほかの傾向から除くのは隣どうしの階段だけ
+  const strictStairs = marks.stairs.slice();
+  markStairs(DELAY_GAP_MS, STAIRS_MAX_MOVE);
   markRuns(
     'trill',
     6,
@@ -271,7 +283,7 @@ export function analyzeChart(
   steps.forEach((s, i) => {
     if (i === 0 || gap(i) > DELAY_GAP_MS || shareKey(i)) return;
     for (const n of [...steps[i - 1].notes, ...s.notes]) {
-      if (!marks.stairs[n] && !marks.trill[n]) marks.delay[n] = 1;
+      if (!strictStairs[n] && !marks.trill[n]) marks.delay[n] = 1;
     }
   });
   for (let lane = 1; lane <= 7; lane++) {
@@ -279,7 +291,7 @@ export function analyzeChart(
       if (!marks.gachi[n] && !fastThick[n]) marks.jack[n] = 1;
     });
     markAxis(byLane[lane], times, steps, stepTimes, (n) => {
-      if (!marks.stairs[n] && !marks.trill[n] && !marks.gachi[n]) marks.axis[n] = 1;
+      if (!strictStairs[n] && !marks.trill[n] && !marks.gachi[n]) marks.axis[n] = 1;
     });
   }
   // 拍頭に3鍵が混じる程度では乱打を途切れさせない。前後4打の平均で見る
@@ -297,7 +309,7 @@ export function analyzeChart(
   );
   markRuns('randa', FAST_RUN_STEPS, (i) => gap(i) > DELAY_GAP_MS && gap(i) <= FAST_GAP_MS + EPS);
   for (let n = 0; n < total; n++) {
-    if (marks.jack[n] || marks.gachi[n] || marks.stairs[n] || marks.trill[n] || marks.delay[n]) {
+    if (marks.jack[n] || marks.gachi[n] || strictStairs[n] || marks.trill[n] || marks.delay[n]) {
       marks.randa[n] = 0;
     }
     if (notes[n].l === 0) marks.scratch[n] = 1;
@@ -323,7 +335,8 @@ export function analyzeChart(
   }
   const deviation = measureSpeedDeviation(times, speeds, rate, seconds);
   shares.sofran = deviation / 100;
-  if (deviation >= SOFRAN_MIN_DEVIATION) strength.set('sofran', deviation / SOFRAN_MIN_DEVIATION);
+  const sofran = Math.max(deviation / SOFRAN_MIN_DEVIATION, radar.SOFRAN / SOFRAN_MIN_RADAR);
+  if (sofran >= 1) strength.set('sofran', sofran);
 
   // ディレイが全体で条件に届く譜面は、乱打などの割合が高くてもディレイを先頭にする
   const leading = shares.delay >= TAG_SHARE.delay ? 'delay' : null;

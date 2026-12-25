@@ -48,6 +48,8 @@ function patterns(): Record<string, { notes: ChartNote[]; has: TraitTag[]; not?:
   return {
     '16分階段': { notes: build(83.3, 40, (i, t, put) => put(t, zigzag(i))), has: ['stairs'], not: ['delay', 'axis', 'randa'] },
     '32分階段': { notes: build(41.7 / 1.1, 40, (i, t, put) => put(t, zigzag(i))), has: ['stairs'], not: ['delay'] },
+    '1つ飛ばしの階段（BPM146の16分）': { notes: build(102.7, 40, (i, t, put) => put(t, [[1, 3, 5, 7, 5, 3][i % 6]])), has: ['stairs', 'randa'], not: ['delay'] },
+    '不規則な乱打': { notes: build(102.7, 40, (_, t, put) => put(t, r.single())), has: ['randa'], not: ['stairs'] },
     トリル: { notes: build(83.3, 40, (i, t, put) => put(t, [i % 2 ? 3 : 5])), has: ['trill'], not: ['axis', 'jack'] },
     軸: {
       notes: build(100, 40, (i, t, put) => put(t, i % 2 ? [[1, 2, 6, 7, 3, 5][(i * 5) % 6]] : [4])),
@@ -156,6 +158,10 @@ describe('譜面の傾向とレーダー', () => {
   it('SOFRAN は速度変化・スクロール変化・停止で増え、ノーツのない場所の変化は数えない', () => {
     const notes = build(200, 40, (i, t, put) => put(t, zigzag(i)));
     const value = (s: SpeedPoint[]) => analyzeChart(notes, [...FLAT, ...s]).radar.SOFRAN;
+    // 幅の小さい変化でも、影響するノーツが多ければタグが付く
+    const small = [10_000, 14_000, 18_000, 22_000].map((timeMs, i) => ({ timeMs, speed: FLAT[0].speed * (i % 2 ? 1 : 0.9) }));
+    expect(analyzeChart(notes, [...FLAT, ...small]).tags).toContain('sofran');
+    expect(analyzeChart(notes, FLAT).tags).not.toContain('sofran');
     expect(value([{ timeMs: 30_000, speed: 300 }])).toBeGreaterThan(40);
     expect(value([{ timeMs: 20_000, speed: 150, stopMs: 500 }])).toBeGreaterThan(0);
     expect(value([{ timeMs: 90_000, speed: 300 }])).toBe(0);
