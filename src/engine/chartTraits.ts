@@ -5,7 +5,7 @@ import type { BpmSegment, ChartNote } from './types';
  * 生成設定・拍・小節には依存しないので、生成譜面にも外部の譜面にも同じ物差しを使える。
  * しきい値や基準量を変えたら TRAITS_VERSION を上げる。
  */
-export const TRAITS_VERSION = '1.3.0';
+export const TRAITS_VERSION = '1.4.0';
 
 /** 図では上から時計回りに並ぶ。IIDX のノーツレーダーと同じ配置 */
 export const RADAR_AXES = ['NOTES', 'PEAK', 'SCRATCH', 'SOFRAN', 'CHARGE', 'CHORD'] as const;
@@ -82,9 +82,11 @@ const STREAM_GAP_MS = 130;
  */
 const FAST_GAP_MS = 106;
 const GACHI_GAP_MS = 137;
-/** ガチ押し: 隣り合う2回の合計鍵数と、続く回数 */
-const GACHI_PAIR_KEYS = 6;
+/** ガチ押し: 連続するこの回数の平均が、この鍵数以上。間に薄い1打が挟まっても途切れさせない */
 const GACHI_RUN_STEPS = 8;
+const GACHI_MEAN_KEYS = 2;
+/** 厚い連打: 隣り合う2回の合計鍵数 */
+const THICK_PAIR_KEYS = 6;
 /** 同時押し: 腕押しできる間隔で2鍵以上が続く回数と、そのうち左右の手にまたがるものの割合 */
 const CHORD_GAP_MAX_MS = 500;
 const CHORD_RUN_STEPS = 8;
@@ -214,17 +216,19 @@ export function analyzeChart(
     const b = steps[i].notes.length;
     return a >= 2 && b >= 2 ? a + b : 0;
   };
-  markRuns(
-    'gachi',
-    GACHI_RUN_STEPS,
-    (i) =>
-      gap(i) > FAST_GAP_MS + EPS && gap(i) <= GACHI_GAP_MS + EPS && pairKeys(i) >= GACHI_PAIR_KEYS
-  );
+  for (let from = 0, i = 1; i <= steps.length; i++) {
+    if (i < steps.length && gap(i) > FAST_GAP_MS + EPS && gap(i) <= GACHI_GAP_MS + EPS) continue;
+    for (let a = from; a + GACHI_RUN_STEPS <= i; a++) {
+      const keys = steps.slice(a, a + GACHI_RUN_STEPS).reduce((n, s) => n + s.notes.length, 0);
+      if (keys >= GACHI_MEAN_KEYS * GACHI_RUN_STEPS) markSteps('gachi', a, a + GACHI_RUN_STEPS - 1);
+    }
+    from = i;
+  }
   // 帯より速い厚い連打は乱打の側。同じ形の繰り返しだけは縦連として扱う
   const fastThick = new Uint8Array(total);
   for (let i = 1; i < steps.length; i++) {
     if (gap(i) > FAST_GAP_MS + EPS || gap(i) <= DELAY_GAP_MS) continue;
-    if (pairKeys(i) < GACHI_PAIR_KEYS || steps[i].mask === steps[i - 1].mask) continue;
+    if (pairKeys(i) < THICK_PAIR_KEYS || steps[i].mask === steps[i - 1].mask) continue;
     for (const n of [...steps[i - 1].notes, ...steps[i].notes]) fastThick[n] = 1;
   }
   for (const direction of [1, -1]) {

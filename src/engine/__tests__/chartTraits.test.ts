@@ -60,6 +60,8 @@ function patterns(): Record<string, { notes: ChartNote[]; has: TraitTag[]; not?:
     },
     縦連: { notes: build(100, 40, (i, t, put) => put(t, [1 + (Math.floor(i / 4) % 7)])), has: ['jack'], not: ['gachi'] },
     'ガチ押し（BPM125の16分）': { notes: build(120, 40, (_, t, put) => put(t, r.chord(4))), has: ['gachi'], not: ['jack', 'chord', 'randa'] },
+    '1鍵が挟まるガチ押し（BPM128の16分）': { notes: build(117.2, 40, (i, t, put) => put(t, r.chord([3, 1, 3, 2][i % 4]))), has: ['gachi'], not: ['randa', 'chord'] },
+    '帯の中の薄い流れ（BPM128の16分）': { notes: build(117.2, 40, (i, t, put) => put(t, i % 2 ? r.single() : r.chord(2))), has: ['randa'], not: ['gachi'] },
     'ガチ押しより速い厚い連打（BPM150の16分）': { notes: build(100, 40, (_, t, put) => put(t, r.chord(4))), has: ['randa'], not: ['gachi', 'jack', 'chord'] },
     '同じ形の速い連打': { notes: build(100, 40, (_, t, put) => put(t, [1, 3, 5, 7])), has: ['jack'], not: ['gachi', 'chord'] },
     '片手に収まる同時押し': { notes: build(200, 40, (i, t, put) => put(t, i % 2 ? [1, 3] : [2, 3])), has: [], not: ['chord'] },
@@ -185,7 +187,7 @@ describe('譜面の傾向とレーダー', () => {
 
 describe('傾向からの譜面生成', () => {
   // 低レベルの密度では成り立たない組み合わせ
-  const impossible = new Set(['jack/1', 'chord/1', 'gachi/1', 'gachi/3']);
+  const impossible = new Set(['jack/1', 'chord/1', 'gachi/1']);
   it('選んだ傾向が、ほぼ全レベルで実際の譜面に出る', () => {
     const failed: string[] = [];
     for (const tag of TRAIT_TAGS) {
