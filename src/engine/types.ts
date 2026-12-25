@@ -374,7 +374,7 @@ export interface ResultSummary {
 
 export interface PlayResultPayload {
   outcome: 'full' | 'partial' | 'loop' | 'interrupted';
-  modeLabel: string;
+  traitLabel: string;
   levelLabel: string;
   tableTag: string;
   bpm: number;

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ChangeEvent } from 'react';
-import { MIXABLE_MODE_LABELS } from '../engine/generator';
+import { generateChart } from '../engine/generator';
 import { APP_NAME, SHARE_PREFIX } from '../engine/identity';
 import { ALL_JUDGE_KINDS } from '../engine/mediaStore';
 import { COLOR_PALETTES, decodeShareCode, encodeShareCode } from '../engine/share';
@@ -10,6 +10,7 @@ import type {
   CountermeasureLaunchSpec,
   CoverMediaAsset,
   DifficultyLevel,
+  GeneratorConfig,
   JudgeKind,
   JudgeSkinAsset,
   NoteColors,
@@ -17,7 +18,9 @@ import type {
   SavedChartItem,
 } from '../engine/types';
 import type { RunHistory } from '../useRunHistory';
+import { analyzeGenerated } from '../engine/traitGenerator';
 import { AnalyticsView } from './AnalyticsView';
+import { TraitTagList } from './ChartTraits';
 
 export type HomeTab = 'hub' | 'analytics' | 'saved' | 'config';
 
@@ -260,13 +263,10 @@ export function HomeView({
                   <div key={item.id} className="saved-item">
                     <div>
                       <div className="saved-title">{item.title}</div>
+                      <SavedChartTags config={item.config} />
                       {item.comment && <div className="saved-comment">{item.comment}</div>}
                       <div className="saved-meta">
-                        系統:{' '}
-                        {item.config.mode === 'mix'
-                          ? '総合Mix'
-                          : MIXABLE_MODE_LABELS[item.config.mode]}{' '}
-                        / Lv.{item.config.level} / BPM {item.config.bpm} / 密度 {item.config.density} n/s
+                        Lv.{item.config.level} / BPM {item.config.bpm} / 密度 {item.config.density} n/s
                         {item.placement ? ` / ${item.placement.toUpperCase()}` : ''}
                         {item.playbackRate ? ` / ${item.playbackRate.toFixed(2)}x` : ''}
                         {' / '}Seed {item.config.seed}
@@ -501,4 +501,10 @@ export function HomeView({
       )}
     </div>
   );
+}
+
+/** 選曲用のタグは、配置・倍率に左右されない正規配置・1.00倍で求める。 */
+function SavedChartTags({ config }: { config: GeneratorConfig }) {
+  const tags = useMemo(() => analyzeGenerated(generateChart(config)).tags, [config]);
+  return <TraitTagList tags={tags} />;
 }

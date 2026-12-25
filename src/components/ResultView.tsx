@@ -93,7 +93,7 @@ export function ResultView({
                 {summary.clearLamp}
               </span>
               <h2 className="panel-title" style={{ fontSize: 17 }}>
-                {result.levelLabel} ({result.tableTag}) ／ {result.modeLabel}
+                {result.levelLabel} ({result.tableTag}) ／ {result.traitLabel}
               </h2>
             </div>
             <div className="panel-sub" style={{ marginTop: 4 }}>

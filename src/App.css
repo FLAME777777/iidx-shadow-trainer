@@ -1627,3 +1627,121 @@
   border: 1px solid #1e293b;
   border-radius: 9px;
 }
+
+/* 譜面の傾向タグとノーツレーダー */
+.trait-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.trait-tag {
+  padding: 1px 7px;
+  border: 1px solid #334155;
+  border-radius: 4px;
+  color: #cbd5e1;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.trait-none {
+  color: #94a3b8;
+  font-size: 11px;
+}
+
+.trait-picker {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.trait-picker > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.trait-picker-title {
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.trait-picker .mode-pills {
+  margin-bottom: 10px;
+}
+
+.pill:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.trait-result {
+  min-height: 22px;
+}
+
+.notes-radar {
+  flex: none;
+  width: 260px;
+  height: 194px;
+}
+
+.radar-ring {
+  fill: none;
+  stroke: #263247;
+  stroke-width: 1;
+}
+
+.radar-ring.base {
+  stroke: #64748b;
+}
+
+.radar-spoke {
+  stroke: #263247;
+}
+
+.radar-shape {
+  fill: rgb(56 189 248 / 0.22);
+  stroke: #38bdf8;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.radar-dot {
+  fill: #38bdf8;
+}
+
+.radar-name {
+  fill: #94a3b8;
+  font-size: 10px;
+}
+
+.radar-value {
+  fill: #f1f5f9;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.recipe-details {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #1f2937;
+}
+
+.recipe-details > summary {
+  margin-bottom: 10px;
+  color: #94a3b8;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+@media (max-width: 1100px) {
+  .trait-picker {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .notes-radar {
+    align-self: center;
+  }
+}
