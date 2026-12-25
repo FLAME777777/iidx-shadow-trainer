@@ -5,7 +5,7 @@ import type { BpmSegment, ChartNote } from './types';
  * 生成設定・拍・小節には依存しないので、生成譜面にも外部の譜面にも同じ物差しを使える。
  * しきい値や基準量を変えたら TRAITS_VERSION を上げる。
  */
-export const TRAITS_VERSION = '1.4.0';
+export const TRAITS_VERSION = '1.5.0';
 
 /** 図では上から時計回りに並ぶ。IIDX のノーツレーダーと同じ配置 */
 export const RADAR_AXES = ['NOTES', 'PEAK', 'SCRATCH', 'SOFRAN', 'CHARGE', 'CHORD'] as const;
@@ -55,7 +55,7 @@ export const TAG_SHARE: Record<Exclude<TraitTag, 'sofran'>, number> = {
   delay: 0.15,
   jack: 0.1,
   chord: 0.25,
-  gachi: 0.2,
+  gachi: 0.15,
   scratch: 0.12,
   rensara: 0.08,
   cn: 0.12,
@@ -63,8 +63,8 @@ export const TAG_SHARE: Record<Exclude<TraitTag, 'sofran'>, number> = {
 /** ソフランのタグは、レーダーの SOFRAN とは別の「速度のずれ」で判定する */
 const SOFRAN_MIN_DEVIATION = 15;
 
-// 同時押しは「譜面の主体かどうか」を表すので、一部の区間だけ濃くても付けない
-const WHOLE_CHART_ONLY: ReadonlySet<TraitTag> = new Set(['chord']);
+// 同時押しとガチ押しは「譜面の主体かどうか」を表すので、一部の区間だけ濃くても付けない
+const WHOLE_CHART_ONLY: ReadonlySet<TraitTag> = new Set(['chord', 'gachi']);
 // 全体では条件に届かなくても、その3分の1以上あり、濃い区間が合計 10 秒あればタグを付ける
 const SECTION_TOTAL_FACTOR = 1 / 3;
 const SECTION_MS = 2000;

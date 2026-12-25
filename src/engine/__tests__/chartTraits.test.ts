@@ -96,9 +96,14 @@ function patterns(): Record<string, { notes: ChartNote[]; has: TraitTag[]; not?:
     皿: { notes: build(100, 40, (i, t, put) => put(t, i % 4 ? r.single() : [0, ...r.single()])), has: ['scratch'], not: ['rensara'] },
     連皿: { notes: build(100, 40, (i, t, put) => put(t, i % 8 < 4 ? [0] : r.single())), has: ['rensara', 'scratch'] },
     CN: { notes: build(200, 40, (i, t, put) => put(t, [zigzag(i)[0]], i % 3 ? undefined : 150)), has: ['cn'] },
-    '長い乱打の中に15秒のガチ押し': {
-      notes: build(120, 125, (_, t, put) => put(t, t < 110_000 ? r.single() : r.chord(4))),
-      has: ['randa', 'gachi'],
+    '一部だけガチ押しの乱打（12秒・全体の約13%）': {
+      notes: build(120, 172, (_, t, put) => put(t, t < 160_000 ? r.single() : r.chord(2))),
+      has: ['randa'],
+      not: ['gachi'],
+    },
+    '長い乱打の中に15秒のトリル': {
+      notes: build(100, 125, (i, t, put) => put(t, t < 110_000 ? r.single() : [i % 2 ? 3 : 5])),
+      has: ['randa', 'trill'],
     },
   };
 }
