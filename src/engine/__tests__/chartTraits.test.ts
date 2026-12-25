@@ -59,8 +59,21 @@ function patterns(): Record<string, { notes: ChartNote[]; has: TraitTag[]; not?:
       not: ['chord', 'gachi', 'delay'],
     },
     縦連: { notes: build(100, 40, (i, t, put) => put(t, [1 + (Math.floor(i / 4) % 7)])), has: ['jack'], not: ['gachi'] },
-    ガチ押し: { notes: build(100, 40, (_, t, put) => put(t, r.chord(4))), has: ['gachi', 'chord'], not: ['jack', 'randa'] },
-    ゆっくりした同時押し: { notes: build(200, 40, (_, t, put) => put(t, r.chord(4))), has: ['chord'], not: ['gachi'] },
+    ガチ押し: { notes: build(100, 40, (_, t, put) => put(t, r.chord(4))), has: ['gachi'], not: ['jack', 'chord'] },
+    ゆっくりした同時押し: { notes: build(200, 40, (_, t, put) => put(t, r.chord(4))), has: ['chord'], not: ['gachi', 'randa'] },
+    '同時押しの厚い16分乱打（BPM140〜200）': {
+      notes: build(83.3, 40, (_, t, put) => put(t, r.chord(1 + (Math.round(t / 83.3) % 3)))),
+      has: ['randa'],
+      not: ['chord'],
+    },
+    '遅い同時押しに速い乱打が半分混じる': {
+      notes: build(166.7, 40, (i, t, put) => {
+        put(t, r.chord(i % 12 < 6 ? 3 : 2));
+        if (i % 12 >= 6) put(t + 83.3, r.chord(2));
+      }),
+      has: ['randa'],
+      not: ['chord'],
+    },
     ディレイ: {
       notes: build(250, 40, (_, t, put) => r.chord(4).forEach((l, k) => put(t + k * 20, [l]))),
       has: ['delay'],

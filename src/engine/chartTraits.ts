@@ -5,7 +5,7 @@ import type { BpmSegment, ChartNote } from './types';
  * 生成設定・拍・小節には依存しないので、生成譜面にも外部の譜面にも同じ物差しを使える。
  * しきい値や基準量を変えたら TRAITS_VERSION を上げる。
  */
-export const TRAITS_VERSION = '1.1.0';
+export const TRAITS_VERSION = '1.2.0';
 
 export const RADAR_AXES = ['NOTES', 'PEAK', 'SCRATCH', 'CHARGE', 'CHORD', 'SOFRAN'] as const;
 export type RadarAxis = (typeof RADAR_AXES)[number];
@@ -53,7 +53,7 @@ export const TAG_SHARE: Record<Exclude<TraitTag, 'sofran'>, number> = {
   axis: 0.3,
   delay: 0.15,
   jack: 0.1,
-  chord: 0.4,
+  chord: 0.55,
   gachi: 0.2,
   scratch: 0.12,
   rensara: 0.08,
@@ -62,6 +62,8 @@ export const TAG_SHARE: Record<Exclude<TraitTag, 'sofran'>, number> = {
 /** ソフランのタグは、レーダーの SOFRAN とは別の「速度のずれ」で判定する */
 const SOFRAN_MIN_DEVIATION = 15;
 
+// 同時押しは「譜面の主体かどうか」を表すので、一部の区間だけ濃くても付けない
+const WHOLE_CHART_ONLY: ReadonlySet<TraitTag> = new Set(['chord']);
 // 全体では条件に届かなくても、その3分の1以上あり、濃い区間が合計 10 秒あればタグを付ける
 const SECTION_TOTAL_FACTOR = 1 / 3;
 const SECTION_MS = 2000;
@@ -74,7 +76,12 @@ const SAME_TIME_MS = 2;
 const JACK_GAP_MS = 140;
 const GACHI_GAP_MS = 154;
 const STREAM_GAP_MS = 130;
-const STREAM_MAX_KEYS = 2.2;
+/** BPM140 の16分（107ms）を含む境目。これより速いと、同時押しが厚くても1打ずつの同時押しとしては処理できない */
+const FAST_GAP_MS = 110;
+/** FAST_GAP_MS より遅い流れは、同時押しがこの平均以下のときだけ乱打とみなす */
+const SLOW_STREAM_MAX_KEYS = 2.2;
+/** 速い打鍵がこの回数以上続く部分は「流れ」とみなし、同時押しに数えない */
+const FAST_RUN_STEPS = 4;
 const TRILL_GAP_MS = 150;
 const DELAY_GAP_MS = 40;
 const RENSARA_GAP_MS = 180;
@@ -214,8 +221,15 @@ export function analyzeChart(
       !shareKey(i) &&
       (i - from < 2 || steps[i].mask === steps[i - 2].mask)
   );
+  // 同時押しは、1打ずつ押さえ直せる速度のものだけ。速い流れの中の厚い同時押しは乱打の側に数える
+  const inFastRun = new Uint8Array(steps.length);
+  for (let from = 0, i = 1; i <= steps.length; i++) {
+    if (i < steps.length && gap(i) <= FAST_GAP_MS + EPS) continue;
+    if (i - from >= FAST_RUN_STEPS) inFastRun.fill(1, from, i);
+    from = i;
+  }
   steps.forEach((s, i) => {
-    if (s.notes.length >= 3) markSteps('chord', i, i);
+    if (s.notes.length >= 3 && !inFastRun[i]) markSteps('chord', i, i);
     if (i === 0 || gap(i) > DELAY_GAP_MS || shareKey(i)) return;
     for (const n of [...steps[i - 1].notes, ...s.notes]) {
       if (!marks.stairs[n] && !marks.trill[n]) marks.delay[n] = 1;
@@ -234,15 +248,15 @@ export function analyzeChart(
     const around = steps.slice(Math.max(0, i - 4), i + 5);
     return around.reduce((sum, s) => sum + s.notes.length, 0) / around.length;
   });
-  markRuns('randa', 8, (i) => {
-    const g = gap(i);
-    return (
-      g > DELAY_GAP_MS &&
-      g <= STREAM_GAP_MS + EPS &&
-      averageKeys[i - 1] <= STREAM_MAX_KEYS &&
-      averageKeys[i] <= STREAM_MAX_KEYS
-    );
-  });
+  markRuns(
+    'randa',
+    8,
+    (i) =>
+      gap(i) > DELAY_GAP_MS &&
+      gap(i) <= STREAM_GAP_MS + EPS &&
+      Math.max(averageKeys[i - 1], averageKeys[i]) <= SLOW_STREAM_MAX_KEYS
+  );
+  markRuns('randa', FAST_RUN_STEPS, (i) => gap(i) > DELAY_GAP_MS && gap(i) <= FAST_GAP_MS + EPS);
   for (let n = 0; n < total; n++) {
     if (marks.jack[n] || marks.gachi[n] || marks.stairs[n] || marks.trill[n] || marks.delay[n]) {
       marks.randa[n] = 0;
@@ -261,7 +275,8 @@ export function analyzeChart(
     shares[tag] = marks[tag].reduce((a, b) => a + b, 0) / total;
     if (
       shares[tag] >= TAG_SHARE[tag] ||
-      (shares[tag] >= TAG_SHARE[tag] * SECTION_TOTAL_FACTOR &&
+      (!WHOLE_CHART_ONLY.has(tag) &&
+        shares[tag] >= TAG_SHARE[tag] * SECTION_TOTAL_FACTOR &&
         countDenseSections(marks[tag], times, startMs, TAG_SHARE[tag]) >= SECTIONS_NEEDED)
     ) {
       strength.set(tag, shares[tag] / TAG_SHARE[tag]);
