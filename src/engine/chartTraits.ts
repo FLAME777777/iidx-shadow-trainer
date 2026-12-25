@@ -5,7 +5,7 @@ import type { BpmSegment, ChartNote } from './types';
  * 生成設定・拍・小節には依存しないので、生成譜面にも外部の譜面にも同じ物差しを使える。
  * しきい値や基準量を変えたら TRAITS_VERSION を上げる。
  */
-export const TRAITS_VERSION = '1.2.0';
+export const TRAITS_VERSION = '1.3.0';
 
 export const RADAR_AXES = ['NOTES', 'PEAK', 'SCRATCH', 'CHARGE', 'CHORD', 'SOFRAN'] as const;
 export type RadarAxis = (typeof RADAR_AXES)[number];
@@ -47,13 +47,13 @@ export const TRAIT_LABELS: Record<TraitTag, string> = {
 
 /** 譜面全体のうち、該当ノーツがこの割合以上ならタグを付ける。 */
 export const TAG_SHARE: Record<Exclude<TraitTag, 'sofran'>, number> = {
-  randa: 0.35,
+  randa: 0.25,
   stairs: 0.2,
   trill: 0.2,
   axis: 0.3,
   delay: 0.15,
   jack: 0.1,
-  chord: 0.55,
+  chord: 0.25,
   gachi: 0.2,
   scratch: 0.12,
   rensara: 0.08,
@@ -74,10 +74,22 @@ const SECTIONS_NEEDED = 5;
 
 const SAME_TIME_MS = 2;
 const JACK_GAP_MS = 140;
-const GACHI_GAP_MS = 154;
 const STREAM_GAP_MS = 130;
-/** BPM140 の16分（107ms）を含む境目。これより速いと、同時押しが厚くても1打ずつの同時押しとしては処理できない */
-const FAST_GAP_MS = 110;
+/**
+ * ガチ押しの帯は BPM110〜140 の16分（136〜107ms）。1ms 未満の丸めぶんだけ広げてある。
+ * これより速い連続は、同時押しが厚くても腕押しでは処理できないので乱打の側に数える。
+ */
+const FAST_GAP_MS = 106;
+const GACHI_GAP_MS = 137;
+/** ガチ押し: 隣り合う2回の合計鍵数と、続く回数 */
+const GACHI_PAIR_KEYS = 6;
+const GACHI_RUN_STEPS = 8;
+/** 同時押し: 腕押しできる間隔で2鍵以上が続く回数と、そのうち左右の手にまたがるものの割合 */
+const CHORD_GAP_MAX_MS = 500;
+const CHORD_RUN_STEPS = 8;
+const CHORD_WIDE_SHARE = 0.3;
+const LEFT_HAND = 0b0000_1110; // 1〜3鍵（mask はレーン番号のビット）
+const RIGHT_HAND = 0b1110_0000; // 5〜7鍵
 /** FAST_GAP_MS より遅い流れは、同時押しがこの平均以下のときだけ乱打とみなす */
 const SLOW_STREAM_MAX_KEYS = 2.2;
 /** 速い打鍵がこの回数以上続く部分は「流れ」とみなし、同時押しに数えない */
@@ -196,11 +208,24 @@ export function analyzeChart(
   const gap = (i: number) => steps[i].timeMs - steps[i - 1].timeMs;
   const shareKey = (i: number) => (steps[i].mask & steps[i - 1].mask) !== 0;
 
-  markRuns('gachi', 4, (i) => {
+  const pairKeys = (i: number) => {
     const a = steps[i - 1].notes.length;
     const b = steps[i].notes.length;
-    return gap(i) <= GACHI_GAP_MS + EPS && a >= 2 && b >= 2 && a + b >= 6 && shareKey(i);
-  });
+    return a >= 2 && b >= 2 ? a + b : 0;
+  };
+  markRuns(
+    'gachi',
+    GACHI_RUN_STEPS,
+    (i) =>
+      gap(i) > FAST_GAP_MS + EPS && gap(i) <= GACHI_GAP_MS + EPS && pairKeys(i) >= GACHI_PAIR_KEYS
+  );
+  // 帯より速い厚い連打は乱打の側。同じ形の繰り返しだけは縦連として扱う
+  const fastThick = new Uint8Array(total);
+  for (let i = 1; i < steps.length; i++) {
+    if (gap(i) > FAST_GAP_MS + EPS || gap(i) <= DELAY_GAP_MS) continue;
+    if (pairKeys(i) < GACHI_PAIR_KEYS || steps[i].mask === steps[i - 1].mask) continue;
+    for (const n of [...steps[i - 1].notes, ...steps[i].notes]) fastThick[n] = 1;
+  }
   for (const direction of [1, -1]) {
     markRuns('stairs', 4, (i) => {
       const a = steps[i - 1].notes;
@@ -221,15 +246,24 @@ export function analyzeChart(
       !shareKey(i) &&
       (i - from < 2 || steps[i].mask === steps[i - 2].mask)
   );
-  // 同時押しは、1打ずつ押さえ直せる速度のものだけ。速い流れの中の厚い同時押しは乱打の側に数える
-  const inFastRun = new Uint8Array(steps.length);
-  for (let from = 0, i = 1; i <= steps.length; i++) {
-    if (i < steps.length && gap(i) <= FAST_GAP_MS + EPS) continue;
-    if (i - from >= FAST_RUN_STEPS) inFastRun.fill(1, from, i);
-    from = i;
+  // 同時押し: 腕押しできる間隔で続く、横に広い同時押し。ガチ押しに数えた部分は除く
+  const isChord = (i: number) =>
+    steps[i].notes.length >= 2 &&
+    !marks.gachi[steps[i].notes[0]] &&
+    (i === 0 || gap(i) > FAST_GAP_MS + EPS) &&
+    (i + 1 >= steps.length || gap(i + 1) > FAST_GAP_MS + EPS);
+  for (let from = 0; from < steps.length; ) {
+    let to = from;
+    while (to < steps.length && isChord(to) && (to === from || gap(to) <= CHORD_GAP_MAX_MS)) to++;
+    if (to - from >= CHORD_RUN_STEPS) {
+      const run = steps.slice(from, to);
+      const count = (list: Step[]) => list.reduce((sum, s) => sum + s.notes.length, 0);
+      const wide = run.filter((s) => (s.mask & LEFT_HAND) !== 0 && (s.mask & RIGHT_HAND) !== 0);
+      if (count(wide) >= count(run) * CHORD_WIDE_SHARE) markSteps('chord', from, to - 1);
+    }
+    from = Math.max(to, from + 1);
   }
   steps.forEach((s, i) => {
-    if (s.notes.length >= 3 && !inFastRun[i]) markSteps('chord', i, i);
     if (i === 0 || gap(i) > DELAY_GAP_MS || shareKey(i)) return;
     for (const n of [...steps[i - 1].notes, ...s.notes]) {
       if (!marks.stairs[n] && !marks.trill[n]) marks.delay[n] = 1;
@@ -237,7 +271,7 @@ export function analyzeChart(
   });
   for (let lane = 1; lane <= 7; lane++) {
     markLaneRuns(byLane[lane], times, JACK_GAP_MS, (n) => {
-      if (!marks.gachi[n]) marks.jack[n] = 1;
+      if (!marks.gachi[n] && !fastThick[n]) marks.jack[n] = 1;
     });
     markAxis(byLane[lane], times, steps, stepTimes, (n) => {
       if (!marks.stairs[n] && !marks.trill[n] && !marks.gachi[n]) marks.axis[n] = 1;
@@ -286,8 +320,11 @@ export function analyzeChart(
   shares.sofran = deviation / 100;
   if (deviation >= SOFRAN_MIN_DEVIATION) strength.set('sofran', deviation / SOFRAN_MIN_DEVIATION);
 
+  // ディレイが全体で条件に届く譜面は、乱打などの割合が高くてもディレイを先頭にする
+  const leading = shares.delay >= TAG_SHARE.delay ? 'delay' : null;
   const tags = [...strength.keys()].sort(
     (a, b) =>
+      Number(b === leading) - Number(a === leading) ||
       strength.get(b)! - strength.get(a)! || TRAIT_TAGS.indexOf(a) - TRAIT_TAGS.indexOf(b)
   );
   return { radar, amounts, tags, shares };

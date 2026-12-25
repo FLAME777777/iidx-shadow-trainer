@@ -59,7 +59,19 @@ function patterns(): Record<string, { notes: ChartNote[]; has: TraitTag[]; not?:
       not: ['chord', 'gachi', 'delay'],
     },
     縦連: { notes: build(100, 40, (i, t, put) => put(t, [1 + (Math.floor(i / 4) % 7)])), has: ['jack'], not: ['gachi'] },
-    ガチ押し: { notes: build(100, 40, (_, t, put) => put(t, r.chord(4))), has: ['gachi'], not: ['jack', 'chord'] },
+    'ガチ押し（BPM125の16分）': { notes: build(120, 40, (_, t, put) => put(t, r.chord(4))), has: ['gachi'], not: ['jack', 'chord', 'randa'] },
+    'ガチ押しより速い厚い連打（BPM150の16分）': { notes: build(100, 40, (_, t, put) => put(t, r.chord(4))), has: ['randa'], not: ['gachi', 'jack', 'chord'] },
+    '同じ形の速い連打': { notes: build(100, 40, (_, t, put) => put(t, [1, 3, 5, 7])), has: ['jack'], not: ['gachi', 'chord'] },
+    '片手に収まる同時押し': { notes: build(200, 40, (i, t, put) => put(t, i % 2 ? [1, 3] : [2, 3])), has: [], not: ['chord'] },
+    '間隔の広い2鍵同時押し（BPM180の8分）': { notes: build(166.7, 40, (i, t, put) => put(t, i % 2 ? [1, 5] : [3, 7])), has: ['chord'], not: ['gachi'] },
+    'ディレイの混じる乱打': {
+      notes: build(100, 40, (i, t, put) => {
+        const [a, b] = r.chord(2);
+        put(t, [a]);
+        if (i % 6 === 0) put(t + 20, [b]);
+      }),
+      has: ['delay', 'randa'],
+    },
     ゆっくりした同時押し: { notes: build(200, 40, (_, t, put) => put(t, r.chord(4))), has: ['chord'], not: ['gachi', 'randa'] },
     '同時押しの厚い16分乱打（BPM140〜200）': {
       notes: build(83.3, 40, (_, t, put) => put(t, r.chord(1 + (Math.round(t / 83.3) % 3)))),
@@ -68,8 +80,8 @@ function patterns(): Record<string, { notes: ChartNote[]; has: TraitTag[]; not?:
     },
     '遅い同時押しに速い乱打が半分混じる': {
       notes: build(166.7, 40, (i, t, put) => {
-        put(t, r.chord(i % 12 < 6 ? 3 : 2));
-        if (i % 12 >= 6) put(t + 83.3, r.chord(2));
+        put(t, r.chord(i % 8 < 4 ? 3 : 2));
+        if (i % 8 >= 4) put(t + 83.3, r.chord(2));
       }),
       has: ['randa'],
       not: ['chord'],
@@ -83,7 +95,7 @@ function patterns(): Record<string, { notes: ChartNote[]; has: TraitTag[]; not?:
     連皿: { notes: build(100, 40, (i, t, put) => put(t, i % 8 < 4 ? [0] : r.single())), has: ['rensara', 'scratch'] },
     CN: { notes: build(200, 40, (i, t, put) => put(t, [zigzag(i)[0]], i % 3 ? undefined : 150)), has: ['cn'] },
     '長い乱打の中に15秒のガチ押し': {
-      notes: build(100, 125, (_, t, put) => put(t, t < 110_000 ? r.single() : r.chord(4))),
+      notes: build(120, 125, (_, t, put) => put(t, t < 110_000 ? r.single() : r.chord(4))),
       has: ['randa', 'gachi'],
     },
   };
@@ -97,6 +109,12 @@ describe('譜面の傾向とレーダー', () => {
       for (const t of not) expect(tags).not.toContain(t);
     });
   }
+
+  it('ディレイが強い譜面では、乱打の割合が高くてもディレイを先頭にする', () => {
+    const { shares, tags } = analyzeChart(patterns()['ディレイの混じる乱打'].notes, FLAT);
+    expect(shares.randa).toBeGreaterThan(shares.delay);
+    expect(tags.slice(0, 2)).toEqual(['delay', 'randa']);
+  });
 
   it('左右反転・開始位置のずれ・ノーツの並び順に左右されない', () => {
     for (const { notes } of Object.values(patterns())) {

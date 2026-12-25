@@ -47,7 +47,12 @@ const RECIPES: Record<TraitTag, Recipe> = {
   gachi: {
     presetId: 'gachi-physical',
     mode: 'gachi',
-    variants: [{}, { gachiDivision: 16, bpm: 158 }, { gachiDivision: 16, bpm: 125 }],
+    // ガチ押しは BPM110〜140 の16分。それより速いと乱打の側になる
+    variants: [
+      { gachiDivision: 16, bpm: 132 },
+      { gachiDivision: 16, bpm: 122 },
+      { gachiDivision: 16, bpm: 113 },
+    ],
   },
   scratch: { presetId: 'scratch-complex', mode: 'scratch' },
   rensara: { presetId: 'scratch-rensara-mix', mode: 'scratch' },
@@ -161,6 +166,6 @@ function* mixedCandidates(
   for (const factor of DENSITY_FACTORS) {
     yield withDensity(mixed, factor);
     if (has('stairs')) yield withDensity({ ...mixed, stairsDivision: 32 }, factor);
-    if (has('gachi')) yield withDensity({ ...mixed, gachiDivision: 16, bpm: 158 }, factor);
+    if (has('gachi')) yield withDensity({ ...mixed, gachiDivision: 16, bpm: 125 }, factor);
   }
 }
