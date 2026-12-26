@@ -1,6 +1,7 @@
-import { SLOPE_GAP_MS, analyzeChart, speedPointsFromBpm } from './chartTraits';
+import { SLOPE_GAP_MS, TRAIT_LABELS, analyzeChart, speedPointsFromBpm } from './chartTraits';
 import type { ChartTraits, TraitTag } from './chartTraits';
 import { applyLevelScaling, generateChart } from './generator';
+import { laneDensityScale, usedKeys } from './keyLanes';
 import type { ChartData, DifficultyLevel, GeneratorConfig, MixableMode } from './types';
 
 /**
@@ -88,6 +89,30 @@ export function missingTraits(
   );
 }
 
+const NEEDS_TWO_KEYS: ReadonlySet<TraitTag> = new Set(['randa', 'trill', 'axis', 'delay', 'gachi']);
+
+/** 使う鍵盤の選び方だけで、作れないと決まる傾向の理由。作れる余地があれば null */
+export function laneLimitReason(tag: TraitTag, config: Pick<GeneratorConfig, 'keyLanes'>): string | null {
+  const keys = usedKeys(config);
+  if (tag === 'stairs') {
+    // 隣か1つ飛ばしで、同じ方向に4鍵つながること
+    let run = 1;
+    let longest = 1;
+    for (let i = 1; i < keys.length; i++) {
+      run = keys[i] - keys[i - 1] <= 2 ? run + 1 : 1;
+      longest = Math.max(longest, run);
+    }
+    return longest < 4 ? '階段には、隣か1つ飛ばしでつながる4鍵以上が必要です' : null;
+  }
+  if (tag === 'chord' && (keys[0] > 3 || keys[keys.length - 1] < 5)) {
+    return '同時押しには、左側（1〜3）と右側（5〜7）の両方の鍵盤が必要です';
+  }
+  if (NEEDS_TWO_KEYS.has(tag) && keys.length < 2) {
+    return `${TRAIT_LABELS[tag]}には、2鍵以上が必要です`;
+  }
+  return null;
+}
+
 /** 階段が坂の間隔に収まる、分割と BPM の組。今の BPM で足りるならそのまま使う */
 const slopeStairs = (bpm: number) =>
   ([32, 24] as const).map((stairsDivision) => ({
@@ -103,12 +128,15 @@ const SLOPE_KEYS_PER_STEP = 1.1;
  * 坂だけを狙うときの候補。階段は1打1鍵で埋まるので、レベル本来の密度に見合う速さを選ぶ。
  * 最も遅い坂でも密度を超えるレベルでは、乱打の合間に坂を挟む。
  */
-function slopeVariants({ bpm, density }: GeneratorConfig): Partial<GeneratorConfig>[] {
+function slopeVariants(config: GeneratorConfig): Partial<GeneratorConfig>[] {
+  const { bpm, density } = config;
+  // 設定の密度は7鍵ぶん。鍵盤を絞ると、実際に流れる量は scale 倍になる
+  const scale = laneDensityScale(config);
   const pure = slopeStairs(bpm).map((v) => {
     const stepsPerSecond = (v.bpm * v.stairsDivision) / 240;
-    return { stepsPerSecond, config: { ...v, density: Math.min(density, stepsPerSecond * SLOPE_KEYS_PER_STEP) } };
+    return { stepsPerSecond, config: { ...v, density: Math.min(density, (stepsPerSecond * SLOPE_KEYS_PER_STEP) / scale) } };
   });
-  const fitting = pure.filter((v) => v.stepsPerSecond <= density).map((v) => v.config);
+  const fitting = pure.filter((v) => v.stepsPerSecond <= density * scale).map((v) => v.config);
   const mixed: Partial<GeneratorConfig> = {
     ...slopeStairs(bpm)[1],
     mode: 'mix',

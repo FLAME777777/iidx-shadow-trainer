@@ -6,7 +6,8 @@ import {
   traitLabel,
 } from '../engine/chartTraits';
 import type { ChartTraits, RadarAxis, RadarValues, TraitTag } from '../engine/chartTraits';
-import { missingTraits } from '../engine/traitGenerator';
+import { laneLimitReason, missingTraits } from '../engine/traitGenerator';
+import type { GeneratorConfig } from '../engine/types';
 
 type Tagged = Pick<ChartTraits, 'tags' | 'slope' | 'microJack'>;
 
@@ -95,6 +96,7 @@ interface TraitPickerProps {
   /** 階段を坂に絞るか。階段を選んでいるときだけ意味を持つ */
   wantSlope: boolean;
   traits: ChartTraits;
+  config: Pick<GeneratorConfig, 'keyLanes'>;
   maxTargets: number;
   onToggle: (tag: TraitTag) => void;
   onSlopeChange: (slope: boolean) => void;
@@ -104,11 +106,13 @@ export function TraitPicker({
   targets,
   wantSlope,
   traits,
+  config,
   maxTargets,
   onToggle,
   onSlopeChange,
 }: TraitPickerProps) {
   const missing = missingTraits(traits, targets, wantSlope);
+  const reasons = missing.map((t) => laneLimitReason(t, config)).filter((r) => r !== null);
   return (
     <div className="trait-picker">
       <div>
@@ -157,7 +161,8 @@ export function TraitPicker({
         </div>
         {missing.length > 0 && (
           <div className="error-text" role="status">
-            「{missing.map((t) => traitLabel(t, { slope: wantSlope })).join('・')}」は、今のレベル・配置・倍率では十分に出ていません。
+            「{missing.map((t) => traitLabel(t, { slope: wantSlope })).join('・')}」は、今のレベル・使う鍵盤・配置・倍率では十分に出ていません。
+            {reasons.map((r) => `${r}。`).join('')}
           </div>
         )}
       </div>

@@ -8,6 +8,7 @@ import { TraitPicker, TraitTagList, formatTags } from './components/ChartTraits'
 import { HomeView } from './components/HomeView';
 import type { HomeTab } from './components/HomeView';
 import { InlineNumberInput } from './components/InlineNumberInput';
+import { KeyLanePicker } from './components/KeyLanePicker';
 import { ResultView } from './components/ResultView';
 import { HandclapEngine } from './engine/audio';
 import type { TraitTag } from './engine/chartTraits';
@@ -42,6 +43,7 @@ import {
 } from './engine/generator';
 import type { PlacementProcessor } from './engine/generator';
 import { APP_NAME, SHARE_PREFIX, storageKey } from './engine/identity';
+import { laneDensityScale, usedKeys } from './engine/keyLanes';
 import {
   JUDGE_OFFSET_MAX,
   JUDGE_OFFSET_MIN,
@@ -321,7 +323,8 @@ export default function App() {
       settings.placement,
       settings.placementSeed,
       effectiveGuard,
-      baseChart.leadInBeats
+      baseChart.leadInBeats,
+      usedKeys(baseChart.config)
     );
     const transformedNotes = proc.process(baseChart.notes);
     const nextStats =
@@ -716,6 +719,15 @@ export default function App() {
     setWantSlope(slope);
     setSelectedPresetId('');
     setGenConfig((c) => configForTraits(c, c.level, targetTags, slope).config);
+  };
+
+  const changeKeyLanes = (keyLanes: number[] | undefined) => {
+    setGenConfig((c) => {
+      const next = { ...c, keyLanes };
+      return targetTags.length > 0
+        ? configForTraits(next, next.level, targetTags, wantSlope).config
+        : next;
+    });
   };
 
   /** 再生を止める唯一の経路。音声の停止と記録の途中保存を必ず揃える。 */
@@ -2010,9 +2022,18 @@ export default function App() {
                   targets={targetTags}
                   wantSlope={wantSlope}
                   traits={traits}
+                  config={genConfig}
                   maxTargets={MAX_TARGET_TAGS}
                   onToggle={toggleTargetTag}
                   onSlopeChange={changeSlope}
+                />
+
+                <KeyLanePicker
+                  config={genConfig}
+                  onLanesChange={changeKeyLanes}
+                  onEvenChange={(even) =>
+                    setGenConfig((c) => ({ ...c, evenKeys: even ? true : undefined }))
+                  }
                 />
 
                 <div className="info-hint" style={{ marginBottom: 6, color: '#cbd5e1' }}>
@@ -2174,7 +2195,11 @@ export default function App() {
                   ) : (
                     <div className="field">
                       <div className="field-head">
-                        <span>目標平均密度（緩急ウェーブ付き）</span>
+                        <span>
+                          目標平均密度（緩急ウェーブ付き）
+                          {genConfig.keyLanes &&
+                            `※鍵盤の数に合わせ約${Math.round(laneDensityScale(genConfig) * 100)}%に調整`}
+                        </span>
                         <InlineNumberInput
                           value={genConfig.density}
                           min={4}
@@ -3035,7 +3060,7 @@ export default function App() {
 
                 <div className="panel">
                   <div className="panel-header">
-                    <h2 className="panel-title">運指矯正・難所緩和・縦連制御・生成詳細パラメータ</h2>
+                    <h2 className="panel-title">左右バランス・難所緩和・縦連制御・生成詳細パラメータ</h2>
                   </div>
                   <div
                     className="sub-options"
@@ -3088,7 +3113,9 @@ export default function App() {
                       <div className="field-head">
                         <span>
                           左右バランス（
-                          {genConfig.handBalance === 0
+                          {genConfig.evenKeys
+                            ? '「量をそろえる」が優先'
+                            : genConfig.handBalance === 0
                             ? '均等'
                             : genConfig.handBalance < 0
                               ? '左寄り'
@@ -3115,6 +3142,7 @@ export default function App() {
                         max={1}
                         step={0.1}
                         value={genConfig.handBalance}
+                        disabled={genConfig.evenKeys}
                         onChange={(e) =>
                           setGenConfig((c) => ({ ...c, handBalance: Number(e.target.value) }))
                         }
