@@ -232,6 +232,20 @@ export interface GeneratorConfig {
   scratchKeys?: 'left' | 'right' | 'chord';
   /** scratchKeys があるとき、鍵盤を重ねる皿の割合（0〜1） */
   scratchOverlap?: number;
+  /** できあがった譜面への分解・変形。使わないときは持たない */
+  arrange?: ArrangeConfig;
+}
+
+/** 分解・変形。どれも指定したものだけを持つ */
+export interface ArrangeConfig {
+  /** 鍵盤を右へずらす数（1〜6）。端を越えたら反対側から続ける */
+  shift?: number;
+  /** 同時押しを左右対称にする。alternate は4小節ごとに元の形と切り替える */
+  symmetry?: 'on' | 'alternate';
+  /** 残す鍵盤 */
+  keepLanes?: number[];
+  /** 分解の段階。1 が最も少なく、指定なしが元の形 */
+  thin?: 1 | 2 | 3;
 }
 
 export interface ChartData {

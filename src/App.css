@@ -1818,6 +1818,16 @@
   border-top: 1px solid #1f2937;
 }
 
+.arrange-panel .trait-variant {
+  margin-bottom: 8px;
+}
+
+.arrange-badge {
+  margin-left: 8px;
+  color: #38bdf8;
+  font-weight: 700;
+}
+
 .recipe-details > summary {
   margin-bottom: 10px;
   color: #94a3b8;

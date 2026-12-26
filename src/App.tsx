@@ -8,6 +8,7 @@ import { TraitPicker, TraitTagList, formatTags } from './components/ChartTraits'
 import { HomeView } from './components/HomeView';
 import type { HomeTab } from './components/HomeView';
 import { InlineNumberInput } from './components/InlineNumberInput';
+import { ArrangePanel } from './components/ArrangePanel';
 import { KeyLanePicker } from './components/KeyLanePicker';
 import { ResultView } from './components/ResultView';
 import type { ScratchKeysSetting } from './components/ScratchKeysPicker';
@@ -43,6 +44,7 @@ import {
   resolveEffectiveJackGuardMs,
 } from './engine/generator';
 import type { PlacementProcessor } from './engine/generator';
+import { createArranger, densestSection } from './engine/arrange';
 import { APP_NAME, SHARE_PREFIX, storageKey } from './engine/identity';
 import { laneDensityScale } from './engine/keyLanes';
 import { measureScratchKeys, scratchKeyGroup } from './engine/scratchKeys';
@@ -164,6 +166,15 @@ const PLACEMENT_OPTIONS: { id: PlacementOption; label: string; desc: string }[] 
   { id: 'all-scratch', label: 'ALL-SCR', desc: '毎拍1ノーツを皿へ集約する超皿変換' },
   { id: 'no-scratch', label: '皿抜き', desc: 'スクラッチを除去して鍵盤集中' },
   { id: 'alt-mirror', label: '交互MIR', desc: '2小節ごとに自動で左右反転' },
+];
+
+/** 選ぶたびに配置の Seed を引き直すもの */
+const RANDOM_PLACEMENTS: PlacementOption[] = [
+  'random',
+  'r-random',
+  's-random',
+  'h-random',
+  's-random-pure',
 ];
 
 const RATE_PRESETS = [0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0];
@@ -321,18 +332,21 @@ export default function App() {
       baseChart.config.sranGuardMs,
       baseChart.config.jackMode
     );
-    const proc = createPlacementProcessor(
+    const placer = createPlacementProcessor(
       settings.placement,
       settings.placementSeed,
       effectiveGuard,
       baseChart.leadInBeats,
       baseChart.config
     );
+    const arrange = createArranger(baseChart.config, baseChart.leadInBeats, effectiveGuard);
+    const proc: PlacementProcessor = { process: (notes) => arrange(placer.process(notes)) };
     const transformedNotes = proc.process(baseChart.notes);
     const nextStats =
       settings.placement === 'all-scratch' ||
       settings.placement === 'no-scratch' ||
-      baseChart.config.scratchKeys
+      baseChart.config.scratchKeys ||
+      baseChart.config.arrange
         ? rebuildMeasureStats(baseChart.measureStats, transformedNotes, baseChart.leadInBeats)
         : baseChart.measureStats.map((s) => ({ ...s }));
     return {
@@ -506,6 +520,7 @@ export default function App() {
     start: loopStartMeasure,
     end: loopEndMeasure,
   });
+  const loopSourceRef = useRef('');
   loopRangeRef.current = { start: loopStartMeasure, end: loopEndMeasure };
 
   const liveHiSpeedRef = useRef(liveHiSpeed);
@@ -548,8 +563,13 @@ export default function App() {
     setIsPlaying(false);
     setCurrentMeasure(0);
     setInfiniteTick(0);
-    setLoopStartMeasure(null);
-    setLoopEndMeasure(null);
+    // 分解・変形や配置を変えただけなら、小節の並びは同じなので、選んだ区間を残す
+    const source = JSON.stringify({ ...chart.config, arrange: undefined });
+    if (loopSourceRef.current !== source) {
+      loopSourceRef.current = source;
+      setLoopStartMeasure(null);
+      setLoopEndMeasure(null);
+    }
     lastStepUpBlockRef.current = 0;
 
     const rate = settingsRef.current.playbackRate;
@@ -1306,13 +1326,7 @@ export default function App() {
     setSettings((s) => ({
       ...s,
       placement: spec.placement,
-      placementSeed: [
-        'random',
-        'r-random',
-        's-random',
-        'h-random',
-        's-random-pure',
-      ].includes(spec.placement)
+      placementSeed: RANDOM_PLACEMENTS.includes(spec.placement)
         ? randomSeed()
         : s.placementSeed,
       playbackRate: spec.playbackRate,
@@ -2109,13 +2123,7 @@ export default function App() {
                           setSettings((s) => ({
                             ...s,
                             placement: opt.id,
-                            placementSeed: [
-                              'random',
-                              'r-random',
-                              's-random',
-                              'h-random',
-                              's-random-pure',
-                            ].includes(opt.id)
+                            placementSeed: RANDOM_PLACEMENTS.includes(opt.id)
                               ? randomSeed()
                               : s.placementSeed,
                           }))
@@ -2295,6 +2303,33 @@ export default function App() {
                     </div>
                   </div>
                 </div>
+
+                <ArrangePanel
+                  config={genConfig}
+                  side={settings.side}
+                  section={
+                    loopStartMeasure !== null && loopEndMeasure !== null
+                      ? { start: loopStartMeasure, end: loopEndMeasure }
+                      : null
+                  }
+                  onChange={(arrange) => setGenConfig((c) => ({ ...c, arrange }))}
+                  onSelectSection={() => {
+                    const section = densestSection(chart.measureStats);
+                    setLoopStartMeasure(section?.start ?? null);
+                    setLoopEndMeasure(section?.end ?? null);
+                  }}
+                  onClearSection={() => {
+                    setLoopStartMeasure(null);
+                    setLoopEndMeasure(null);
+                  }}
+                  onReplace={() =>
+                    setSettings((s) => ({
+                      ...s,
+                      placement: RANDOM_PLACEMENTS.includes(s.placement) ? s.placement : 'random',
+                      placementSeed: randomSeed(),
+                    }))
+                  }
+                />
 
                 <details className="recipe-details">
                   <summary>詳細設定（プリセット・生成部品を直接選ぶ）</summary>

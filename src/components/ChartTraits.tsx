@@ -99,7 +99,7 @@ interface TraitPickerProps {
   /** 階段を坂に絞るか。階段を選んでいるときだけ意味を持つ */
   wantSlope: boolean;
   traits: ChartTraits;
-  config: Pick<GeneratorConfig, 'keyLanes' | 'scratchKeys' | 'scratchOverlap'>;
+  config: Pick<GeneratorConfig, 'keyLanes' | 'scratchKeys' | 'scratchOverlap' | 'arrange'>;
   side: PlaySide;
   scratchStats: ScratchKeyStats;
   maxTargets: number;
@@ -182,6 +182,7 @@ export function TraitPicker({
           <div className="error-text" role="status">
             「{missing.map((t) => traitLabel(t, { slope: wantSlope })).join('・')}」は、今のレベル・使う鍵盤・配置・倍率では十分に出ていません。
             {reasons.map((r) => `${r}。`).join('')}
+            {config.arrange && '分解・変形を使うと、傾向は弱まることがあります。'}
           </div>
         )}
       </div>

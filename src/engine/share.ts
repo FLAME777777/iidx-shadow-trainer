@@ -1,4 +1,5 @@
 import { ACCEPTED_SHARE_PREFIXES, SHARE_PREFIX, storageKey } from './identity';
+import { sanitizeArrange } from './arrange';
 import { normalizeKeyLanes } from './keyLanes';
 import {
   GENERATOR_VERSION,
@@ -314,6 +315,7 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
     : d.mixModes;
   const mixModes = rawMix.length > 0 ? Array.from(new Set(rawMix)) : [...d.mixModes];
   const keyLanes = normalizeKeyLanes(obj.keyLanes);
+  const arrange = sanitizeArrange(obj.arrange);
 
   return {
     mode,
@@ -356,6 +358,7 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
     mixBlockMeasures,
     mixModes,
     ...(keyLanes ? { keyLanes } : {}),
+    ...(arrange ? { arrange } : {}),
     ...(obj.evenKeys === true ? { evenKeys: true as const } : {}),
     ...(obj.scratchKeys === 'left' || obj.scratchKeys === 'right' || obj.scratchKeys === 'chord'
       ? {

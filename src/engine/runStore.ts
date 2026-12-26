@@ -1,3 +1,4 @@
+import { isReduced } from './arrange';
 import { STORAGE_NAMESPACE } from './identity';
 import { RUN_SCHEMA_VERSION } from './runTypes';
 import type { InputColumns, RunBundle, RunRecord, StoredChart, StoredRun } from './runTypes';
@@ -162,11 +163,11 @@ export async function putLegacyRun(run: Extract<StoredRun, { kind: 'legacy' }>):
   await done(tx);
 }
 
-/** 分析と履歴一覧の対象になる成績（通しプレイと旧履歴のみ）。 */
+/** 分析と履歴一覧の対象になる成績（通しプレイと旧履歴のみ）。鍵盤を減らした譜面は、元の譜面と比べられないので除く。 */
 export function toPlayHistory(runs: readonly StoredRun[]): PlayHistoryEntry[] {
   return runs
     .filter((r) =>
-      r.kind === 'legacy' ? true : r.schemaVersion <= RUN_SCHEMA_VERSION && r.outcome === 'full'
+      r.kind === 'legacy' ? true : r.schemaVersion <= RUN_SCHEMA_VERSION && r.outcome === 'full' && !isReduced(r.config)
     )
     .map((r) => r.entry);
 }
