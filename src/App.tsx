@@ -10,6 +10,7 @@ import type { HomeTab } from './components/HomeView';
 import { InlineNumberInput } from './components/InlineNumberInput';
 import { ArrangePanel } from './components/ArrangePanel';
 import { KeyLanePicker } from './components/KeyLanePicker';
+import { RensaraGapField } from './components/RensaraGapField';
 import { ResultView } from './components/ResultView';
 import type { ScratchKeysSetting } from './components/ScratchKeysPicker';
 import { HandclapEngine } from './engine/audio';
@@ -2551,6 +2552,15 @@ export default function App() {
                           </button>
                         ))}
                       </div>
+                      {genConfig.scratchStyle === 'rensara' && (
+                        <RensaraGapField
+                          config={genConfig}
+                          rate={liveRate}
+                          onChange={(scratchMinGapMs) =>
+                            setGenConfig((c) => ({ ...c, scratchMinGapMs }))
+                          }
+                        />
+                      )}
                     </div>
                   )}
 

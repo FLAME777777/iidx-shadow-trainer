@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`生成結果の固定 (generator 1.1.0) > 12系統 × 代表レベル × 縦連制御 1`] = `
+exports[`生成結果の固定 (generator 1.2.0) > 12系統 × 代表レベル × 縦連制御 1`] = `
 {
   "axis/Lv1/standard": "d0c9aa11eaad579b",
   "axis/Lv1/strict": "d0c9aa11eaad579b",
@@ -149,7 +149,7 @@ exports[`生成結果の固定 (generator 1.1.0) > 12系統 × 代表レベル �
 }
 `;
 
-exports[`生成結果の固定 (generator 1.1.0) > 17プリセットと8種ドリル 1`] = `
+exports[`生成結果の固定 (generator 1.2.0) > 17プリセットと8種ドリル 1`] = `
 {
   "all-mix": "276dfe0c0677a16d",
   "axis-trill": "530cdbe90c2c1baa",
@@ -170,7 +170,7 @@ exports[`生成結果の固定 (generator 1.1.0) > 17プリセットと8種ド�
   "gachi-physical": "1fdfe0ae16d843c2",
   "heavy-randa": "de058a110f01b92f",
   "scratch-complex": "314fbc27eea1b441",
-  "scratch-rensara-mix": "bfa548845826cb36",
+  "scratch-rensara-mix": "e5ed13775b7fcd3a",
   "soflan-step": "c7c70bef586be274",
   "sran-tateren": "729ff727f5513016",
   "stairs-24": "4cfbf07d65125f57",
@@ -179,7 +179,7 @@ exports[`生成結果の固定 (generator 1.1.0) > 17プリセットと8種ド�
 }
 `;
 
-exports[`生成結果の固定 (generator 1.1.0) > 配置10種（無限モードの追記込み） 1`] = `
+exports[`生成結果の固定 (generator 1.2.0) > 配置10種（無限モードの追記込み） 1`] = `
 {
   "all-scratch": "181129ad9c7ea952",
   "alt-mirror": "69ba1b0ca8fb53d5",

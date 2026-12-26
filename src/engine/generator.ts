@@ -1,5 +1,6 @@
 import { ALL_KEYS, laneDensityScale, usedKeys } from './keyLanes';
 import { createRng } from './prng';
+import { PHRASE_MEASURES, buildRensaraMeasure, runBeats } from './rensaraPhrase';
 import { applyScratchKeys } from './scratchKeys';
 import type {
   BpmSegment,
@@ -14,7 +15,6 @@ import type {
   MixableMode,
   PlacementOption,
   ReliefLevel,
-  ScratchRhythmMode,
 } from './types';
 
 export const MIXABLE_MODE_LABELS: Record<Exclude<ChartMode, 'mix'>, string> = {
@@ -422,7 +422,7 @@ export const TRAINING_PRESETS: TrainingPreset[] = [
   {
     id: 'scratch-rensara-mix',
     name: '連皿・音楽的混合リズム（16/12/24分）',
-    description: '拍境界で16分・12分・24分が自然に切り替わる連皿特訓',
+    description: '4小節のまとまりで、基本の形・反復・変化・締めを作る連皿特訓',
     baseBpm: 152,
     densityOffset: -2.0,
     fixedBpmBand: true,
@@ -1026,95 +1026,9 @@ function resolveSoflanMeasureBpm(
   return Math.floor(localMeasureIndex / half) % 2 === 0 ? minB : maxB;
 }
 
-function buildRensaraMeasureOffsets(
-  rhythmMode: ScratchRhythmMode,
-  measureIdx: number,
-  rng: () => number
-): number[] {
-  const offsets: number[] = [];
-
-  const pushGrid = (startBeat: number, durationBeats: number, perBeat: number, skipProb = 0) => {
-    const count = Math.round(durationBeats * perBeat);
-    for (let i = 0; i < count; i++) {
-      if (i > 0 && skipProb > 0 && rng() < skipProb) continue;
-      offsets.push(startBeat + i / perBeat);
-    }
-  };
-
-  if (rhythmMode === '16') {
-    const pattern = Math.floor(rng() * 3);
-    if (pattern === 0) {
-      pushGrid(0, 1.75, 4);
-      pushGrid(2, 1.25, 4);
-      offsets.push(3.5);
-    } else if (pattern === 1) {
-      pushGrid(0, 0.75, 4);
-      pushGrid(1, 0.75, 4);
-      pushGrid(2, 1.25, 4);
-      offsets.push(3.5);
-    } else {
-      pushGrid(0, 4, 4, 0.14);
-    }
-    return offsets;
-  }
-
-  if (rhythmMode === '12') {
-    const pattern = Math.floor(rng() * 3);
-    if (pattern === 0) {
-      pushGrid(0, 2, 3);
-      pushGrid(2, 1, 3);
-      offsets.push(3.0, 3 + 2 / 3);
-    } else if (pattern === 1) {
-      pushGrid(0, 4, 3, 0.1);
-    } else {
-      pushGrid(0, 1, 3);
-      offsets.push(1.5);
-      pushGrid(2, 2, 3, 0.12);
-    }
-    return offsets;
-  }
-
-  if (rhythmMode === '24') {
-    const pattern = Math.floor(rng() * 3);
-    if (pattern === 0) {
-      pushGrid(0, 5 / 6, 6);
-      offsets.push(1.5);
-      pushGrid(2, 5 / 6, 6);
-      pushGrid(3, 1, 6);
-    } else if (pattern === 1) {
-      pushGrid(0, 1.5, 6);
-      offsets.push(2.0, 2.5);
-      pushGrid(3, 0.5, 6);
-      offsets.push(3.5);
-    } else {
-      pushGrid(0, 0.5, 6);
-      pushGrid(1, 5 / 6, 6);
-      pushGrid(2, 7 / 6, 6);
-      offsets.push(3.5);
-    }
-    return offsets;
-  }
-
-  const phrase = (measureIdx + Math.floor(rng() * 2)) % 4;
-  if (phrase === 0) {
-    pushGrid(0, 1.25, 4);
-    pushGrid(1.5, 1.25, 4);
-    pushGrid(3, 1, 6);
-  } else if (phrase === 1) {
-    pushGrid(0, 2, 3, 0.08);
-    pushGrid(2, 1.25, 4);
-    offsets.push(3.5);
-  } else if (phrase === 2) {
-    pushGrid(0, 2, 3);
-    pushGrid(2, 1.5, 6);
-  } else {
-    pushGrid(0, 1.75, 4);
-    pushGrid(2, 1, 3);
-    pushGrid(3, 0.5, 6);
-    offsets.push(3.5);
-  }
-  return offsets;
-}
+/** 連皿が続く間の、鍵盤の密度の割合と1打の上限 */
+const RENSARA_KEY_SHARE: Record<ReliefLevel, number> = { standard: 0.45, hard: 0.55, none: 0.6 };
+const RENSARA_MAX_KEYS: Record<ReliefLevel, number> = { standard: 1, hard: 2, none: 3 };
 
 function generateChunkMeasures(
   chart: ChartData,
@@ -1305,6 +1219,61 @@ function generateChunkMeasures(
   let stairsDir = 1;
   let currentAxisLanes: number[] = [keys[0]];
   let lastCnLane = keys[0];
+
+  /**
+   * 連皿の1小節。皿が続く間は、鍵盤を皿と同じ刻みにそろえて減らし、8分の位置に多めに置く。
+   * 皿のない所は、ふだんどおり16分の刻みで置く。
+   */
+  const placeRensaraMeasure = (measureIdx: number, bpm: number, keyDensity: number): void => {
+    const measureStartBeat = leadInBeats + measureIdx * 4;
+    const isMix = config.mode === 'mix' && activeMixPool.length > 1;
+    // 混合では、連皿の番が来た小節だけを数える
+    const inBlock = isMix ? measureIdx % blockSize : measureIdx;
+    const turn = isMix ? Math.floor(measureIdx / (blockSize * activeMixPool.length)) : 0;
+    const phrase = turn * Math.ceil(blockSize / PHRASE_MEASURES) + Math.floor(inBlock / PHRASE_MEASURES);
+    const runs = buildRensaraMeasure(config, bpm, phrase, inBlock % PHRASE_MEASURES, isMix);
+
+    const steps: { offset: number; lengthBeats: number; scratch: boolean }[] = [];
+    for (const run of runs) {
+      for (const offset of runBeats(run)) {
+        // 間隔は並びを作るときに守っているので、ここでは二重に置かないことだけを確かめる
+        if (!tryPlaceScratch(measureStartBeat + offset, 1.0, 28)) continue;
+        steps.push({ offset, lengthBeats: 1 / run.perBeat, scratch: true });
+      }
+    }
+    for (let s = 0; s < 16; s++) {
+      const offset = s * 0.25;
+      if (runs.every((r) => offset <= r.from - 0.2 || offset >= r.to + 0.2)) {
+        steps.push({ offset, lengthBeats: 0.25, scratch: false });
+      }
+    }
+    steps.sort((a, b) => a.offset - b.offset);
+
+    const { reliefLevel } = config;
+    for (const { offset, lengthBeats, scratch } of steps) {
+      const beat = measureStartBeat + offset;
+      const stepSec = (lengthBeats * 60) / bpm;
+      const onEighth = Math.abs(offset * 2 - Math.round(offset * 2)) < 1e-6;
+      const weight = scratch ? RENSARA_KEY_SHARE[reliefLevel] * (onEighth ? 1.4 : 0.7) : 1;
+      const expected = keyDensity * weight * stepSec;
+      const base = Math.floor(expected);
+      const cap = scratch ? RENSARA_MAX_KEYS[reliefLevel] : reliefLevel === 'none' ? 4 : 3;
+      const rawCount = Math.min(cap, randaMaxSimul, base + (rng() < expected - base ? 1 : 0));
+      const count = applyCnRelief(rawCount, beatToTimeMs(bpmTimeline, beat));
+      const chosen = new Set<number>();
+      const candidates = [
+        ...orderKeys(keys.filter((k) => !prevLanes.has(k))),
+        ...orderKeys(keys.filter((k) => prevLanes.has(k))),
+      ];
+      for (const lane of candidates) {
+        if (chosen.size >= count) break;
+        if (tryPlaceKeyNote(beat, lane, Math.min(config.sranGuardMs, stepSec * 1000 * 0.9))) {
+          chosen.add(lane);
+        }
+      }
+      prevLanes = chosen;
+    }
+  };
 
   const startNoteIdx = notes.length;
   const laneEndBefore = [..._state.lastLaneEndMs];
@@ -1875,41 +1844,31 @@ function generateChunkMeasures(
           }
         }
       }
+    } else if (mode === 'scratch' && config.scratchStyle === 'rensara') {
+      placeRensaraMeasure(measureIdx, bpm, density * barWave);
     } else if (mode === 'scratch') {
-      const isRensara = config.scratchStyle === 'rensara';
       const scratchBeatSet: number[] = [];
+      const subDiv =
+        config.scratchRhythm === '12'
+          ? 12
+          : config.scratchRhythm === '24'
+            ? 24
+            : config.scratchRhythm === 'musical-mix' && measureIdx % 2 === 1
+              ? 12
+              : 16;
+      const stepB = 4 / subDiv;
+      let burstRemain = 0;
 
-      if (isRensara) {
-        const offsets = buildRensaraMeasureOffsets(config.scratchRhythm, measureIdx, rng);
-        for (const off of offsets) {
-          const beat = measureStartBeat + off;
-          if (tryPlaceScratch(beat, 1.0, 28)) {
+      for (let s = 0; s < subDiv; s++) {
+        const beat = measureStartBeat + s * stepB;
+        if (burstRemain > 0) {
+          if (tryPlaceScratch(beat, 1.0, 30)) scratchBeatSet.push(beat);
+          burstRemain--;
+        } else if (s % 2 === 0) {
+          const prob = s % 4 === 2 ? 0.62 : 0.4;
+          if (tryPlaceScratch(beat, prob, 38)) {
             scratchBeatSet.push(beat);
-          }
-        }
-      } else {
-        const subDiv =
-          config.scratchRhythm === '12'
-            ? 12
-            : config.scratchRhythm === '24'
-              ? 24
-              : config.scratchRhythm === 'musical-mix' && measureIdx % 2 === 1
-                ? 12
-                : 16;
-        const stepB = 4 / subDiv;
-        let burstRemain = 0;
-
-        for (let s = 0; s < subDiv; s++) {
-          const beat = measureStartBeat + s * stepB;
-          if (burstRemain > 0) {
-            if (tryPlaceScratch(beat, 1.0, 30)) scratchBeatSet.push(beat);
-            burstRemain--;
-          } else if (s % 2 === 0) {
-            const prob = s % 4 === 2 ? 0.62 : 0.4;
-            if (tryPlaceScratch(beat, prob, 38)) {
-              scratchBeatSet.push(beat);
-              if (rng() < 0.28) burstRemain = rng() < 0.65 ? 1 : 2;
-            }
+            if (rng() < 0.28) burstRemain = rng() < 0.65 ? 1 : 2;
           }
         }
       }
@@ -1926,27 +1885,14 @@ function generateChunkMeasures(
           if (Math.abs(sb - beat) <= 0.26) nearbyScratches++;
         }
 
-        const rawRelief = isRensara
-          ? nearbyScratches >= 2
-            ? 0.28
-            : nearbyScratches === 1
-              ? 0.48
-              : 0.78
-          : nearbyScratches >= 1
-            ? 0.68
-            : 0.94;
-        const scratchRelief = blendRelief(rawRelief);
+        const scratchRelief = blendRelief(nearbyScratches >= 1 ? 0.68 : 0.94);
 
         const expected = density * barWave * scratchRelief * keyStepSec;
         const base = Math.floor(expected);
         const maxKeys =
           config.reliefLevel === 'none'
             ? Math.min(4, randaMaxSimul)
-            : isRensara && nearbyScratches >= 1
-              ? config.reliefLevel === 'standard'
-                ? 1
-                : 2
-              : Math.min(3, randaMaxSimul);
+            : Math.min(3, randaMaxSimul);
 
         const rawCount = Math.min(maxKeys, base + (rng() < expected - base ? 1 : 0));
         const count = applyCnRelief(rawCount, timeMs);

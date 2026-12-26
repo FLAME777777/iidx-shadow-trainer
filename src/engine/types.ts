@@ -210,6 +210,8 @@ export interface GeneratorConfig {
   chordAvgCount: number;
   scratchStyle: ScratchStyle;
   scratchRhythm: ScratchRhythmMode;
+  /** 連皿の最小間隔（ms、等倍のとき）。指定しなければレベルで決まる */
+  scratchMinGapMs?: number;
   cnStyle: CnStyle;
   cnMaxHolds: 1 | 2 | 3;
   zureDivision: 24 | 32 | 48;

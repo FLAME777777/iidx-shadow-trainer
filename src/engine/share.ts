@@ -11,6 +11,7 @@ import {
   SHARE_DECODED_MAX_BYTES,
   SUPPORTED_GENERATOR_VERSIONS,
 } from './limits';
+import { SCRATCH_MIN_GAP_RANGE } from './rensaraPhrase';
 import { DEFAULT_SCRATCH_OVERLAP } from './scratchKeys';
 import type {
   ChartMode,
@@ -359,6 +360,13 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
     mixModes,
     ...(keyLanes ? { keyLanes } : {}),
     ...(arrange ? { arrange } : {}),
+    ...(typeof obj.scratchMinGapMs === 'number' && Number.isFinite(obj.scratchMinGapMs)
+      ? {
+          scratchMinGapMs: Math.round(
+            clampNum(obj.scratchMinGapMs, SCRATCH_MIN_GAP_RANGE.min, SCRATCH_MIN_GAP_RANGE.max, 0)
+          ),
+        }
+      : {}),
     ...(obj.evenKeys === true ? { evenKeys: true as const } : {}),
     ...(obj.scratchKeys === 'left' || obj.scratchKeys === 'right' || obj.scratchKeys === 'chord'
       ? {
