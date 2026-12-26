@@ -2059,6 +2059,7 @@ export default function App() {
 
                 <KeyLanePicker
                   config={genConfig}
+                  side={settings.side}
                   onLanesChange={(keyLanes) => changeKeySettings({ keyLanes })}
                   onEvenChange={(even) =>
                     setGenConfig((c) => ({ ...c, evenKeys: even ? true : undefined }))

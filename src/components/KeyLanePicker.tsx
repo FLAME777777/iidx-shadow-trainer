@@ -1,21 +1,32 @@
 import { ALL_KEYS, normalizeKeyLanes, usedKeys } from '../engine/keyLanes';
-import type { GeneratorConfig } from '../engine/types';
+import type { GeneratorConfig, PlaySide } from '../engine/types';
 
 type KeySettings = Pick<GeneratorConfig, 'keyLanes' | 'evenKeys'>;
 
-const SHORTCUTS: { label: string; lanes: readonly number[] }[] = [
-  { label: '全部', lanes: ALL_KEYS },
-  { label: '左側（1〜3）', lanes: [1, 2, 3] },
-  { label: '右側（4〜7）', lanes: [4, 5, 6, 7] },
-];
+type Shortcut = { label: string; lanes: readonly number[] };
+
+/** 皿のある側を3鍵、反対側を4鍵にする。1P と 2P で左右が入れ替わる */
+const SHORTCUTS: Record<PlaySide, readonly Shortcut[]> = {
+  '1P': [
+    { label: '全部', lanes: ALL_KEYS },
+    { label: '左側（1〜3）', lanes: [1, 2, 3] },
+    { label: '右側（4〜7）', lanes: [4, 5, 6, 7] },
+  ],
+  '2P': [
+    { label: '全部', lanes: ALL_KEYS },
+    { label: '左側（1〜4）', lanes: [1, 2, 3, 4] },
+    { label: '右側（5〜7）', lanes: [5, 6, 7] },
+  ],
+};
 
 interface KeyLanePickerProps {
   config: KeySettings;
+  side: PlaySide;
   onLanesChange: (lanes: number[] | undefined) => void;
   onEvenChange: (even: boolean) => void;
 }
 
-export function KeyLanePicker({ config, onLanesChange, onEvenChange }: KeyLanePickerProps) {
+export function KeyLanePicker({ config, side, onLanesChange, onEvenChange }: KeyLanePickerProps) {
   const lanes = usedKeys(config);
   const select = (next: readonly number[]) => onLanesChange(normalizeKeyLanes(next));
   return (
@@ -42,7 +53,7 @@ export function KeyLanePicker({ config, onLanesChange, onEvenChange }: KeyLanePi
           })}
         </div>
         <div className="mode-pills" role="group" aria-label="鍵盤のまとめ選択">
-          {SHORTCUTS.map((s) => {
+          {SHORTCUTS[side].map((s) => {
             const active = s.lanes.join() === lanes.join();
             return (
               <button
