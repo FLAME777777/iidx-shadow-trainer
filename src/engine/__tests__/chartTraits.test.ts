@@ -1,12 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { decodeBms, parseBms } from '../../../tools/calibration/bmsParser';
-import { RADAR_AXES, TRAIT_TAGS, analyzeChart } from '../chartTraits';
+import {
+  RADAR_AXES,
+  TRAIT_GROUPS,
+  TRAIT_TAGS,
+  analyzeChart,
+  RADAR_REFERENCE,
+  radarValue,
+  traitLabel,
+} from '../chartTraits';
 import type { SpeedPoint, TraitTag } from '../chartTraits';
+import type { ChartNote, GeneratorConfig } from '../types';
 import { generateChart } from '../generator';
 import { createRng } from '../prng';
 import { DEFAULT_GENERATOR_CONFIG } from '../share';
-import { analyzeGenerated, configForTraits, reseedForTraits } from '../traitGenerator';
-import type { ChartNote } from '../types';
+import { analyzeGenerated, configForTraits, missingTraits, reseedForTraits } from '../traitGenerator';
 
 const FLAT: SpeedPoint[] = [{ timeMs: 0, speed: 150 }];
 type Put = (ms: number, lanes: number[], holdMs?: number) => void;
@@ -48,6 +56,8 @@ function patterns(): Record<string, { notes: ChartNote[]; has: TraitTag[]; not?:
   return {
     '16分階段': { notes: build(83.3, 40, (i, t, put) => put(t, zigzag(i))), has: ['stairs'], not: ['delay', 'axis', 'randa'] },
     '32分階段': { notes: build(41.7 / 1.1, 40, (i, t, put) => put(t, zigzag(i))), has: ['stairs'], not: ['delay'] },
+    '1つ飛ばしの階段（BPM146の16分）': { notes: build(102.7, 40, (i, t, put) => put(t, [[1, 3, 5, 7, 5, 3][i % 6]])), has: ['stairs', 'randa'], not: ['delay'] },
+    '不規則な乱打': { notes: build(102.7, 40, (_, t, put) => put(t, r.single())), has: ['randa'], not: ['stairs'] },
     トリル: { notes: build(83.3, 40, (i, t, put) => put(t, [i % 2 ? 3 : 5])), has: ['trill'], not: ['axis', 'jack'] },
     軸: {
       notes: build(100, 40, (i, t, put) => put(t, i % 2 ? [[1, 2, 6, 7, 3, 5][(i * 5) % 6]] : [4])),
@@ -149,13 +159,103 @@ describe('譜面の傾向とレーダー', () => {
     // 毎秒 16 ノーツ・毎秒 8 組の2鍵同時押し（両端の数え方の差は1点以内）
     expect(Math.abs(radar.NOTES - 151)).toBeLessThanOrEqual(1);
     expect(radar.PEAK).toBe(84);
-    expect(Math.abs(radar.CHORD - 178)).toBeLessThanOrEqual(1);
+    expect(Math.abs(radar.CHORD - 151)).toBeLessThanOrEqual(1);
     expect([radar.SCRATCH, radar.CHARGE, radar.SOFRAN]).toEqual([0, 0, 0]);
+  });
+
+  it('24分の流れはズレに数えない。再生倍率を変えても同じ', () => {
+    const r = randomLanes(3);
+    // 8分ごとに、beats 拍ずれた2打を置く
+    const chart = (bpm: number, beats: number) => {
+      const beat = 60_000 / bpm;
+      return build(beat / 2, 40, (_, t, put) => r.chord(2).forEach((l, k) => put(t + k * beat * beats, [l])));
+    };
+    const tags = (bpm: number, beats: number, rate = 1) =>
+      analyzeChart(chart(bpm, beats), [{ timeMs: 0, speed: bpm }], rate).tags;
+    expect(tags(146, 1 / 12)).toContain('delay'); // 48分 = 34ms
+    expect(tags(282, 1 / 12)).toContain('delay');
+    expect(tags(282, 1 / 6)).not.toContain('delay'); // 24分 = 35ms
+    expect(tags(220, 1 / 6, 1.25)).not.toContain('delay');
+  });
+
+  it('タグはどれも、ちょうど1つの分類に入る', () => {
+    expect(TRAIT_GROUPS.flatMap((g) => g.tags).sort()).toEqual([...TRAIT_TAGS].sort());
+  });
+
+  it('速い階段だけを坂とみなし、一部でも全体の7%あれば階段の派生として示す', () => {
+    const r = randomLanes(5);
+    const all = (ms: number) => analyzeChart(build(ms, 40, (i, t, put) => put(t, zigzag(i))), FLAT);
+    expect(all(50).slope).toBe(true);
+    expect(all(83.3)).toMatchObject({ slope: false, slopeShare: 0 });
+    expect(all(83.3).tags).toContain('stairs');
+    // 100ms の乱打の合間に、4秒ごとに seconds 秒の坂が入る
+    const partly = (slopeMs: number) =>
+      analyzeChart(
+        build(50, 40, (i, t, put) => {
+          if (t % 4000 < slopeMs) put(t, zigzag(i));
+          else if (i % 2 === 0) put(t, r.single());
+        }),
+        FLAT
+      );
+    const some = partly(400);
+    expect(some.slope).toBe(true);
+    expect(some.tags).toContain('stairs');
+    expect(some.tags).toContain('randa');
+    expect(partly(0).slope).toBe(false);
+    expect(traitLabel('stairs', some)).toBe('階段（坂）');
+    expect(traitLabel('randa', some)).toBe('乱打');
+  });
+
+  it('乱打に点在する短い縦連だけを微縦連とみなす', () => {
+    const r = randomLanes(9);
+    // 105ms の乱打に、everySteps 打ごとに、hits 打の縦連を sets 回続けて混ぜる
+    const mixed = (hits: number, sets: number, everySteps: number) => {
+      let lane = 1;
+      return analyzeChart(
+        build(105, 60, (i, t, put) => {
+          const at = i % everySteps;
+          if (at >= hits * sets) return put(t, r.single());
+          if (at % hits === 0) lane = (lane % 7) + 1;
+          put(t, [lane, ((lane + 2) % 7) + 1]);
+        }),
+        FLAT
+      );
+    };
+    const micro = mixed(2, 1, 24);
+    expect(micro.microJack).toBe(true);
+    expect(micro.tags.indexOf('jack')).toBeGreaterThan(micro.tags.indexOf('randa'));
+    expect(traitLabel('jack', micro)).toBe('縦連（微縦連）');
+    // 短い縦連でも、切れ目なく続く地帯が何度もあれば、ふつうの縦連
+    const zones = mixed(2, 6, 96);
+    expect(zones.microJack).toBe(false);
+    expect(zones.tags).toContain('jack');
+    // ふつうの縦連は、縦連のまま
+    const solid = analyzeChart(patterns()['縦連'].notes, FLAT);
+    expect(solid.tags).toContain('jack');
+    expect(solid.microJack).toBe(false);
+    expect(missingTraits(micro, ['jack'], false)).toEqual(['jack']);
+  });
+
+  it('100 を超えた分は4指標だけ縮める。上限は設けない', () => {
+    for (const axis of RADAR_AXES) {
+      const base = RADAR_REFERENCE[axis];
+      expect(radarValue(axis, 0)).toBe(0);
+      expect(radarValue(axis, base / 2)).toBe(50);
+      expect(radarValue(axis, base)).toBe(100);
+      const straight = axis === 'NOTES' || axis === 'PEAK';
+      if (straight) expect(radarValue(axis, base * 3)).toBe(300);
+      else expect(radarValue(axis, base * 3)).toBeLessThan(200);
+      expect(radarValue(axis, base * 100)).toBeGreaterThan(300);
+    }
   });
 
   it('SOFRAN は速度変化・スクロール変化・停止で増え、ノーツのない場所の変化は数えない', () => {
     const notes = build(200, 40, (i, t, put) => put(t, zigzag(i)));
     const value = (s: SpeedPoint[]) => analyzeChart(notes, [...FLAT, ...s]).radar.SOFRAN;
+    // 幅の小さい変化でも、影響するノーツが多ければタグが付く
+    const small = [10_000, 14_000, 18_000, 22_000].map((timeMs, i) => ({ timeMs, speed: FLAT[0].speed * (i % 2 ? 1 : 0.9) }));
+    expect(analyzeChart(notes, [...FLAT, ...small]).tags).toContain('sofran');
+    expect(analyzeChart(notes, FLAT).tags).not.toContain('sofran');
     expect(value([{ timeMs: 30_000, speed: 300 }])).toBeGreaterThan(40);
     expect(value([{ timeMs: 20_000, speed: 150, stopMs: 500 }])).toBeGreaterThan(0);
     expect(value([{ timeMs: 90_000, speed: 300 }])).toBe(0);
@@ -201,7 +301,7 @@ describe('傾向からの譜面生成', () => {
         let hits = 0;
         for (const seed of [1, 2, 3, 4]) {
           const r = configForTraits({ ...DEFAULT_GENERATOR_CONFIG, seed }, level, [tag]);
-          const ok = analyzeGenerated(generateChart(r.config)).tags.includes(tag);
+          const ok = missingTraits(analyzeGenerated(generateChart(r.config)), [tag], false).length === 0;
           expect(ok).toBe(r.missing.length === 0);
           if (ok) hits++;
         }
@@ -219,6 +319,24 @@ describe('傾向からの譜面生成', () => {
       const via = configForTraits(configForTraits(base, 8, [before]).config, 8, ['cn', 'stairs']);
       expect(generateChart(via.config).notes).toEqual(generateChart(direct.config).notes);
     }
+  });
+
+  it('坂を狙うと、どのレベルでも坂になり、密度はレベルに見合う', () => {
+    const amounts = ([1, 5, 8, 12, 16] as const).map((level) => {
+      const { config, missing } = configForTraits(DEFAULT_GENERATOR_CONFIG, level, ['stairs'], true);
+      expect(missing).toEqual([]);
+      const made = analyzeGenerated(generateChart(config));
+      expect(made.slope).toBe(true);
+      return made.radar.NOTES;
+    });
+    expect(amounts).toEqual([...amounts].sort((a, b) => a - b));
+    expect(amounts[0]).toBeLessThan(130);
+  });
+
+  it('坂を選んだあと「おまかせ」に戻すと、最初から選んだときと同じ譜面になる', () => {
+    const slope = configForTraits(DEFAULT_GENERATOR_CONFIG, 2, ['stairs'], true).config;
+    const notes = (c: GeneratorConfig) => generateChart(configForTraits(c, 8, ['stairs']).config).notes;
+    expect(notes(slope)).toEqual(notes(DEFAULT_GENERATOR_CONFIG));
   });
 
   it('作れない組み合わせは黙って通さず、足りない傾向を返す', () => {

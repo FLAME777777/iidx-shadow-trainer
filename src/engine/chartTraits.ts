@@ -5,7 +5,7 @@ import type { BpmSegment, ChartNote } from './types';
  * 生成設定・拍・小節には依存しないので、生成譜面にも外部の譜面にも同じ物差しを使える。
  * しきい値や基準量を変えたら TRAITS_VERSION を上げる。
  */
-export const TRAITS_VERSION = '1.5.0';
+export const TRAITS_VERSION = '1.11.0';
 
 /** 図では上から時計回りに並ぶ。IIDX のノーツレーダーと同じ配置 */
 export const RADAR_AXES = ['NOTES', 'PEAK', 'SCRATCH', 'SOFRAN', 'CHARGE', 'CHORD'] as const;
@@ -19,11 +19,23 @@ export type RadarValues = Record<RadarAxis, number>;
 export const RADAR_REFERENCE: RadarValues = {
   NOTES: 10.6, // 個/秒
   PEAK: 19, // 個/秒
-  CHORD: 4.5, // 同時押しの余分なノーツ数/秒（皿を含む）
-  CHARGE: 1.5, // 点/秒
-  SCRATCH: 1.45, // 枚/秒
-  SOFRAN: 0.8, // 点/秒
+  CHORD: 4.25, // 同時押しの余分なノーツ数/秒（皿を含む）
+  CHARGE: 1.4, // 点/秒
+  SCRATCH: 1.43, // 枚/秒
+  SOFRAN: 0.25, // 点/秒
 };
+
+/**
+ * 公式値は、この4指標だけ 100 を超えると刻みが細かくなる。値 = 100 + 係数 × ln(実測量 ÷ 基準量)。
+ * 公式は 200 で止まるが、こちらは上限を設けないので、止まらない対数を使う。
+ */
+const RADAR_OVER_100: Partial<RadarValues> = { SCRATCH: 80, CHORD: 80, CHARGE: 80, SOFRAN: 50 };
+
+export function radarValue(axis: RadarAxis, amount: number): number {
+  const ratio = amount / RADAR_REFERENCE[axis];
+  const over = RADAR_OVER_100[axis];
+  return Math.round(ratio > 1 && over !== undefined ? 100 + over * Math.log(ratio) : 100 * ratio);
+}
 
 export const TRAIT_TAGS = [
   'randa', 'stairs', 'trill', 'axis', 'delay', 'jack',
@@ -36,7 +48,7 @@ export const TRAIT_LABELS: Record<TraitTag, string> = {
   stairs: '階段',
   trill: 'トリル',
   axis: '軸',
-  delay: 'ディレイ',
+  delay: 'ディレイ・ズレ',
   jack: '縦連',
   chord: '同時押し',
   gachi: 'ガチ押し',
@@ -45,6 +57,28 @@ export const TRAIT_LABELS: Record<TraitTag, string> = {
   cn: 'CN',
   sofran: 'ソフラン',
 };
+
+/** 選択画面での並べ方。すべてのタグがどれか1つに入る */
+export const TRAIT_GROUPS: readonly { label: string; tags: readonly TraitTag[] }[] = [
+  { label: '配置', tags: ['stairs', 'trill', 'axis', 'jack'] },
+  { label: '押し方', tags: ['randa', 'chord', 'gachi'] },
+  { label: 'リズム・速度', tags: ['delay', 'sofran'] },
+  { label: '皿・CN', tags: ['scratch', 'rensara', 'cn'] },
+];
+
+/** 独立したタグにせず、元のタグの派生として名前で示すもの */
+export interface TraitVariants {
+  /** 階段が坂（高速の階段）か */
+  slope: boolean;
+  /** 縦連が微縦連（乱打の中に点在する短い縦連）か */
+  microJack: boolean;
+}
+
+export function traitLabel(tag: TraitTag, { slope, microJack }: Partial<TraitVariants> = {}): string {
+  if (tag === 'stairs' && slope) return `${TRAIT_LABELS.stairs}（坂）`;
+  if (tag === 'jack' && microJack) return `${TRAIT_LABELS.jack}（微縦連）`;
+  return TRAIT_LABELS[tag];
+}
 
 /** 譜面全体のうち、該当ノーツがこの割合以上ならタグを付ける。 */
 export const TAG_SHARE: Record<Exclude<TraitTag, 'sofran'>, number> = {
@@ -60,8 +94,9 @@ export const TAG_SHARE: Record<Exclude<TraitTag, 'sofran'>, number> = {
   rensara: 0.08,
   cn: 0.12,
 };
-/** ソフランのタグは、レーダーの SOFRAN とは別の「速度のずれ」で判定する */
+/** ソフランのタグは、「速度のずれ」かレーダーの SOFRAN のどちらかが届けば付ける */
 const SOFRAN_MIN_DEVIATION = 15;
+const SOFRAN_MIN_RADAR = 60;
 
 // 同時押しとガチ押しは「譜面の主体かどうか」を表すので、一部の区間だけ濃くても付けない
 const WHOLE_CHART_ONLY: ReadonlySet<TraitTag> = new Set(['chord', 'gachi']);
@@ -97,15 +132,30 @@ const RIGHT_HAND = 0b1110_0000; // 5〜7鍵
 const SLOW_STREAM_MAX_KEYS = 2.2;
 /** 速い打鍵がこの回数以上続く部分は「流れ」とみなし、同時押しに数えない */
 const FAST_RUN_STEPS = 4;
+/** 階段: 1つ飛ばし（1357 など）までを同じ流れとみなす */
+const STAIRS_MAX_MOVE = 2;
+/** 坂: この間隔以内で4打以上続く階段が、全体のこの割合以上 */
+export const SLOPE_GAP_MS = 60;
+const SLOPE_SHARE = 0.07;
+/** 微縦連: この間隔以内で同じ鍵盤が2〜3打だけ続く部分が、全体のこの割合以上 */
+const MICRO_JACK_GAP_MS = 125;
+const MICRO_JACK_MAX_HITS = 3;
+const MICRO_JACK_SHARE = 0.04;
+/** 連打が切れ目なく続き、合計がこの鍵数以上になる所は縦連地帯。2か所以上あれば縦連のタグを付ける */
+const JACK_ZONE_KEYS = 18;
+const JACK_ZONES_NEEDED = 2;
 const TRILL_GAP_MS = 150;
 const DELAY_GAP_MS = 40;
+/** 24分（1/6拍）は速い流れであってズレではない。BPM250 以上では 40ms 以内に入るので、拍の長さで見分ける */
+const BEAT_24TH = 1 / 6;
+const BEAT_24TH_TOLERANCE = 0.008;
 const RENSARA_GAP_MS = 180;
 const AXIS_MIN_MS = 140;
 const AXIS_MAX_MS = 420;
 const MIN_SECONDS = 10;
 const EPS = 1e-6;
 /** 速度変化のあと、読みに影響するとみなす時間 */
-const SOFRAN_EFFECT_MS = 4000;
+const SOFRAN_EFFECT_MS = 2500;
 const SOFRAN_MIN_STEP = 0.01;
 const MIN_STOP_MS = 45;
 
@@ -116,7 +166,7 @@ export interface SpeedPoint {
   stopMs?: number;
 }
 
-export interface ChartTraits {
+export interface ChartTraits extends TraitVariants {
   radar: RadarValues;
   /** 目盛りに直す前の実測量（単位は RADAR_REFERENCE を参照） */
   amounts: RadarValues;
@@ -124,6 +174,9 @@ export interface ChartTraits {
   tags: TraitTag[];
   /** 各タグに該当するノーツの割合（sofran のみ実測量/100） */
   shares: Record<TraitTag, number>;
+  /** 坂と、短い縦連（2〜3打）に該当するノーツの割合 */
+  slopeShare: number;
+  shortJackShare: number;
 }
 
 /** 同時に押す鍵盤のまとまり（皿は含まない）。mask は 1〜7 鍵のビット。 */
@@ -153,7 +206,7 @@ export function analyzeChart(
   const total = notes.length;
   const radar: RadarValues = { NOTES: 0, PEAK: 0, CHORD: 0, CHARGE: 0, SCRATCH: 0, SOFRAN: 0 };
   const shares = Object.fromEntries(TRAIT_TAGS.map((t) => [t, 0])) as Record<TraitTag, number>;
-  if (total === 0) return { radar, amounts: { ...radar }, tags: [], shares };
+  if (total === 0) return { radar, amounts: { ...radar }, tags: [], shares, slope: false, slopeShare: 0, microJack: false, shortJackShare: 0 };
 
   const times = notes.map((n) => n.t);
   const startMs = times[0];
@@ -188,7 +241,7 @@ export function analyzeChart(
     SCRATCH: scratchIdx.length / seconds,
     SOFRAN: sofranPoints(times, speeds, rate) / seconds,
   };
-  for (const axis of RADAR_AXES) radar[axis] = Math.round((100 * amounts[axis]) / RADAR_REFERENCE[axis]);
+  for (const axis of RADAR_AXES) radar[axis] = radarValue(axis, amounts[axis]);
 
   // --- 傾向 ---
   const marks = Object.fromEntries(
@@ -199,16 +252,32 @@ export function analyzeChart(
   };
   /** 条件が連続して成り立つ区間のうち、min 個以上のものへ印を付ける。 */
   const markRuns = (tag: TraitTag, min: number, ok: (i: number, runStart: number) => boolean) => {
+    eachRun(min, ok, (from, to) => markSteps(tag, from, to));
+  };
+  const eachRun = (
+    min: number,
+    ok: (i: number, runStart: number) => boolean,
+    found: (from: number, to: number) => void
+  ) => {
     let from = 0;
     for (let i = 1; i <= steps.length; i++) {
       if (i < steps.length && ok(i, from)) continue;
-      if (i - from >= min) markSteps(tag, from, i - 1);
+      if (i - from >= min) found(from, i - 1);
       // 区切りの1打は次の区間の先頭にもなる（折り返し階段など）
       const reuse = i < steps.length && i - from >= 2 && ok(i, i - 1);
       from = reuse ? i - 1 : i;
     }
   };
   const gap = (i: number) => steps[i].timeMs - steps[i - 1].timeMs;
+  // 直前の打鍵から、ズレとみなす短い間隔で来た打鍵
+  const isOffset = new Uint8Array(steps.length);
+  const tempo = speeds.filter((p) => p.speed > 0);
+  for (let i = 1, k = 0; i < steps.length; i++) {
+    if (gap(i) > DELAY_GAP_MS) continue;
+    while (k + 1 < tempo.length && tempo[k + 1].timeMs / rate <= steps[i - 1].timeMs + 0.01) k++;
+    const beats = tempo.length > 0 ? (gap(i) * rate * tempo[k].speed) / 60_000 : 0;
+    if (Math.abs(beats - BEAT_24TH) > BEAT_24TH_TOLERANCE) isOffset[i] = 1;
+  }
   const shareKey = (i: number) => (steps[i].mask & steps[i - 1].mask) !== 0;
 
   const pairKeys = (i: number) => {
@@ -227,21 +296,36 @@ export function analyzeChart(
   // 帯より速い厚い連打は乱打の側。同じ形の繰り返しだけは縦連として扱う
   const fastThick = new Uint8Array(total);
   for (let i = 1; i < steps.length; i++) {
-    if (gap(i) > FAST_GAP_MS + EPS || gap(i) <= DELAY_GAP_MS) continue;
+    if (gap(i) > FAST_GAP_MS + EPS || isOffset[i]) continue;
     if (pairKeys(i) < THICK_PAIR_KEYS || steps[i].mask === steps[i - 1].mask) continue;
     for (const n of [...steps[i - 1].notes, ...steps[i].notes]) fastThick[n] = 1;
   }
+  /** 1鍵ずつ同じ向きに進む動きか。何鍵先まで認めるかを maxMove で決める */
+  const isClimb = (i: number, direction: number, maxMove: number) => {
+    const a = steps[i - 1].notes;
+    const b = steps[i].notes;
+    const move = (notes[b[0]].l - notes[a[0]].l) * direction;
+    return a.length === 1 && b.length === 1 && move >= 1 && move <= maxMove;
+  };
+  const slopeSteps = new Uint8Array(steps.length);
   for (const direction of [1, -1]) {
-    markRuns('stairs', 4, (i) => {
-      const a = steps[i - 1].notes;
-      const b = steps[i].notes;
-      return (
-        gap(i) <= STREAM_GAP_MS + EPS &&
-        a.length === 1 &&
-        b.length === 1 &&
-        notes[b[0]].l - notes[a[0]].l === direction
-      );
-    });
+    markRuns('stairs', 4, (i) => gap(i) <= STREAM_GAP_MS + EPS && isClimb(i, direction, 1));
+    eachRun(
+      4,
+      (i) => gap(i) <= SLOPE_GAP_MS + EPS && isClimb(i, direction, STAIRS_MAX_MOVE),
+      (from, to) => slopeSteps.fill(1, from, to + 1)
+    );
+  }
+  const slopeShare = slopeSteps.reduce((a, b) => a + b, 0) / total;
+  const slope = slopeShare >= SLOPE_SHARE;
+  // 1つ飛ばしを含む階段は乱打などでもあるので、ほかの傾向から除くのは隣どうしの階段だけ
+  const strictStairs = marks.stairs.slice();
+  for (const direction of [1, -1]) {
+    markRuns(
+      'stairs',
+      4,
+      (i) => !isOffset[i] && gap(i) <= STREAM_GAP_MS + EPS && isClimb(i, direction, STAIRS_MAX_MOVE)
+    );
   }
   markRuns(
     'trill',
@@ -269,9 +353,9 @@ export function analyzeChart(
     from = Math.max(to, from + 1);
   }
   steps.forEach((s, i) => {
-    if (i === 0 || gap(i) > DELAY_GAP_MS || shareKey(i)) return;
+    if (!isOffset[i] || shareKey(i)) return;
     for (const n of [...steps[i - 1].notes, ...s.notes]) {
-      if (!marks.stairs[n] && !marks.trill[n]) marks.delay[n] = 1;
+      if (!strictStairs[n] && !marks.trill[n]) marks.delay[n] = 1;
     }
   });
   for (let lane = 1; lane <= 7; lane++) {
@@ -279,7 +363,7 @@ export function analyzeChart(
       if (!marks.gachi[n] && !fastThick[n]) marks.jack[n] = 1;
     });
     markAxis(byLane[lane], times, steps, stepTimes, (n) => {
-      if (!marks.stairs[n] && !marks.trill[n] && !marks.gachi[n]) marks.axis[n] = 1;
+      if (!strictStairs[n] && !marks.trill[n] && !marks.gachi[n]) marks.axis[n] = 1;
     });
   }
   // 拍頭に3鍵が混じる程度では乱打を途切れさせない。前後4打の平均で見る
@@ -291,13 +375,13 @@ export function analyzeChart(
     'randa',
     8,
     (i) =>
-      gap(i) > DELAY_GAP_MS &&
+      !isOffset[i] &&
       gap(i) <= STREAM_GAP_MS + EPS &&
       Math.max(averageKeys[i - 1], averageKeys[i]) <= SLOW_STREAM_MAX_KEYS
   );
-  markRuns('randa', FAST_RUN_STEPS, (i) => gap(i) > DELAY_GAP_MS && gap(i) <= FAST_GAP_MS + EPS);
+  markRuns('randa', FAST_RUN_STEPS, (i) => !isOffset[i] && gap(i) <= FAST_GAP_MS + EPS);
   for (let n = 0; n < total; n++) {
-    if (marks.jack[n] || marks.gachi[n] || marks.stairs[n] || marks.trill[n] || marks.delay[n]) {
+    if (marks.jack[n] || marks.gachi[n] || strictStairs[n] || marks.trill[n] || marks.delay[n]) {
       marks.randa[n] = 0;
     }
     if (notes[n].l === 0) marks.scratch[n] = 1;
@@ -323,7 +407,30 @@ export function analyzeChart(
   }
   const deviation = measureSpeedDeviation(times, speeds, rate, seconds);
   shares.sofran = deviation / 100;
-  if (deviation >= SOFRAN_MIN_DEVIATION) strength.set('sofran', deviation / SOFRAN_MIN_DEVIATION);
+  const sofran = Math.max(deviation / SOFRAN_MIN_DEVIATION, radar.SOFRAN / SOFRAN_MIN_RADAR);
+  if (sofran >= 1) strength.set('sofran', sofran);
+
+  if (slope) {
+    strength.set('stairs', Math.max(strength.get('stairs') ?? 0, slopeShare / SLOPE_SHARE));
+  }
+
+  // 微縦連は「乱打の中に短い縦連が点在する」譜面。しっかりした縦連があれば縦連のまま
+  const { shortKeys, zones } = shortJacks(
+    byLane.slice(1),
+    times,
+    // 厚い同時押しの連続では、同じ鍵が偶然重なる。縦連と同じく数えない
+    (n) => marks.gachi[n] === 0 && fastThick[n] === 0
+  );
+  const shortJackShare = shortKeys / total;
+  // 全体の割合では届かなくても、しっかりした縦連地帯が繰り返し出れば縦連とみなす
+  if (zones >= JACK_ZONES_NEEDED && !strength.has('jack')) strength.set('jack', 1);
+  const randa = strength.get('randa');
+  const microJack =
+    shortJackShare >= MICRO_JACK_SHARE &&
+    randa !== undefined &&
+    !strength.has('jack');
+  // 乱打に混ざる要素なので、並び順は乱打より後ろにする
+  if (microJack) strength.set('jack', Math.min(randa, shortJackShare / TAG_SHARE.jack));
 
   // ディレイが全体で条件に届く譜面は、乱打などの割合が高くてもディレイを先頭にする
   const leading = shares.delay >= TAG_SHARE.delay ? 'delay' : null;
@@ -332,7 +439,39 @@ export function analyzeChart(
       Number(b === leading) - Number(a === leading) ||
       strength.get(b)! - strength.get(a)! || TRAIT_TAGS.indexOf(a) - TRAIT_TAGS.indexOf(b)
   );
-  return { radar, amounts, tags, shares };
+  return { radar, amounts, tags, shares, slope, slopeShare, microJack, shortJackShare };
+}
+
+/** 2〜3打だけの連打に入る鍵数と、連打が切れ目なく続く「縦連地帯」の数。 */
+function shortJacks(
+  lanes: readonly (readonly number[])[],
+  times: readonly number[],
+  counts: (note: number) => boolean
+): { shortKeys: number; zones: number } {
+  const runs: { from: number; to: number; hits: number; counted: number }[] = [];
+  for (const lane of lanes) {
+    for (let i = 0, j = 0; i < lane.length; i = ++j) {
+      while (j + 1 < lane.length && times[lane[j + 1]] - times[lane[j]] <= MICRO_JACK_GAP_MS + EPS) j++;
+      if (j > i) {
+        const counted = lane.slice(i, j + 1).filter(counts).length;
+        runs.push({ from: times[lane[i]], to: times[lane[j]], hits: j - i + 1, counted });
+      }
+    }
+  }
+  runs.sort((a, b) => a.from - b.from);
+  let shortKeys = 0;
+  let zones = 0;
+  let end = -Infinity;
+  let keys = 0;
+  for (const run of runs) {
+    if (run.hits <= MICRO_JACK_MAX_HITS) shortKeys += run.counted;
+    if (run.from - end > MICRO_JACK_GAP_MS + EPS) keys = 0;
+    // 地帯の途中で初めて基準に届いたときだけ数える
+    if (keys < JACK_ZONE_KEYS && keys + run.hits >= JACK_ZONE_KEYS) zones++;
+    keys += run.hits;
+    end = Math.max(end, run.to);
+  }
+  return { shortKeys, zones };
 }
 
 /** 昇順配列で value 以上になる最初の位置。 */
@@ -395,7 +534,10 @@ function chargePoints(notes: readonly { t: number; end: number | null }[]): numb
   return points;
 }
 
-/** 速度変化・停止の直後に叩くノーツを数える。変化幅は小さくても効くので、4乗根で弱く重みを付ける。 */
+/**
+ * 速度変化・停止の直後に叩くノーツを数える。重みは変化の瞬間が最大で、2.5秒かけて 0 になる。
+ * 変化幅は小さくても効くので、4乗根で弱く効かせる。
+ */
 function sofranPoints(times: readonly number[], speeds: readonly SpeedPoint[], rate: number): number {
   const events: { t: number; weight: number }[] = [];
   let previous = 0;
@@ -415,7 +557,8 @@ function sofranPoints(times: readonly number[], speeds: readonly SpeedPoint[], r
     while (first < events.length && events[first].t + SOFRAN_EFFECT_MS <= t) first++;
     let strongest = 0;
     for (let i = first; i < events.length && events[i].t <= t + 1; i++) {
-      strongest = Math.max(strongest, events[i].weight);
+      const fade = 1 - Math.max(0, t - events[i].t) / SOFRAN_EFFECT_MS;
+      strongest = Math.max(strongest, events[i].weight * fade);
     }
     return sum + strongest;
   }, 0);

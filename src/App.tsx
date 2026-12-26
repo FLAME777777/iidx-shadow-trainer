@@ -220,6 +220,7 @@ export default function App() {
   const [selectedPresetId, setSelectedPresetId] = useState<string>('');
   /** 利用者が「鍛えたい」と選んだ傾向。実際に出た傾向は traits.tags */
   const [targetTags, setTargetTags] = useState<TraitTag[]>([]);
+  const [wantSlope, setWantSlope] = useState(false);
   const [settings, setSettings] = useState<PlaySettings>(() => loadPlaySettings());
   const [savedCharts, setSavedCharts] = useState<SavedChartItem[]>(() => loadSavedCharts());
   const runHistory = useRunHistory();
@@ -678,7 +679,7 @@ export default function App() {
 
     setPlayResult({
       outcome,
-      traitLabel: formatTags(analyzeGenerated(curChart, liveRateRef.current).tags),
+      traitLabel: formatTags(analyzeGenerated(curChart, liveRateRef.current)),
       levelLabel: meta.shortLabel,
       tableTag: meta.tableTag,
       bpm: curChart.config.bpm,
@@ -696,16 +697,25 @@ export default function App() {
 
   const rerollChart = () => {
     const seed = randomSeed();
-    setGenConfig((c) => reseedForTraits(c, targetTags, seed).config);
+    setGenConfig((c) => reseedForTraits(c, targetTags, seed, wantSlope).config);
   };
 
   const toggleTargetTag = (tag: TraitTag) => {
     const next = targetTags.includes(tag)
       ? targetTags.filter((t) => t !== tag)
       : [...targetTags, tag];
+    // 階段を選び直したら「おまかせ」に戻す
+    const slope = tag === 'stairs' ? false : wantSlope;
     setTargetTags(next);
+    setWantSlope(slope);
     setSelectedPresetId('');
-    if (next.length > 0) setGenConfig((c) => configForTraits(c, c.level, next).config);
+    if (next.length > 0) setGenConfig((c) => configForTraits(c, c.level, next, slope).config);
+  };
+
+  const changeSlope = (slope: boolean) => {
+    setWantSlope(slope);
+    setSelectedPresetId('');
+    setGenConfig((c) => configForTraits(c, c.level, targetTags, slope).config);
   };
 
   /** 再生を止める唯一の経路。音声の停止と記録の途中保存を必ず揃える。 */
@@ -1354,7 +1364,7 @@ export default function App() {
     const seed = randomSeed();
     setGenConfig((prev) =>
       targetTags.length > 0
-        ? configForTraits({ ...prev, seed }, level, targetTags).config
+        ? configForTraits({ ...prev, seed }, level, targetTags, wantSlope).config
         : { ...rescaleLevelKeepingEdits(prev, level, selectedPresetId || undefined), seed }
     );
   };
@@ -1490,7 +1500,7 @@ export default function App() {
   const handleSaveCurrentChart = () => {
     const meta = getLevelMeta(genConfig.level);
     const title =
-      saveTitle.trim() || `${meta.shortLabel}(${meta.tableTag}) ${formatTags(traits.tags)} BPM${genConfig.bpm}`;
+      saveTitle.trim() || `${meta.shortLabel}(${meta.tableTag}) ${formatTags(traits)} BPM${genConfig.bpm}`;
     const item: SavedChartItem = {
       id: `${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       title: title.slice(0, 60),
@@ -1511,7 +1521,7 @@ export default function App() {
   const handleCopyShareCode = async () => {
     const meta = getLevelMeta(genConfig.level);
     const title =
-      saveTitle.trim() || `${meta.shortLabel}(${meta.tableTag}) ${formatTags(traits.tags)} BPM${genConfig.bpm}`;
+      saveTitle.trim() || `${meta.shortLabel}(${meta.tableTag}) ${formatTags(traits)} BPM${genConfig.bpm}`;
     const code = encodeShareCode(genConfig, title, saveComment, {
       placement: settings.placement,
       placementSeed: settings.placementSeed,
@@ -1753,7 +1763,7 @@ export default function App() {
                 <div className="hud-label">
                   {currentLevelMeta.shortLabel} ({currentLevelMeta.tableTag})
                 </div>
-                <TraitTagList tags={traits.tags} />
+                <TraitTagList traits={traits} />
                 <div className="hud-label" style={{ marginTop: 6 }}>
                   MEASURE
                 </div>
@@ -1792,7 +1802,7 @@ export default function App() {
               <div className="theater-mini-row">
                 <span>
                   <strong>
-                    {currentLevelMeta.shortLabel} ({currentLevelMeta.tableTag}) / {formatTags(traits.tags)}
+                    {currentLevelMeta.shortLabel} ({currentLevelMeta.tableTag}) / {formatTags(traits)}
                   </strong>{' '}
                   — MEASURE{' '}
                   <span className="mono-accent">
@@ -1998,10 +2008,11 @@ export default function App() {
 
                 <TraitPicker
                   targets={targetTags}
-                  tags={traits.tags}
-                  radar={traits.radar}
+                  wantSlope={wantSlope}
+                  traits={traits}
                   maxTargets={MAX_TARGET_TAGS}
                   onToggle={toggleTargetTag}
+                  onSlopeChange={changeSlope}
                 />
 
                 <div className="info-hint" style={{ marginBottom: 6, color: '#cbd5e1' }}>

@@ -1,4 +1,4 @@
-import { analyzeChart, speedPointsFromBpm } from './chartTraits';
+import { SLOPE_GAP_MS, analyzeChart, speedPointsFromBpm } from './chartTraits';
 import type { ChartTraits, TraitTag } from './chartTraits';
 import { applyLevelScaling, generateChart } from './generator';
 import type { ChartData, DifficultyLevel, GeneratorConfig, MixableMode } from './types';
@@ -74,9 +74,48 @@ export function analyzeGenerated(chart: ChartData, rate = 1): ChartTraits {
   return analyzeChart(chart.notes, speedPointsFromBpm(chart.bpmTimeline), rate);
 }
 
-function missingTags(config: GeneratorConfig, targets: readonly TraitTag[]): TraitTag[] {
-  const { tags } = analyzeGenerated(generateChart(config));
-  return targets.filter((t) => !tags.includes(t));
+/**
+ * 狙いのうち、譜面に出ていない傾向。wantSlope なら、階段は坂になって初めて出たとみなす。
+ * 縦連を狙うときは、点在するだけの微縦連では足りない。
+ */
+export function missingTraits(
+  { tags, slope, microJack }: Pick<ChartTraits, 'tags' | 'slope' | 'microJack'>,
+  targets: readonly TraitTag[],
+  wantSlope: boolean
+): TraitTag[] {
+  return targets.filter(
+    (t) => !tags.includes(t) || (t === 'stairs' && wantSlope && !slope) || (t === 'jack' && microJack)
+  );
+}
+
+/** 階段が坂の間隔に収まる、分割と BPM の組。今の BPM で足りるならそのまま使う */
+const slopeStairs = (bpm: number) =>
+  ([32, 24] as const).map((stairsDivision) => ({
+    stairsDivision,
+    stairsRandomize: false,
+    bpm: Math.max(bpm, Math.ceil(240_000 / stairsDivision / SLOPE_GAP_MS)),
+  }));
+
+/** 1打あたりの鍵数。これより厚いと、1鍵ずつの坂が崩れる */
+const SLOPE_KEYS_PER_STEP = 1.1;
+
+/**
+ * 坂だけを狙うときの候補。階段は1打1鍵で埋まるので、レベル本来の密度に見合う速さを選ぶ。
+ * 最も遅い坂でも密度を超えるレベルでは、乱打の合間に坂を挟む。
+ */
+function slopeVariants({ bpm, density }: GeneratorConfig): Partial<GeneratorConfig>[] {
+  const pure = slopeStairs(bpm).map((v) => {
+    const stepsPerSecond = (v.bpm * v.stairsDivision) / 240;
+    return { stepsPerSecond, config: { ...v, density: Math.min(density, stepsPerSecond * SLOPE_KEYS_PER_STEP) } };
+  });
+  const fitting = pure.filter((v) => v.stepsPerSecond <= density).map((v) => v.config);
+  const mixed: Partial<GeneratorConfig> = {
+    ...slopeStairs(bpm)[1],
+    mode: 'mix',
+    mixModes: ['stairs', 'randa'],
+    mixBlockMeasures: 4,
+  };
+  return [...fitting, mixed];
 }
 
 /**
@@ -86,19 +125,19 @@ function missingTags(config: GeneratorConfig, targets: readonly TraitTag[]): Tra
 export function configForTraits(
   base: GeneratorConfig,
   level: DifficultyLevel,
-  targets: readonly TraitTag[]
+  targets: readonly TraitTag[],
+  wantSlope = false
 ): TraitGenerationResult {
+  const missingTags = (config: GeneratorConfig) =>
+    missingTraits(analyzeGenerated(generateChart(config)), targets, wantSlope);
   if (targets.length === 0) return { config: { ...base, level }, missing: [] };
   let best: TraitGenerationResult | null = null;
   const candidates = targets.length === 1 ? singleCandidates : mixedCandidates;
-  for (const candidate of candidates(base, level, targets)) {
+  for (const candidate of candidates(base, level, targets, wantSlope)) {
     // 長い譜面は先頭部分で試し、採用候補だけ全体で確かめる
     const long = !candidate.infinite && candidate.measures > MAX_TRIAL_MEASURES;
-    let missing = missingTags(
-      long ? { ...candidate, measures: MAX_TRIAL_MEASURES } : candidate,
-      targets
-    );
-    if (missing.length === 0 && long) missing = missingTags(candidate, targets);
+    let missing = missingTags(long ? { ...candidate, measures: MAX_TRIAL_MEASURES } : candidate);
+    if (missing.length === 0 && long) missing = missingTags(candidate);
     if (missing.length === 0) return { config: candidate, missing };
     if (!best || missing.length < best.missing.length) best = { config: candidate, missing };
   }
@@ -109,13 +148,14 @@ export function configForTraits(
 export function reseedForTraits(
   config: GeneratorConfig,
   targets: readonly TraitTag[],
-  seed: number
+  seed: number,
+  wantSlope = false
 ): TraitGenerationResult {
   const next = { ...config, seed };
-  const missing = missingTags(next, targets);
+  const missing = missingTraits(analyzeGenerated(generateChart(next)), targets, wantSlope);
   return missing.length === 0
     ? { config: next, missing }
-    : configForTraits(next, config.level, targets);
+    : configForTraits(next, config.level, targets, wantSlope);
 }
 
 function withDensity(config: GeneratorConfig, factor: number): GeneratorConfig {
@@ -128,12 +168,15 @@ function withDensity(config: GeneratorConfig, factor: number): GeneratorConfig {
 function* singleCandidates(
   base: GeneratorConfig,
   level: DifficultyLevel,
-  [target]: readonly TraitTag[]
+  [target]: readonly TraitTag[],
+  wantSlope: boolean
 ): Generator<GeneratorConfig> {
   const recipe = RECIPES[target];
   const scaled = { ...applyLevelScaling(base, level, recipe.presetId), ...recipe.patch };
+  const variants =
+    target === 'stairs' && wantSlope ? slopeVariants(scaled) : (recipe.variants ?? [{}]);
   for (const factor of DENSITY_FACTORS) {
-    for (const variant of recipe.variants ?? [{}]) {
+    for (const variant of variants) {
       yield withDensity({ ...scaled, ...variant }, factor);
     }
   }
@@ -142,7 +185,8 @@ function* singleCandidates(
 function* mixedCandidates(
   base: GeneratorConfig,
   level: DifficultyLevel,
-  targets: readonly TraitTag[]
+  targets: readonly TraitTag[],
+  wantSlope: boolean
 ): Generator<GeneratorConfig> {
   // 傾向ごとの細かい設定を順に重ね、最後に mix としてまとめる
   let merged = applyLevelScaling(base, level, 'all-mix');
@@ -164,6 +208,10 @@ function* mixedCandidates(
     cnRate: has('cn') ? 0.2 : 0.05,
   };
   for (const factor of DENSITY_FACTORS) {
+    if (has('stairs') && wantSlope) {
+      for (const variant of slopeStairs(mixed.bpm)) yield withDensity({ ...mixed, ...variant }, factor);
+      continue;
+    }
     yield withDensity(mixed, factor);
     if (has('stairs')) yield withDensity({ ...mixed, stairsDivision: 32 }, factor);
     if (has('gachi')) yield withDensity({ ...mixed, gachiDivision: 16, bpm: 125 }, factor);
