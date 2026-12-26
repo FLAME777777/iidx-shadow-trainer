@@ -225,8 +225,10 @@ describe('譜面の傾向とレーダー', () => {
     expect(micro.microJack).toBe(true);
     expect(micro.tags.indexOf('jack')).toBeGreaterThan(micro.tags.indexOf('randa'));
     expect(traitLabel('jack', micro)).toBe('縦連（微縦連）');
-    // 短い縦連でも、切れ目なく続く地帯が何度もあれば微縦連ではない
-    expect(mixed(2, 6, 96).microJack).toBe(false);
+    // 短い縦連でも、切れ目なく続く地帯が何度もあれば、ふつうの縦連
+    const zones = mixed(2, 6, 96);
+    expect(zones.microJack).toBe(false);
+    expect(zones.tags).toContain('jack');
     // ふつうの縦連は、縦連のまま
     const solid = analyzeChart(patterns()['縦連'].notes, FLAT);
     expect(solid.tags).toContain('jack');

@@ -5,7 +5,7 @@ import type { BpmSegment, ChartNote } from './types';
  * 生成設定・拍・小節には依存しないので、生成譜面にも外部の譜面にも同じ物差しを使える。
  * しきい値や基準量を変えたら TRAITS_VERSION を上げる。
  */
-export const TRAITS_VERSION = '1.10.0';
+export const TRAITS_VERSION = '1.11.0';
 
 /** 図では上から時計回りに並ぶ。IIDX のノーツレーダーと同じ配置 */
 export const RADAR_AXES = ['NOTES', 'PEAK', 'SCRATCH', 'SOFRAN', 'CHARGE', 'CHORD'] as const;
@@ -141,9 +141,9 @@ const SLOPE_SHARE = 0.07;
 const MICRO_JACK_GAP_MS = 125;
 const MICRO_JACK_MAX_HITS = 3;
 const MICRO_JACK_SHARE = 0.04;
-/** 連打が切れ目なく続き、合計がこの鍵数以上になる所は縦連地帯。2か所以上あれば微縦連とは呼ばない */
+/** 連打が切れ目なく続き、合計がこの鍵数以上になる所は縦連地帯。2か所以上あれば縦連のタグを付ける */
 const JACK_ZONE_KEYS = 18;
-const JACK_ZONES_MAX = 1;
+const JACK_ZONES_NEEDED = 2;
 const TRILL_GAP_MS = 150;
 const DELAY_GAP_MS = 40;
 /** 24分（1/6拍）は速い流れであってズレではない。BPM250 以上では 40ms 以内に入るので、拍の長さで見分ける */
@@ -422,10 +422,11 @@ export function analyzeChart(
     (n) => marks.gachi[n] === 0 && fastThick[n] === 0
   );
   const shortJackShare = shortKeys / total;
+  // 全体の割合では届かなくても、しっかりした縦連地帯が繰り返し出れば縦連とみなす
+  if (zones >= JACK_ZONES_NEEDED && !strength.has('jack')) strength.set('jack', 1);
   const randa = strength.get('randa');
   const microJack =
     shortJackShare >= MICRO_JACK_SHARE &&
-    zones <= JACK_ZONES_MAX &&
     randa !== undefined &&
     !strength.has('jack');
   // 乱打に混ざる要素なので、並び順は乱打より後ろにする
