@@ -14,7 +14,7 @@ import type { ChartNote, GeneratorConfig } from '../types';
 import { generateChart } from '../generator';
 import { createRng } from '../prng';
 import { DEFAULT_GENERATOR_CONFIG } from '../share';
-import { analyzeGenerated, configForTraits, reseedForTraits } from '../traitGenerator';
+import { analyzeGenerated, configForTraits, missingTraits, reseedForTraits } from '../traitGenerator';
 
 const FLAT: SpeedPoint[] = [{ timeMs: 0, speed: 150 }];
 type Put = (ms: number, lanes: number[], holdMs?: number) => void;
@@ -202,8 +202,36 @@ describe('譜面の傾向とレーダー', () => {
     expect(some.tags).toContain('stairs');
     expect(some.tags).toContain('randa');
     expect(partly(0).slope).toBe(false);
-    expect(traitLabel('stairs', true)).toBe('階段（坂）');
-    expect(traitLabel('randa', true)).toBe('乱打');
+    expect(traitLabel('stairs', some)).toBe('階段（坂）');
+    expect(traitLabel('randa', some)).toBe('乱打');
+  });
+
+  it('乱打に点在する短い縦連だけを微縦連とみなす', () => {
+    const r = randomLanes(9);
+    // 105ms の乱打に、everySteps 打ごとに、hits 打の縦連を sets 回続けて混ぜる
+    const mixed = (hits: number, sets: number, everySteps: number) => {
+      let lane = 1;
+      return analyzeChart(
+        build(105, 60, (i, t, put) => {
+          const at = i % everySteps;
+          if (at >= hits * sets) return put(t, r.single());
+          if (at % hits === 0) lane = (lane % 7) + 1;
+          put(t, [lane, ((lane + 2) % 7) + 1]);
+        }),
+        FLAT
+      );
+    };
+    const micro = mixed(2, 1, 24);
+    expect(micro.microJack).toBe(true);
+    expect(micro.tags.indexOf('jack')).toBeGreaterThan(micro.tags.indexOf('randa'));
+    expect(traitLabel('jack', micro)).toBe('縦連（微縦連）');
+    // 短い縦連でも、切れ目なく続く地帯が何度もあれば微縦連ではない
+    expect(mixed(2, 6, 96).microJack).toBe(false);
+    // ふつうの縦連は、縦連のまま
+    const solid = analyzeChart(patterns()['縦連'].notes, FLAT);
+    expect(solid.tags).toContain('jack');
+    expect(solid.microJack).toBe(false);
+    expect(missingTraits(micro, ['jack'], false)).toEqual(['jack']);
   });
 
   it('100 を超えた分は4指標だけ縮める。上限は設けない', () => {
@@ -271,7 +299,7 @@ describe('傾向からの譜面生成', () => {
         let hits = 0;
         for (const seed of [1, 2, 3, 4]) {
           const r = configForTraits({ ...DEFAULT_GENERATOR_CONFIG, seed }, level, [tag]);
-          const ok = analyzeGenerated(generateChart(r.config)).tags.includes(tag);
+          const ok = missingTraits(analyzeGenerated(generateChart(r.config)), [tag], false).length === 0;
           expect(ok).toBe(r.missing.length === 0);
           if (ok) hits++;
         }

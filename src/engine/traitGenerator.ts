@@ -74,13 +74,18 @@ export function analyzeGenerated(chart: ChartData, rate = 1): ChartTraits {
   return analyzeChart(chart.notes, speedPointsFromBpm(chart.bpmTimeline), rate);
 }
 
-/** 狙いのうち、譜面に出ていない傾向。wantSlope なら、階段は坂になって初めて出たとみなす */
+/**
+ * 狙いのうち、譜面に出ていない傾向。wantSlope なら、階段は坂になって初めて出たとみなす。
+ * 縦連を狙うときは、点在するだけの微縦連では足りない。
+ */
 export function missingTraits(
-  { tags, slope }: Pick<ChartTraits, 'tags' | 'slope'>,
+  { tags, slope, microJack }: Pick<ChartTraits, 'tags' | 'slope' | 'microJack'>,
   targets: readonly TraitTag[],
   wantSlope: boolean
 ): TraitTag[] {
-  return targets.filter((t) => !tags.includes(t) || (t === 'stairs' && wantSlope && !slope));
+  return targets.filter(
+    (t) => !tags.includes(t) || (t === 'stairs' && wantSlope && !slope) || (t === 'jack' && microJack)
+  );
 }
 
 /** 階段が坂の間隔に収まる、分割と BPM の組。今の BPM で足りるならそのまま使う */

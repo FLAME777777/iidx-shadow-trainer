@@ -8,22 +8,23 @@ import {
 import type { ChartTraits, RadarAxis, RadarValues, TraitTag } from '../engine/chartTraits';
 import { missingTraits } from '../engine/traitGenerator';
 
-type Tagged = Pick<ChartTraits, 'tags' | 'slope'>;
+type Tagged = Pick<ChartTraits, 'tags' | 'slope' | 'microJack'>;
 
 /** 曲名の下に並べる最大数。残りは title で読める。 */
 const MAX_SHOWN = 4;
 
-export function formatTags({ tags, slope }: Tagged, max = MAX_SHOWN): string {
-  return tags.slice(0, max).map((t) => traitLabel(t, slope)).join('・') || '目立つ傾向なし';
+export function formatTags(traits: Tagged, max = MAX_SHOWN): string {
+  return traits.tags.slice(0, max).map((t) => traitLabel(t, traits)).join('・') || '目立つ傾向なし';
 }
 
-export function TraitTagList({ traits: { tags, slope } }: { traits: Tagged }) {
+export function TraitTagList({ traits }: { traits: Tagged }) {
+  const { tags } = traits;
   if (tags.length === 0) return <span className="trait-none">目立つ傾向なし</span>;
   return (
-    <span className="trait-tags" title={tags.map((t) => traitLabel(t, slope)).join('・')}>
+    <span className="trait-tags" title={tags.map((t) => traitLabel(t, traits)).join('・')}>
       {tags.slice(0, MAX_SHOWN).map((t) => (
         <span key={t} className="trait-tag">
-          {traitLabel(t, slope)}
+          {traitLabel(t, traits)}
         </span>
       ))}
     </span>
@@ -156,7 +157,7 @@ export function TraitPicker({
         </div>
         {missing.length > 0 && (
           <div className="error-text" role="status">
-            「{missing.map((t) => traitLabel(t, wantSlope)).join('・')}」は、今のレベル・配置・倍率では十分に出ていません。
+            「{missing.map((t) => traitLabel(t, { slope: wantSlope })).join('・')}」は、今のレベル・配置・倍率では十分に出ていません。
           </div>
         )}
       </div>

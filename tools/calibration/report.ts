@@ -54,7 +54,7 @@ for (const file of files) {
       }
     }
     answers.delete(key);
-    const labels = t.tags.map((x) => traitLabel(x, t.slope)).join('・') || '（なし）';
+    const labels = t.tags.map((x) => traitLabel(x, t)).join('・') || '（なし）';
     main.push(`| ${[...row, labels, ...radar, answer].join(' | ')} |`);
     if (answer) matches.push(`| ${[key, answer, labels].join(' | ')} |`);
     detail.push(

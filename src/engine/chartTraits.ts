@@ -5,7 +5,7 @@ import type { BpmSegment, ChartNote } from './types';
  * 生成設定・拍・小節には依存しないので、生成譜面にも外部の譜面にも同じ物差しを使える。
  * しきい値や基準量を変えたら TRAITS_VERSION を上げる。
  */
-export const TRAITS_VERSION = '1.9.0';
+export const TRAITS_VERSION = '1.10.0';
 
 /** 図では上から時計回りに並ぶ。IIDX のノーツレーダーと同じ配置 */
 export const RADAR_AXES = ['NOTES', 'PEAK', 'SCRATCH', 'SOFRAN', 'CHARGE', 'CHORD'] as const;
@@ -66,9 +66,18 @@ export const TRAIT_GROUPS: readonly { label: string; tags: readonly TraitTag[] }
   { label: '皿・CN', tags: ['scratch', 'rensara', 'cn'] },
 ];
 
-/** 坂（高速の階段）は独立したタグにせず、階段の派生として名前で示す */
-export function traitLabel(tag: TraitTag, slope = false): string {
-  return tag === 'stairs' && slope ? `${TRAIT_LABELS.stairs}（坂）` : TRAIT_LABELS[tag];
+/** 独立したタグにせず、元のタグの派生として名前で示すもの */
+export interface TraitVariants {
+  /** 階段が坂（高速の階段）か */
+  slope: boolean;
+  /** 縦連が微縦連（乱打の中に点在する短い縦連）か */
+  microJack: boolean;
+}
+
+export function traitLabel(tag: TraitTag, { slope, microJack }: Partial<TraitVariants> = {}): string {
+  if (tag === 'stairs' && slope) return `${TRAIT_LABELS.stairs}（坂）`;
+  if (tag === 'jack' && microJack) return `${TRAIT_LABELS.jack}（微縦連）`;
+  return TRAIT_LABELS[tag];
 }
 
 /** 譜面全体のうち、該当ノーツがこの割合以上ならタグを付ける。 */
@@ -128,6 +137,13 @@ const STAIRS_MAX_MOVE = 2;
 /** 坂: この間隔以内で4打以上続く階段が、全体のこの割合以上 */
 export const SLOPE_GAP_MS = 60;
 const SLOPE_SHARE = 0.07;
+/** 微縦連: この間隔以内で同じ鍵盤が2〜3打だけ続く部分が、全体のこの割合以上 */
+const MICRO_JACK_GAP_MS = 125;
+const MICRO_JACK_MAX_HITS = 3;
+const MICRO_JACK_SHARE = 0.04;
+/** 連打が切れ目なく続き、合計がこの鍵数以上になる所は縦連地帯。2か所以上あれば微縦連とは呼ばない */
+const JACK_ZONE_KEYS = 18;
+const JACK_ZONES_MAX = 1;
 const TRILL_GAP_MS = 150;
 const DELAY_GAP_MS = 40;
 /** 24分（1/6拍）は速い流れであってズレではない。BPM250 以上では 40ms 以内に入るので、拍の長さで見分ける */
@@ -150,7 +166,7 @@ export interface SpeedPoint {
   stopMs?: number;
 }
 
-export interface ChartTraits {
+export interface ChartTraits extends TraitVariants {
   radar: RadarValues;
   /** 目盛りに直す前の実測量（単位は RADAR_REFERENCE を参照） */
   amounts: RadarValues;
@@ -158,9 +174,9 @@ export interface ChartTraits {
   tags: TraitTag[];
   /** 各タグに該当するノーツの割合（sofran のみ実測量/100） */
   shares: Record<TraitTag, number>;
-  /** 階段が坂（高速の階段）かどうかと、坂に該当するノーツの割合 */
-  slope: boolean;
+  /** 坂と、短い縦連（2〜3打）に該当するノーツの割合 */
   slopeShare: number;
+  shortJackShare: number;
 }
 
 /** 同時に押す鍵盤のまとまり（皿は含まない）。mask は 1〜7 鍵のビット。 */
@@ -190,7 +206,7 @@ export function analyzeChart(
   const total = notes.length;
   const radar: RadarValues = { NOTES: 0, PEAK: 0, CHORD: 0, CHARGE: 0, SCRATCH: 0, SOFRAN: 0 };
   const shares = Object.fromEntries(TRAIT_TAGS.map((t) => [t, 0])) as Record<TraitTag, number>;
-  if (total === 0) return { radar, amounts: { ...radar }, tags: [], shares, slope: false, slopeShare: 0 };
+  if (total === 0) return { radar, amounts: { ...radar }, tags: [], shares, slope: false, slopeShare: 0, microJack: false, shortJackShare: 0 };
 
   const times = notes.map((n) => n.t);
   const startMs = times[0];
@@ -398,6 +414,23 @@ export function analyzeChart(
     strength.set('stairs', Math.max(strength.get('stairs') ?? 0, slopeShare / SLOPE_SHARE));
   }
 
+  // 微縦連は「乱打の中に短い縦連が点在する」譜面。しっかりした縦連があれば縦連のまま
+  const { shortKeys, zones } = shortJacks(
+    byLane.slice(1),
+    times,
+    // 厚い同時押しの連続では、同じ鍵が偶然重なる。縦連と同じく数えない
+    (n) => marks.gachi[n] === 0 && fastThick[n] === 0
+  );
+  const shortJackShare = shortKeys / total;
+  const randa = strength.get('randa');
+  const microJack =
+    shortJackShare >= MICRO_JACK_SHARE &&
+    zones <= JACK_ZONES_MAX &&
+    randa !== undefined &&
+    !strength.has('jack');
+  // 乱打に混ざる要素なので、並び順は乱打より後ろにする
+  if (microJack) strength.set('jack', Math.min(randa, shortJackShare / TAG_SHARE.jack));
+
   // ディレイが全体で条件に届く譜面は、乱打などの割合が高くてもディレイを先頭にする
   const leading = shares.delay >= TAG_SHARE.delay ? 'delay' : null;
   const tags = [...strength.keys()].sort(
@@ -405,7 +438,39 @@ export function analyzeChart(
       Number(b === leading) - Number(a === leading) ||
       strength.get(b)! - strength.get(a)! || TRAIT_TAGS.indexOf(a) - TRAIT_TAGS.indexOf(b)
   );
-  return { radar, amounts, tags, shares, slope, slopeShare };
+  return { radar, amounts, tags, shares, slope, slopeShare, microJack, shortJackShare };
+}
+
+/** 2〜3打だけの連打に入る鍵数と、連打が切れ目なく続く「縦連地帯」の数。 */
+function shortJacks(
+  lanes: readonly (readonly number[])[],
+  times: readonly number[],
+  counts: (note: number) => boolean
+): { shortKeys: number; zones: number } {
+  const runs: { from: number; to: number; hits: number; counted: number }[] = [];
+  for (const lane of lanes) {
+    for (let i = 0, j = 0; i < lane.length; i = ++j) {
+      while (j + 1 < lane.length && times[lane[j + 1]] - times[lane[j]] <= MICRO_JACK_GAP_MS + EPS) j++;
+      if (j > i) {
+        const counted = lane.slice(i, j + 1).filter(counts).length;
+        runs.push({ from: times[lane[i]], to: times[lane[j]], hits: j - i + 1, counted });
+      }
+    }
+  }
+  runs.sort((a, b) => a.from - b.from);
+  let shortKeys = 0;
+  let zones = 0;
+  let end = -Infinity;
+  let keys = 0;
+  for (const run of runs) {
+    if (run.hits <= MICRO_JACK_MAX_HITS) shortKeys += run.counted;
+    if (run.from - end > MICRO_JACK_GAP_MS + EPS) keys = 0;
+    // 地帯の途中で初めて基準に届いたときだけ数える
+    if (keys < JACK_ZONE_KEYS && keys + run.hits >= JACK_ZONE_KEYS) zones++;
+    keys += run.hits;
+    end = Math.max(end, run.to);
+  }
+  return { shortKeys, zones };
 }
 
 /** 昇順配列で value 以上になる最初の位置。 */
