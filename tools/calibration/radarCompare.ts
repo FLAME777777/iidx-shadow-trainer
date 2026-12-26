@@ -1,9 +1,9 @@
 // レーダー6指標を公式値と照合する。譜面・公式値はリポジトリ外に置く。
-// 使い方: node tools/calibration/radarCompare.ts <照合用JSONのフォルダ> [--charts]
+// 使い方: node tools/calibration/radarCompare.ts <照合用JSONのフォルダ...> [--charts]
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ChartNote } from '../../src/engine/types.ts';
-import { RADAR_AXES, RADAR_REFERENCE, analyzeChart, type RadarValues } from '../../src/engine/chartTraits.ts';
+import { RADAR_AXES, RADAR_REFERENCE, analyzeChart, radarValue, type RadarValues } from '../../src/engine/chartTraits.ts';
 
 interface CalibrationChart {
   tag: string;
@@ -15,8 +15,10 @@ interface CalibrationChart {
   official: Record<string, number>;
 }
 
-const [root, ...flags] = process.argv.slice(2);
-if (!root) throw new Error('照合用JSONのフォルダを指定してください');
+const args = process.argv.slice(2);
+const flags = args.filter((a) => a.startsWith('--'));
+const roots = args.filter((a) => !a.startsWith('--'));
+if (roots.length === 0) throw new Error('照合用JSONのフォルダを指定してください');
 
 const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
@@ -43,10 +45,14 @@ const ranks = (xs: number[]) => {
   return out;
 };
 
-const rows = readdirSync(root)
-  .filter((f) => f.endsWith('.json'))
-  .map((f) => {
-    const chart: CalibrationChart = JSON.parse(readFileSync(join(root, f), 'utf8'));
+// 同じ譜面が複数のフォルダにあれば、先に指定した方を使う
+const files = new Map<string, string>();
+for (const root of roots) {
+  for (const f of readdirSync(root)) if (f.endsWith('.json') && !files.has(f)) files.set(f, join(root, f));
+}
+const rows = [...files.values()]
+  .map((path) => {
+    const chart: CalibrationChart = JSON.parse(readFileSync(path, 'utf8'));
     const notes = chart.notes.map(
       ([timeMs, l, holdMs], id) =>
         ({ id, l, timeMs, type: holdMs > 0 ? 1 : 0, endTimeMs: holdMs > 0 ? timeMs + holdMs : undefined }) as ChartNote
@@ -64,22 +70,22 @@ console.log(`${rows.length} 譜面 / ${new Set(rows.map((r) => r.chart.tag)).siz
 for (const axis of RADAR_AXES) {
   // 低すぎる値は比が暴れ、公式値は 200 で頭打ちになるので、どちらも計算から外す
   const used = rows.filter((r) => r.official[axis] >= 5 && r.official[axis] < 199.9 && r.amounts[axis] > 0);
+  // 100 を超えると刻みが変わる指標があるので、基準量は 100 以下の譜面だけで見積もる
   const refOf = (rs: typeof rows) => median(rs.map((r) => (100 * r.amounts[axis]) / r.official[axis]));
-  const errorWith = (ref: number, rs: typeof rows) =>
-    median(rs.map((r) => Math.abs((100 * r.amounts[axis]) / ref - r.official[axis])));
-  const songs = [...new Set(used.map((r) => r.chart.tag))].sort();
-  const [even, odd] = [0, 1].map((k) => used.filter((r) => songs.indexOf(r.chart.tag) % 2 === k));
-  const band = [[5, 50], [50, 100], [100, 200]].map(([lo, hi]) => {
-    const rs = used.filter((r) => r.official[axis] >= lo && r.official[axis] < hi);
-    return `${lo}-${hi}: ${refOf(rs).toFixed(2)}(${rs.length})`;
-  });
-  const xs = used.map((r) => r.amounts[axis]);
+  const errors = (rs: typeof rows) => {
+    const es = rs.map((r) => Math.abs(radarValue(axis, r.amounts[axis]) - r.official[axis])).sort((a, b) => a - b);
+    if (es.length === 0) return '—';
+    const mean = es.reduce((a, b) => a + b, 0) / es.length;
+    return `平均${mean.toFixed(1)} 中央${median(es).toFixed(1)} 90%${es[Math.floor(es.length * 0.9)].toFixed(1)}（${es.length}）`;
+  };
+  const low = used.filter((r) => r.official[axis] <= 100);
+  const high = used.filter((r) => r.official[axis] > 100);
+  const xs = used.map((r) => r.radar[axis]);
   const ys = used.map((r) => r.official[axis]);
   console.log(
     `\n[${axis}] n=${used.length} 相関=${correlation(xs, ys).toFixed(3)} 順位相関=${correlation(ranks(xs), ranks(ys)).toFixed(3)}`,
-    `\n  基準量の候補=${refOf(used).toFixed(2)}（現在 ${RADAR_REFERENCE[axis]}）  帯域ごと ${band.join('  ')}`,
-    `\n  ズレの中央値: 候補=${errorWith(refOf(used), used).toFixed(1)} 現在=${errorWith(RADAR_REFERENCE[axis], used).toFixed(1)}`,
-    `別の曲で検証=${errorWith(refOf(even), odd).toFixed(1)} / ${errorWith(refOf(odd), even).toFixed(1)}`,
+    `\n  基準量の候補=${refOf(low).toFixed(3)}（現在 ${RADAR_REFERENCE[axis]}）`,
+    `\n  ズレ: 100以下 ${errors(low)}  100超 ${errors(high)}`,
     `\n  公式0なのに実測あり=${rows.filter((r) => r.official[axis] === 0 && r.radar[axis] > 0).length} 公式ありで実測0=${rows.filter((r) => r.official[axis] > 0 && r.amounts[axis] === 0).length}`
   );
 }

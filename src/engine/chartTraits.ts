@@ -5,7 +5,7 @@ import type { BpmSegment, ChartNote } from './types';
  * 生成設定・拍・小節には依存しないので、生成譜面にも外部の譜面にも同じ物差しを使える。
  * しきい値や基準量を変えたら TRAITS_VERSION を上げる。
  */
-export const TRAITS_VERSION = '1.6.0';
+export const TRAITS_VERSION = '1.7.0';
 
 /** 図では上から時計回りに並ぶ。IIDX のノーツレーダーと同じ配置 */
 export const RADAR_AXES = ['NOTES', 'PEAK', 'SCRATCH', 'SOFRAN', 'CHARGE', 'CHORD'] as const;
@@ -19,11 +19,23 @@ export type RadarValues = Record<RadarAxis, number>;
 export const RADAR_REFERENCE: RadarValues = {
   NOTES: 10.6, // 個/秒
   PEAK: 19, // 個/秒
-  CHORD: 4.5, // 同時押しの余分なノーツ数/秒（皿を含む）
-  CHARGE: 1.5, // 点/秒
-  SCRATCH: 1.45, // 枚/秒
-  SOFRAN: 0.8, // 点/秒
+  CHORD: 4.25, // 同時押しの余分なノーツ数/秒（皿を含む）
+  CHARGE: 1.4, // 点/秒
+  SCRATCH: 1.43, // 枚/秒
+  SOFRAN: 0.25, // 点/秒
 };
+
+/**
+ * 公式値は、この4指標だけ 100 を超えると刻みが細かくなる。値 = 100 + 係数 × ln(実測量 ÷ 基準量)。
+ * 公式は 200 で止まるが、こちらは上限を設けないので、止まらない対数を使う。
+ */
+const RADAR_OVER_100: Partial<RadarValues> = { SCRATCH: 80, CHORD: 80, CHARGE: 80, SOFRAN: 50 };
+
+export function radarValue(axis: RadarAxis, amount: number): number {
+  const ratio = amount / RADAR_REFERENCE[axis];
+  const over = RADAR_OVER_100[axis];
+  return Math.round(ratio > 1 && over !== undefined ? 100 + over * Math.log(ratio) : 100 * ratio);
+}
 
 export const TRAIT_TAGS = [
   'randa', 'stairs', 'trill', 'axis', 'delay', 'jack',
@@ -108,7 +120,7 @@ const AXIS_MAX_MS = 420;
 const MIN_SECONDS = 10;
 const EPS = 1e-6;
 /** 速度変化のあと、読みに影響するとみなす時間 */
-const SOFRAN_EFFECT_MS = 4000;
+const SOFRAN_EFFECT_MS = 2500;
 const SOFRAN_MIN_STEP = 0.01;
 const MIN_STOP_MS = 45;
 
@@ -191,7 +203,7 @@ export function analyzeChart(
     SCRATCH: scratchIdx.length / seconds,
     SOFRAN: sofranPoints(times, speeds, rate) / seconds,
   };
-  for (const axis of RADAR_AXES) radar[axis] = Math.round((100 * amounts[axis]) / RADAR_REFERENCE[axis]);
+  for (const axis of RADAR_AXES) radar[axis] = radarValue(axis, amounts[axis]);
 
   // --- 傾向 ---
   const marks = Object.fromEntries(
@@ -408,7 +420,10 @@ function chargePoints(notes: readonly { t: number; end: number | null }[]): numb
   return points;
 }
 
-/** 速度変化・停止の直後に叩くノーツを数える。変化幅は小さくても効くので、4乗根で弱く重みを付ける。 */
+/**
+ * 速度変化・停止の直後に叩くノーツを数える。重みは変化の瞬間が最大で、2.5秒かけて 0 になる。
+ * 変化幅は小さくても効くので、4乗根で弱く効かせる。
+ */
 function sofranPoints(times: readonly number[], speeds: readonly SpeedPoint[], rate: number): number {
   const events: { t: number; weight: number }[] = [];
   let previous = 0;
@@ -428,7 +443,8 @@ function sofranPoints(times: readonly number[], speeds: readonly SpeedPoint[], r
     while (first < events.length && events[first].t + SOFRAN_EFFECT_MS <= t) first++;
     let strongest = 0;
     for (let i = first; i < events.length && events[i].t <= t + 1; i++) {
-      strongest = Math.max(strongest, events[i].weight);
+      const fade = 1 - Math.max(0, t - events[i].t) / SOFRAN_EFFECT_MS;
+      strongest = Math.max(strongest, events[i].weight * fade);
     }
     return sum + strongest;
   }, 0);

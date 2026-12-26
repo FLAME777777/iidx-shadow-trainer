@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { decodeBms, parseBms } from '../../../tools/calibration/bmsParser';
-import { RADAR_AXES, TRAIT_TAGS, analyzeChart } from '../chartTraits';
+import {
+  RADAR_AXES,
+  TRAIT_TAGS,
+  analyzeChart,
+  RADAR_REFERENCE,
+  radarValue,
+} from '../chartTraits';
 import type { SpeedPoint, TraitTag } from '../chartTraits';
 import { generateChart } from '../generator';
 import { createRng } from '../prng';
@@ -151,8 +157,21 @@ describe('譜面の傾向とレーダー', () => {
     // 毎秒 16 ノーツ・毎秒 8 組の2鍵同時押し（両端の数え方の差は1点以内）
     expect(Math.abs(radar.NOTES - 151)).toBeLessThanOrEqual(1);
     expect(radar.PEAK).toBe(84);
-    expect(Math.abs(radar.CHORD - 178)).toBeLessThanOrEqual(1);
+    expect(Math.abs(radar.CHORD - 151)).toBeLessThanOrEqual(1);
     expect([radar.SCRATCH, radar.CHARGE, radar.SOFRAN]).toEqual([0, 0, 0]);
+  });
+
+  it('100 を超えた分は4指標だけ縮める。上限は設けない', () => {
+    for (const axis of RADAR_AXES) {
+      const base = RADAR_REFERENCE[axis];
+      expect(radarValue(axis, 0)).toBe(0);
+      expect(radarValue(axis, base / 2)).toBe(50);
+      expect(radarValue(axis, base)).toBe(100);
+      const straight = axis === 'NOTES' || axis === 'PEAK';
+      if (straight) expect(radarValue(axis, base * 3)).toBe(300);
+      else expect(radarValue(axis, base * 3)).toBeLessThan(200);
+      expect(radarValue(axis, base * 100)).toBeGreaterThan(300);
+    }
   });
 
   it('SOFRAN は速度変化・スクロール変化・停止で増え、ノーツのない場所の変化は数えない', () => {
