@@ -5,7 +5,7 @@ import type { BpmSegment, ChartNote } from './types';
  * 生成設定・拍・小節には依存しないので、生成譜面にも外部の譜面にも同じ物差しを使える。
  * しきい値や基準量を変えたら TRAITS_VERSION を上げる。
  */
-export const TRAITS_VERSION = '1.7.0';
+export const TRAITS_VERSION = '1.8.0';
 
 /** 図では上から時計回りに並ぶ。IIDX のノーツレーダーと同じ配置 */
 export const RADAR_AXES = ['NOTES', 'PEAK', 'SCRATCH', 'SOFRAN', 'CHARGE', 'CHORD'] as const;
@@ -114,6 +114,9 @@ const FAST_RUN_STEPS = 4;
 const STAIRS_MAX_MOVE = 2;
 const TRILL_GAP_MS = 150;
 const DELAY_GAP_MS = 40;
+/** 24分（1/6拍）は速い流れであってズレではない。BPM250 以上では 40ms 以内に入るので、拍の長さで見分ける */
+const BEAT_24TH = 1 / 6;
+const BEAT_24TH_TOLERANCE = 0.008;
 const RENSARA_GAP_MS = 180;
 const AXIS_MIN_MS = 140;
 const AXIS_MAX_MS = 420;
@@ -224,6 +227,15 @@ export function analyzeChart(
     }
   };
   const gap = (i: number) => steps[i].timeMs - steps[i - 1].timeMs;
+  // 直前の打鍵から、ズレとみなす短い間隔で来た打鍵
+  const isOffset = new Uint8Array(steps.length);
+  const tempo = speeds.filter((p) => p.speed > 0);
+  for (let i = 1, k = 0; i < steps.length; i++) {
+    if (gap(i) > DELAY_GAP_MS) continue;
+    while (k + 1 < tempo.length && tempo[k + 1].timeMs / rate <= steps[i - 1].timeMs + 0.01) k++;
+    const beats = tempo.length > 0 ? (gap(i) * rate * tempo[k].speed) / 60_000 : 0;
+    if (Math.abs(beats - BEAT_24TH) > BEAT_24TH_TOLERANCE) isOffset[i] = 1;
+  }
   const shareKey = (i: number) => (steps[i].mask & steps[i - 1].mask) !== 0;
 
   const pairKeys = (i: number) => {
@@ -242,18 +254,18 @@ export function analyzeChart(
   // 帯より速い厚い連打は乱打の側。同じ形の繰り返しだけは縦連として扱う
   const fastThick = new Uint8Array(total);
   for (let i = 1; i < steps.length; i++) {
-    if (gap(i) > FAST_GAP_MS + EPS || gap(i) <= DELAY_GAP_MS) continue;
+    if (gap(i) > FAST_GAP_MS + EPS || isOffset[i]) continue;
     if (pairKeys(i) < THICK_PAIR_KEYS || steps[i].mask === steps[i - 1].mask) continue;
     for (const n of [...steps[i - 1].notes, ...steps[i].notes]) fastThick[n] = 1;
   }
-  const markStairs = (minGapMs: number, maxMove: number) => {
+  const markStairs = (allowOffset: boolean, maxMove: number) => {
     for (const direction of [1, -1]) {
       markRuns('stairs', 4, (i) => {
         const a = steps[i - 1].notes;
         const b = steps[i].notes;
         const move = (notes[b[0]].l - notes[a[0]].l) * direction;
         return (
-          gap(i) > minGapMs &&
+          (allowOffset || !isOffset[i]) &&
           gap(i) <= STREAM_GAP_MS + EPS &&
           a.length === 1 &&
           b.length === 1 &&
@@ -263,10 +275,10 @@ export function analyzeChart(
       });
     }
   };
-  markStairs(0, 1);
+  markStairs(true, 1);
   // 1つ飛ばしを含む階段は乱打などでもあるので、ほかの傾向から除くのは隣どうしの階段だけ
   const strictStairs = marks.stairs.slice();
-  markStairs(DELAY_GAP_MS, STAIRS_MAX_MOVE);
+  markStairs(false, STAIRS_MAX_MOVE);
   markRuns(
     'trill',
     6,
@@ -293,7 +305,7 @@ export function analyzeChart(
     from = Math.max(to, from + 1);
   }
   steps.forEach((s, i) => {
-    if (i === 0 || gap(i) > DELAY_GAP_MS || shareKey(i)) return;
+    if (!isOffset[i] || shareKey(i)) return;
     for (const n of [...steps[i - 1].notes, ...s.notes]) {
       if (!strictStairs[n] && !marks.trill[n]) marks.delay[n] = 1;
     }
@@ -315,11 +327,11 @@ export function analyzeChart(
     'randa',
     8,
     (i) =>
-      gap(i) > DELAY_GAP_MS &&
+      !isOffset[i] &&
       gap(i) <= STREAM_GAP_MS + EPS &&
       Math.max(averageKeys[i - 1], averageKeys[i]) <= SLOW_STREAM_MAX_KEYS
   );
-  markRuns('randa', FAST_RUN_STEPS, (i) => gap(i) > DELAY_GAP_MS && gap(i) <= FAST_GAP_MS + EPS);
+  markRuns('randa', FAST_RUN_STEPS, (i) => !isOffset[i] && gap(i) <= FAST_GAP_MS + EPS);
   for (let n = 0; n < total; n++) {
     if (marks.jack[n] || marks.gachi[n] || strictStairs[n] || marks.trill[n] || marks.delay[n]) {
       marks.randa[n] = 0;

@@ -161,6 +161,21 @@ describe('譜面の傾向とレーダー', () => {
     expect([radar.SCRATCH, radar.CHARGE, radar.SOFRAN]).toEqual([0, 0, 0]);
   });
 
+  it('24分の流れはズレに数えない。再生倍率を変えても同じ', () => {
+    const r = randomLanes(3);
+    // 8分ごとに、beats 拍ずれた2打を置く
+    const chart = (bpm: number, beats: number) => {
+      const beat = 60_000 / bpm;
+      return build(beat / 2, 40, (_, t, put) => r.chord(2).forEach((l, k) => put(t + k * beat * beats, [l])));
+    };
+    const tags = (bpm: number, beats: number, rate = 1) =>
+      analyzeChart(chart(bpm, beats), [{ timeMs: 0, speed: bpm }], rate).tags;
+    expect(tags(146, 1 / 12)).toContain('delay'); // 48分 = 34ms
+    expect(tags(282, 1 / 12)).toContain('delay');
+    expect(tags(282, 1 / 6)).not.toContain('delay'); // 24分 = 35ms
+    expect(tags(220, 1 / 6, 1.25)).not.toContain('delay');
+  });
+
   it('100 を超えた分は4指標だけ縮める。上限は設けない', () => {
     for (const axis of RADAR_AXES) {
       const base = RADAR_REFERENCE[axis];
