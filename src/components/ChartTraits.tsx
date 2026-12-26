@@ -1,25 +1,29 @@
 import {
   RADAR_AXES,
   RADAR_REFERENCE,
+  TRAIT_GROUPS,
   TRAIT_LABELS,
-  TRAIT_TAGS,
+  traitLabel,
 } from '../engine/chartTraits';
-import type { RadarAxis, RadarValues, TraitTag } from '../engine/chartTraits';
+import type { ChartTraits, RadarAxis, RadarValues, TraitTag } from '../engine/chartTraits';
+import { missingTraits } from '../engine/traitGenerator';
+
+type Tagged = Pick<ChartTraits, 'tags' | 'slope'>;
 
 /** 曲名の下に並べる最大数。残りは title で読める。 */
 const MAX_SHOWN = 4;
 
-export function formatTags(tags: readonly TraitTag[], max = MAX_SHOWN): string {
-  return tags.slice(0, max).map((t) => TRAIT_LABELS[t]).join('・') || '目立つ傾向なし';
+export function formatTags({ tags, slope }: Tagged, max = MAX_SHOWN): string {
+  return tags.slice(0, max).map((t) => traitLabel(t, slope)).join('・') || '目立つ傾向なし';
 }
 
-export function TraitTagList({ tags }: { tags: readonly TraitTag[] }) {
+export function TraitTagList({ traits: { tags, slope } }: { traits: Tagged }) {
   if (tags.length === 0) return <span className="trait-none">目立つ傾向なし</span>;
   return (
-    <span className="trait-tags" title={tags.map((t) => TRAIT_LABELS[t]).join('・')}>
+    <span className="trait-tags" title={tags.map((t) => traitLabel(t, slope)).join('・')}>
       {tags.slice(0, MAX_SHOWN).map((t) => (
         <span key={t} className="trait-tag">
-          {TRAIT_LABELS[t]}
+          {traitLabel(t, slope)}
         </span>
       ))}
     </span>
@@ -87,46 +91,76 @@ export function NotesRadar({ radar }: { radar: RadarValues }) {
 
 interface TraitPickerProps {
   targets: readonly TraitTag[];
-  tags: readonly TraitTag[];
-  radar: RadarValues;
+  /** 階段を坂に絞るか。階段を選んでいるときだけ意味を持つ */
+  wantSlope: boolean;
+  traits: ChartTraits;
   maxTargets: number;
   onToggle: (tag: TraitTag) => void;
+  onSlopeChange: (slope: boolean) => void;
 }
 
-export function TraitPicker({ targets, tags, radar, maxTargets, onToggle }: TraitPickerProps) {
-  const missing = targets.filter((t) => !tags.includes(t));
+export function TraitPicker({
+  targets,
+  wantSlope,
+  traits,
+  maxTargets,
+  onToggle,
+  onSlopeChange,
+}: TraitPickerProps) {
+  const missing = missingTraits(traits, targets, wantSlope);
   return (
     <div className="trait-picker">
       <div>
         <div className="trait-picker-title">
           鍛えたい傾向 <span className="panel-sub">（{maxTargets}つまで組み合わせ可）</span>
         </div>
-        <div className="mode-pills">
-          {TRAIT_TAGS.map((t) => {
-            const active = targets.includes(t);
-            return (
-              <button
-                key={t}
-                className={`pill ${active ? 'active' : ''}`}
-                aria-pressed={active}
-                disabled={!active && targets.length >= maxTargets}
-                onClick={() => onToggle(t)}
-              >
-                {TRAIT_LABELS[t]}
-              </button>
-            );
-          })}
-        </div>
+        {TRAIT_GROUPS.map((group) => (
+          <div key={group.label} className="trait-group" role="group" aria-label={group.label}>
+            <span className="trait-group-label">{group.label}</span>
+            <div className="mode-pills">
+              {group.tags.map((t) => {
+                const active = targets.includes(t);
+                return (
+                  <button
+                    key={t}
+                    className={`pill ${active ? 'active' : ''}`}
+                    aria-pressed={active}
+                    disabled={!active && targets.length >= maxTargets}
+                    onClick={() => onToggle(t)}
+                  >
+                    {TRAIT_LABELS[t]}
+                  </button>
+                );
+              })}
+              {group.tags.includes('stairs') && targets.includes('stairs') && (
+                <span className="trait-variant" role="group" aria-label="階段の種類">
+                  <span className="panel-sub">階段の種類:</span>
+                  {[false, true].map((slope) => (
+                    <button
+                      key={String(slope)}
+                      className={`pill ${wantSlope === slope ? 'active' : ''}`}
+                      aria-pressed={wantSlope === slope}
+                      title={slope ? '高速の階段。密度が高いので、低いレベルでは作れないことがあります' : undefined}
+                      onClick={() => onSlopeChange(slope)}
+                    >
+                      {slope ? '坂' : 'おまかせ'}
+                    </button>
+                  ))}
+                </span>
+              )}
+            </div>
+          </div>
+        ))}
         <div className="trait-result">
-          <span className="panel-sub">この譜面の傾向:</span> <TraitTagList tags={tags} />
+          <span className="panel-sub">この譜面の傾向:</span> <TraitTagList traits={traits} />
         </div>
         {missing.length > 0 && (
           <div className="error-text" role="status">
-            「{missing.map((t) => TRAIT_LABELS[t]).join('・')}」は、今のレベル・配置・倍率では十分に出ていません。
+            「{missing.map((t) => traitLabel(t, wantSlope)).join('・')}」は、今のレベル・配置・倍率では十分に出ていません。
           </div>
         )}
       </div>
-      <NotesRadar radar={radar} />
+      <NotesRadar radar={traits.radar} />
     </div>
   );
 }

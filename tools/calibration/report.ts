@@ -2,7 +2,7 @@
 // 出力先がすでにあれば、記入欄の内容を引き継ぐ。
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
-import { RADAR_AXES, TRAIT_LABELS, TRAIT_TAGS, analyzeChart } from '../../src/engine/chartTraits.ts';
+import { RADAR_AXES, TRAIT_LABELS, TRAIT_TAGS, analyzeChart, traitLabel } from '../../src/engine/chartTraits.ts';
 import { decodeBms, parseBms } from './bmsParser.ts';
 
 const [root, output] = process.argv.slice(2);
@@ -54,7 +54,7 @@ for (const file of files) {
       }
     }
     answers.delete(key);
-    const labels = t.tags.map((x) => TRAIT_LABELS[x]).join('・') || '（なし）';
+    const labels = t.tags.map((x) => traitLabel(x, t.slope)).join('・') || '（なし）';
     main.push(`| ${[...row, labels, ...radar, answer].join(' | ')} |`);
     if (answer) matches.push(`| ${[key, answer, labels].join(' | ')} |`);
     detail.push(

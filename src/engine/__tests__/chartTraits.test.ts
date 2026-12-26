@@ -2,17 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { decodeBms, parseBms } from '../../../tools/calibration/bmsParser';
 import {
   RADAR_AXES,
+  TRAIT_GROUPS,
   TRAIT_TAGS,
   analyzeChart,
   RADAR_REFERENCE,
   radarValue,
+  traitLabel,
 } from '../chartTraits';
 import type { SpeedPoint, TraitTag } from '../chartTraits';
+import type { ChartNote, GeneratorConfig } from '../types';
 import { generateChart } from '../generator';
 import { createRng } from '../prng';
 import { DEFAULT_GENERATOR_CONFIG } from '../share';
 import { analyzeGenerated, configForTraits, reseedForTraits } from '../traitGenerator';
-import type { ChartNote } from '../types';
 
 const FLAT: SpeedPoint[] = [{ timeMs: 0, speed: 150 }];
 type Put = (ms: number, lanes: number[], holdMs?: number) => void;
@@ -176,6 +178,34 @@ describe('譜面の傾向とレーダー', () => {
     expect(tags(220, 1 / 6, 1.25)).not.toContain('delay');
   });
 
+  it('タグはどれも、ちょうど1つの分類に入る', () => {
+    expect(TRAIT_GROUPS.flatMap((g) => g.tags).sort()).toEqual([...TRAIT_TAGS].sort());
+  });
+
+  it('速い階段だけを坂とみなし、一部でも全体の7%あれば階段の派生として示す', () => {
+    const r = randomLanes(5);
+    const all = (ms: number) => analyzeChart(build(ms, 40, (i, t, put) => put(t, zigzag(i))), FLAT);
+    expect(all(50).slope).toBe(true);
+    expect(all(83.3)).toMatchObject({ slope: false, slopeShare: 0 });
+    expect(all(83.3).tags).toContain('stairs');
+    // 100ms の乱打の合間に、4秒ごとに seconds 秒の坂が入る
+    const partly = (slopeMs: number) =>
+      analyzeChart(
+        build(50, 40, (i, t, put) => {
+          if (t % 4000 < slopeMs) put(t, zigzag(i));
+          else if (i % 2 === 0) put(t, r.single());
+        }),
+        FLAT
+      );
+    const some = partly(400);
+    expect(some.slope).toBe(true);
+    expect(some.tags).toContain('stairs');
+    expect(some.tags).toContain('randa');
+    expect(partly(0).slope).toBe(false);
+    expect(traitLabel('stairs', true)).toBe('階段（坂）');
+    expect(traitLabel('randa', true)).toBe('乱打');
+  });
+
   it('100 を超えた分は4指標だけ縮める。上限は設けない', () => {
     for (const axis of RADAR_AXES) {
       const base = RADAR_REFERENCE[axis];
@@ -259,6 +289,24 @@ describe('傾向からの譜面生成', () => {
       const via = configForTraits(configForTraits(base, 8, [before]).config, 8, ['cn', 'stairs']);
       expect(generateChart(via.config).notes).toEqual(generateChart(direct.config).notes);
     }
+  });
+
+  it('坂を狙うと、どのレベルでも坂になり、密度はレベルに見合う', () => {
+    const amounts = ([1, 5, 8, 12, 16] as const).map((level) => {
+      const { config, missing } = configForTraits(DEFAULT_GENERATOR_CONFIG, level, ['stairs'], true);
+      expect(missing).toEqual([]);
+      const made = analyzeGenerated(generateChart(config));
+      expect(made.slope).toBe(true);
+      return made.radar.NOTES;
+    });
+    expect(amounts).toEqual([...amounts].sort((a, b) => a - b));
+    expect(amounts[0]).toBeLessThan(130);
+  });
+
+  it('坂を選んだあと「おまかせ」に戻すと、最初から選んだときと同じ譜面になる', () => {
+    const slope = configForTraits(DEFAULT_GENERATOR_CONFIG, 2, ['stairs'], true).config;
+    const notes = (c: GeneratorConfig) => generateChart(configForTraits(c, 8, ['stairs']).config).notes;
+    expect(notes(slope)).toEqual(notes(DEFAULT_GENERATOR_CONFIG));
   });
 
   it('作れない組み合わせは黙って通さず、足りない傾向を返す', () => {

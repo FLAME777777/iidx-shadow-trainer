@@ -505,6 +505,6 @@ export function HomeView({
 
 /** 選曲用のタグは、配置・倍率に左右されない正規配置・1.00倍で求める。 */
 function SavedChartTags({ config }: { config: GeneratorConfig }) {
-  const tags = useMemo(() => analyzeGenerated(generateChart(config)).tags, [config]);
-  return <TraitTagList tags={tags} />;
+  const traits = useMemo(() => analyzeGenerated(generateChart(config)), [config]);
+  return <TraitTagList traits={traits} />;
 }

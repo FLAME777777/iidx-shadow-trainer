@@ -5,7 +5,7 @@ import type { BpmSegment, ChartNote } from './types';
  * 生成設定・拍・小節には依存しないので、生成譜面にも外部の譜面にも同じ物差しを使える。
  * しきい値や基準量を変えたら TRAITS_VERSION を上げる。
  */
-export const TRAITS_VERSION = '1.8.0';
+export const TRAITS_VERSION = '1.9.0';
 
 /** 図では上から時計回りに並ぶ。IIDX のノーツレーダーと同じ配置 */
 export const RADAR_AXES = ['NOTES', 'PEAK', 'SCRATCH', 'SOFRAN', 'CHARGE', 'CHORD'] as const;
@@ -48,7 +48,7 @@ export const TRAIT_LABELS: Record<TraitTag, string> = {
   stairs: '階段',
   trill: 'トリル',
   axis: '軸',
-  delay: 'ディレイ',
+  delay: 'ディレイ・ズレ',
   jack: '縦連',
   chord: '同時押し',
   gachi: 'ガチ押し',
@@ -57,6 +57,19 @@ export const TRAIT_LABELS: Record<TraitTag, string> = {
   cn: 'CN',
   sofran: 'ソフラン',
 };
+
+/** 選択画面での並べ方。すべてのタグがどれか1つに入る */
+export const TRAIT_GROUPS: readonly { label: string; tags: readonly TraitTag[] }[] = [
+  { label: '配置', tags: ['stairs', 'trill', 'axis', 'jack'] },
+  { label: '押し方', tags: ['randa', 'chord', 'gachi'] },
+  { label: 'リズム・速度', tags: ['delay', 'sofran'] },
+  { label: '皿・CN', tags: ['scratch', 'rensara', 'cn'] },
+];
+
+/** 坂（高速の階段）は独立したタグにせず、階段の派生として名前で示す */
+export function traitLabel(tag: TraitTag, slope = false): string {
+  return tag === 'stairs' && slope ? `${TRAIT_LABELS.stairs}（坂）` : TRAIT_LABELS[tag];
+}
 
 /** 譜面全体のうち、該当ノーツがこの割合以上ならタグを付ける。 */
 export const TAG_SHARE: Record<Exclude<TraitTag, 'sofran'>, number> = {
@@ -112,6 +125,9 @@ const SLOW_STREAM_MAX_KEYS = 2.2;
 const FAST_RUN_STEPS = 4;
 /** 階段: 1つ飛ばし（1357 など）までを同じ流れとみなす */
 const STAIRS_MAX_MOVE = 2;
+/** 坂: この間隔以内で4打以上続く階段が、全体のこの割合以上 */
+export const SLOPE_GAP_MS = 60;
+const SLOPE_SHARE = 0.07;
 const TRILL_GAP_MS = 150;
 const DELAY_GAP_MS = 40;
 /** 24分（1/6拍）は速い流れであってズレではない。BPM250 以上では 40ms 以内に入るので、拍の長さで見分ける */
@@ -142,6 +158,9 @@ export interface ChartTraits {
   tags: TraitTag[];
   /** 各タグに該当するノーツの割合（sofran のみ実測量/100） */
   shares: Record<TraitTag, number>;
+  /** 階段が坂（高速の階段）かどうかと、坂に該当するノーツの割合 */
+  slope: boolean;
+  slopeShare: number;
 }
 
 /** 同時に押す鍵盤のまとまり（皿は含まない）。mask は 1〜7 鍵のビット。 */
@@ -171,7 +190,7 @@ export function analyzeChart(
   const total = notes.length;
   const radar: RadarValues = { NOTES: 0, PEAK: 0, CHORD: 0, CHARGE: 0, SCRATCH: 0, SOFRAN: 0 };
   const shares = Object.fromEntries(TRAIT_TAGS.map((t) => [t, 0])) as Record<TraitTag, number>;
-  if (total === 0) return { radar, amounts: { ...radar }, tags: [], shares };
+  if (total === 0) return { radar, amounts: { ...radar }, tags: [], shares, slope: false, slopeShare: 0 };
 
   const times = notes.map((n) => n.t);
   const startMs = times[0];
@@ -217,10 +236,17 @@ export function analyzeChart(
   };
   /** 条件が連続して成り立つ区間のうち、min 個以上のものへ印を付ける。 */
   const markRuns = (tag: TraitTag, min: number, ok: (i: number, runStart: number) => boolean) => {
+    eachRun(min, ok, (from, to) => markSteps(tag, from, to));
+  };
+  const eachRun = (
+    min: number,
+    ok: (i: number, runStart: number) => boolean,
+    found: (from: number, to: number) => void
+  ) => {
     let from = 0;
     for (let i = 1; i <= steps.length; i++) {
       if (i < steps.length && ok(i, from)) continue;
-      if (i - from >= min) markSteps(tag, from, i - 1);
+      if (i - from >= min) found(from, i - 1);
       // 区切りの1打は次の区間の先頭にもなる（折り返し階段など）
       const reuse = i < steps.length && i - from >= 2 && ok(i, i - 1);
       from = reuse ? i - 1 : i;
@@ -258,27 +284,33 @@ export function analyzeChart(
     if (pairKeys(i) < THICK_PAIR_KEYS || steps[i].mask === steps[i - 1].mask) continue;
     for (const n of [...steps[i - 1].notes, ...steps[i].notes]) fastThick[n] = 1;
   }
-  const markStairs = (allowOffset: boolean, maxMove: number) => {
-    for (const direction of [1, -1]) {
-      markRuns('stairs', 4, (i) => {
-        const a = steps[i - 1].notes;
-        const b = steps[i].notes;
-        const move = (notes[b[0]].l - notes[a[0]].l) * direction;
-        return (
-          (allowOffset || !isOffset[i]) &&
-          gap(i) <= STREAM_GAP_MS + EPS &&
-          a.length === 1 &&
-          b.length === 1 &&
-          move >= 1 &&
-          move <= maxMove
-        );
-      });
-    }
+  /** 1鍵ずつ同じ向きに進む動きか。何鍵先まで認めるかを maxMove で決める */
+  const isClimb = (i: number, direction: number, maxMove: number) => {
+    const a = steps[i - 1].notes;
+    const b = steps[i].notes;
+    const move = (notes[b[0]].l - notes[a[0]].l) * direction;
+    return a.length === 1 && b.length === 1 && move >= 1 && move <= maxMove;
   };
-  markStairs(true, 1);
+  const slopeSteps = new Uint8Array(steps.length);
+  for (const direction of [1, -1]) {
+    markRuns('stairs', 4, (i) => gap(i) <= STREAM_GAP_MS + EPS && isClimb(i, direction, 1));
+    eachRun(
+      4,
+      (i) => gap(i) <= SLOPE_GAP_MS + EPS && isClimb(i, direction, STAIRS_MAX_MOVE),
+      (from, to) => slopeSteps.fill(1, from, to + 1)
+    );
+  }
+  const slopeShare = slopeSteps.reduce((a, b) => a + b, 0) / total;
+  const slope = slopeShare >= SLOPE_SHARE;
   // 1つ飛ばしを含む階段は乱打などでもあるので、ほかの傾向から除くのは隣どうしの階段だけ
   const strictStairs = marks.stairs.slice();
-  markStairs(false, STAIRS_MAX_MOVE);
+  for (const direction of [1, -1]) {
+    markRuns(
+      'stairs',
+      4,
+      (i) => !isOffset[i] && gap(i) <= STREAM_GAP_MS + EPS && isClimb(i, direction, STAIRS_MAX_MOVE)
+    );
+  }
   markRuns(
     'trill',
     6,
@@ -362,6 +394,10 @@ export function analyzeChart(
   const sofran = Math.max(deviation / SOFRAN_MIN_DEVIATION, radar.SOFRAN / SOFRAN_MIN_RADAR);
   if (sofran >= 1) strength.set('sofran', sofran);
 
+  if (slope) {
+    strength.set('stairs', Math.max(strength.get('stairs') ?? 0, slopeShare / SLOPE_SHARE));
+  }
+
   // ディレイが全体で条件に届く譜面は、乱打などの割合が高くてもディレイを先頭にする
   const leading = shares.delay >= TAG_SHARE.delay ? 'delay' : null;
   const tags = [...strength.keys()].sort(
@@ -369,7 +405,7 @@ export function analyzeChart(
       Number(b === leading) - Number(a === leading) ||
       strength.get(b)! - strength.get(a)! || TRAIT_TAGS.indexOf(a) - TRAIT_TAGS.indexOf(b)
   );
-  return { radar, amounts, tags, shares };
+  return { radar, amounts, tags, shares, slope, slopeShare };
 }
 
 /** 昇順配列で value 以上になる最初の位置。 */
