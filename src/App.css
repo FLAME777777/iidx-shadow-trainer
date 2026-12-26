@@ -1687,6 +1687,7 @@
 
 .trait-variant {
   display: flex;
+  flex-wrap: wrap;
   flex-basis: 100%;
   gap: 6px;
   align-items: center;

@@ -7,7 +7,10 @@ import {
 } from '../engine/chartTraits';
 import type { ChartTraits, RadarAxis, RadarValues, TraitTag } from '../engine/chartTraits';
 import { laneLimitReason, missingTraits } from '../engine/traitGenerator';
-import type { GeneratorConfig } from '../engine/types';
+import type { ScratchKeyStats } from '../engine/scratchKeys';
+import type { GeneratorConfig, PlaySide } from '../engine/types';
+import { ScratchKeysPicker } from './ScratchKeysPicker';
+import type { ScratchKeysSetting } from './ScratchKeysPicker';
 
 type Tagged = Pick<ChartTraits, 'tags' | 'slope' | 'microJack'>;
 
@@ -96,10 +99,13 @@ interface TraitPickerProps {
   /** 階段を坂に絞るか。階段を選んでいるときだけ意味を持つ */
   wantSlope: boolean;
   traits: ChartTraits;
-  config: Pick<GeneratorConfig, 'keyLanes'>;
+  config: Pick<GeneratorConfig, 'keyLanes' | 'scratchKeys' | 'scratchOverlap'>;
+  side: PlaySide;
+  scratchStats: ScratchKeyStats;
   maxTargets: number;
   onToggle: (tag: TraitTag) => void;
   onSlopeChange: (slope: boolean) => void;
+  onScratchKeysChange: (next: ScratchKeysSetting) => void;
 }
 
 export function TraitPicker({
@@ -107,11 +113,16 @@ export function TraitPicker({
   wantSlope,
   traits,
   config,
+  side,
+  scratchStats,
   maxTargets,
   onToggle,
   onSlopeChange,
+  onScratchKeysChange,
 }: TraitPickerProps) {
   const missing = missingTraits(traits, targets, wantSlope);
+  const showScratchKeys =
+    targets.includes('scratch') || targets.includes('rensara') || config.scratchKeys !== undefined;
   const reasons = missing.map((t) => laneLimitReason(t, config)).filter((r) => r !== null);
   return (
     <div className="trait-picker">
@@ -152,6 +163,14 @@ export function TraitPicker({
                     </button>
                   ))}
                 </span>
+              )}
+              {group.tags.includes('scratch') && showScratchKeys && (
+                <ScratchKeysPicker
+                  config={config}
+                  side={side}
+                  stats={scratchStats}
+                  onChange={onScratchKeysChange}
+                />
               )}
             </div>
           </div>

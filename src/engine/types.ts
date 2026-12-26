@@ -228,6 +228,10 @@ export interface GeneratorConfig {
   keyLanes?: number[];
   /** 鍵盤ごとの量をそろえる。使わないときは持たない */
   evenKeys?: true;
+  /** 皿と同時に来る鍵盤（番号の小さい側／大きい側／2鍵以上の同時押し）。おまかせなら持たない */
+  scratchKeys?: 'left' | 'right' | 'chord';
+  /** scratchKeys があるとき、鍵盤を重ねる皿の割合（0〜1） */
+  scratchOverlap?: number;
 }
 
 export interface ChartData {

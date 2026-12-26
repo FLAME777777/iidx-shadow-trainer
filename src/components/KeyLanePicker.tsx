@@ -5,7 +5,7 @@ type KeySettings = Pick<GeneratorConfig, 'keyLanes' | 'evenKeys'>;
 
 const SHORTCUTS: { label: string; lanes: readonly number[] }[] = [
   { label: '全部', lanes: ALL_KEYS },
-  { label: '左側（1〜4）', lanes: [1, 2, 3, 4] },
+  { label: '左側（1〜3）', lanes: [1, 2, 3] },
   { label: '右側（4〜7）', lanes: [4, 5, 6, 7] },
 ];
 

@@ -1,5 +1,6 @@
 import { ALL_KEYS, laneDensityScale, usedKeys } from './keyLanes';
 import { createRng } from './prng';
+import { applyScratchKeys } from './scratchKeys';
 import type {
   BpmSegment,
   ChartData,
@@ -704,9 +705,10 @@ export function createPlacementProcessor(
   placementSeed: number,
   sranGuardMs: number,
   leadInBeats: number,
-  /** 使う鍵盤。入れ替えはこの中だけで行う */
-  keys: readonly number[] = ALL_KEYS
+  /** 使う鍵盤と皿絡みの指定。入れ替えたあとも守る */
+  config?: GeneratorConfig
 ): PlacementProcessor {
+  const keys = config ? usedKeys(config) : ALL_KEYS;
   const rng = createRng(placementSeed);
   const laneMap = (to: (index: number) => number): number[] => {
     const map = [0, 1, 2, 3, 4, 5, 6, 7];
@@ -858,7 +860,19 @@ export function createPlacementProcessor(
     return out;
   };
 
-  return { process };
+  // 入れ替えで皿絡みの左右が崩れるので、皿と同時の鍵盤だけ選び直す
+  const side = config?.scratchKeys === 'left' || config?.scratchKeys === 'right';
+  if (!config || !side || ['regular', 'all-scratch', 'no-scratch'].includes(placement)) {
+    return { process };
+  }
+  const laneEndMs = new Array<number>(8).fill(-1e9);
+  return {
+    process: (notes) => {
+      const next = applyScratchKeys(process(notes), config, { guardMs: sranGuardMs, laneEndMs });
+      for (const n of next) laneEndMs[n.l] = Math.max(laneEndMs[n.l], n.endTimeMs ?? n.timeMs);
+      return next;
+    },
+  };
 }
 
 export function rebuildMeasureStats(
@@ -1293,6 +1307,7 @@ function generateChunkMeasures(
   let lastCnLane = keys[0];
 
   const startNoteIdx = notes.length;
+  const laneEndBefore = [..._state.lastLaneEndMs];
 
   for (let i = 0; i < plan.length; i++) {
     const { mode, bpm, measureIdx } = plan[i];
@@ -2118,8 +2133,20 @@ function generateChunkMeasures(
 
   _state.prevLanes = Array.from(prevLanes);
 
-  const newSlice = notes.slice(startNoteIdx);
+  let newSlice = notes.slice(startNoteIdx);
+  if (config.scratchKeys) {
+    newSlice = applyScratchKeys(newSlice, config, {
+      guardMs: effectiveJackGuardMs,
+      laneEndMs: laneEndBefore,
+      nextId: () => _state.nextId++,
+    });
+    _state.lastLaneEndMs = laneEndBefore;
+    for (const n of newSlice) {
+      _state.lastLaneEndMs[n.l] = Math.max(_state.lastLaneEndMs[n.l], n.endTimeMs ?? n.timeMs);
+    }
+  }
   newSlice.sort((a, b) => (a.timeMs !== b.timeMs ? a.timeMs - b.timeMs : a.l - b.l));
+  notes.length = startNoteIdx + newSlice.length;
   for (let i = 0; i < newSlice.length; i++) {
     notes[startNoteIdx + i] = newSlice[i];
   }

@@ -10,6 +10,7 @@ import {
   SHARE_DECODED_MAX_BYTES,
   SUPPORTED_GENERATOR_VERSIONS,
 } from './limits';
+import { DEFAULT_SCRATCH_OVERLAP } from './scratchKeys';
 import type {
   ChartMode,
   CnStyle,
@@ -356,6 +357,14 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
     mixModes,
     ...(keyLanes ? { keyLanes } : {}),
     ...(obj.evenKeys === true ? { evenKeys: true as const } : {}),
+    ...(obj.scratchKeys === 'left' || obj.scratchKeys === 'right' || obj.scratchKeys === 'chord'
+      ? {
+          scratchKeys: obj.scratchKeys,
+          scratchOverlap: Number(
+            clampNum(obj.scratchOverlap, 0, 1, DEFAULT_SCRATCH_OVERLAP).toFixed(2)
+          ),
+        }
+      : {}),
   };
 }
 
