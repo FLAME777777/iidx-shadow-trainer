@@ -1,4 +1,5 @@
 import { ACCEPTED_SHARE_PREFIXES, SHARE_PREFIX, storageKey } from './identity';
+import { normalizeKeyLanes } from './keyLanes';
 import {
   GENERATOR_VERSION,
   JUDGE_OFFSET_MAX,
@@ -311,6 +312,7 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
     ? obj.mixModes.filter((m): m is MixableMode => VALID_MIX_MODES.includes(m as MixableMode))
     : d.mixModes;
   const mixModes = rawMix.length > 0 ? Array.from(new Set(rawMix)) : [...d.mixModes];
+  const keyLanes = normalizeKeyLanes(obj.keyLanes);
 
   return {
     mode,
@@ -352,6 +354,8 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
         : Boolean(obj.drillMirrorAlternate),
     mixBlockMeasures,
     mixModes,
+    ...(keyLanes ? { keyLanes } : {}),
+    ...(obj.evenKeys === true ? { evenKeys: true as const } : {}),
   };
 }
 

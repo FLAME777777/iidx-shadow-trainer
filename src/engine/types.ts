@@ -224,6 +224,10 @@ export interface GeneratorConfig {
   drillMirrorAlternate: boolean;
   mixBlockMeasures: 4 | 8;
   mixModes: MixableMode[];
+  /** 使う鍵盤（1〜7 の昇順）。7鍵すべてを使うときは持たない */
+  keyLanes?: number[];
+  /** 鍵盤ごとの量をそろえる。使わないときは持たない */
+  evenKeys?: true;
 }
 
 export interface ChartData {

@@ -1,3 +1,4 @@
+import { ALL_KEYS, laneDensityScale, usedKeys } from './keyLanes';
 import { createRng } from './prng';
 import type {
   BpmSegment,
@@ -347,8 +348,8 @@ export const DRILL_PATTERN_LIST: {
 }[] = [
   { id: 'double-trill', label: '二重トリル', desc: '13-24 / 35-46 などの二重交互押し反復' },
   { id: 'denim', label: 'デニム・白黒交互', desc: '白鍵(1357)と黒鍵(246)の高速交互認識・処理' },
-  { id: 'adjacent', label: '隣接・桂馬同時', desc: '1-2 / 3-4 / 5-6 / 6-7 隣接同時押しの運指矯正' },
-  { id: 'double-stairs', label: '螺旋・二重階段', desc: '折り返し螺旋と二重階段のスムーズな運指移行' },
+  { id: 'adjacent', label: '隣接・桂馬同時', desc: '1-2 / 3-4 / 5-6 / 6-7 隣り合う同時押しの反復' },
+  { id: 'double-stairs', label: '螺旋・二重階段', desc: '折り返し螺旋と二重階段の反復' },
   { id: 'onehand-drill', label: '片手独立ドリル', desc: '1〜4鍵・4〜7鍵の片手階段＆片手トリル強化' },
   { id: 'scratch-pattern', label: '皿複合定型', desc: '表裏皿＋357同時・皿絡み交互の定番形反復' },
   { id: 'jack-pattern', label: '縦連＋ゴミ処理', desc: '2〜3連打の縦連を維持しながら別鍵盤を叩く練習' },
@@ -493,7 +494,7 @@ export const TRAINING_PRESETS: TrainingPreset[] = [
   {
     id: 'drill-technique',
     name: 'パターン練習ドリル（定型難所反復）',
-    description: '二重トリル・デニム・隣接・片手・CN固定階段などの反復矯正',
+    description: '二重トリル・デニム・隣接・片手・CN固定階段などの反復',
     baseBpm: 175,
     densityOffset: -1.0,
     patch: { mode: 'drill', drillPattern: 'double-trill', drillMirrorAlternate: true, scratchRate: 0.1, cnEnabled: false },
@@ -702,27 +703,39 @@ export function createPlacementProcessor(
   placement: PlacementOption,
   placementSeed: number,
   sranGuardMs: number,
-  leadInBeats: number
+  leadInBeats: number,
+  /** 使う鍵盤。入れ替えはこの中だけで行う */
+  keys: readonly number[] = ALL_KEYS
 ): PlacementProcessor {
   const rng = createRng(placementSeed);
+  const laneMap = (to: (index: number) => number): number[] => {
+    const map = [0, 1, 2, 3, 4, 5, 6, 7];
+    keys.forEach((k, i) => {
+      map[k] = keys[to(i)];
+    });
+    return map;
+  };
+  const mirrorMap = laneMap((i) => keys.length - 1 - i);
 
   let staticMap: number[] | null = null;
   if (placement === 'regular') {
-    staticMap = [0, 1, 2, 3, 4, 5, 6, 7];
+    staticMap = laneMap((i) => i);
   } else if (placement === 'mirror') {
-    staticMap = [0, 7, 6, 5, 4, 3, 2, 1];
+    staticMap = mirrorMap;
   } else if (placement === 'random') {
-    const keys = [1, 2, 3, 4, 5, 6, 7];
-    shuffleInPlace(keys, rng);
-    staticMap = [0, ...keys];
+    const order = shuffleInPlace(
+      keys.map((_, i) => i),
+      rng
+    );
+    staticMap = laneMap((i) => order[i]);
   } else if (placement === 'r-random') {
-    const shift = 1 + Math.floor(rng() * 6);
+    const n = keys.length;
+    const shift = 1 + Math.floor(rng() * (n - 1));
     const reversed = rng() < 0.5;
-    const mapped = [1, 2, 3, 4, 5, 6, 7].map((k) => {
-      const shifted = ((k - 1 + shift) % 7) + 1;
-      return reversed ? 8 - shifted : shifted;
+    staticMap = laneMap((i) => {
+      const shifted = (i + shift) % n;
+      return reversed ? n - 1 - shifted : shifted;
     });
-    staticMap = [0, ...mapped];
   }
 
   const lastLaneEndMs = new Array<number>(8).fill(-1e9);
@@ -749,7 +762,6 @@ export function createPlacementProcessor(
     }
 
     const out: ChartNote[] = [];
-    const keys = [1, 2, 3, 4, 5, 6, 7];
 
     if (placement === 'alt-mirror') {
       for (const group of groups) {
@@ -763,7 +775,7 @@ export function createPlacementProcessor(
             out.push({ ...note });
             continue;
           }
-          let targetLane = mirrored ? 8 - note.l : note.l;
+          let targetLane = mirrored ? mirrorMap[note.l] : note.l;
           if (activeCnEndMs[targetLane] > timeMs || usedInGroup.has(targetLane)) {
             const fallback = keys.find(
               (k) => activeCnEndMs[k] <= timeMs && !usedInGroup.has(k)
@@ -961,6 +973,9 @@ function weightedOrderKeys(
     .map((x) => x.lane);
 }
 
+/** 量をそろえるときの揺らぎ（ノーツ数） */
+const EVEN_KEYS_JITTER = 3;
+
 // 4小節周期の緩急ウェーブ（実譜面のように回復と瞬間発狂のメリハリを演出）
 const MEASURE_WAVE = [0.84, 0.96, 1.04, 1.18];
 
@@ -1096,7 +1111,10 @@ function generateChunkMeasures(
   const rng = createRng((config.seed + _state.chunkIndex * 7919) >>> 0);
   _state.chunkIndex++;
 
-  const keys = [1, 2, 3, 4, 5, 6, 7];
+  const keys = usedKeys(config);
+  const keyCount = keys.length;
+  const limited = keyCount < ALL_KEYS.length;
+  const density = config.density * laneDensityScale(config);
   const effectiveJackGuardMs = resolveEffectiveJackGuardMs(config.sranGuardMs, config.jackMode);
   const strictFloorMs = config.jackMode === 'strict' ? effectiveJackGuardMs : 0;
   const levelMeta = getLevelMeta(config.level);
@@ -1251,6 +1269,19 @@ function generateChunkMeasures(
     return false;
   };
 
+  // 鍵盤ごとの量をそろえるときは、ここまでに少ない鍵盤ほど先に選ぶ（少しだけ揺らして単調さを避ける）
+  const laneLoad = new Array<number>(8).fill(0);
+  for (const n of notes) laneLoad[n.l]++;
+  let counted = notes.length;
+  const orderKeys = (lanes: number[]): number[] => {
+    if (!config.evenKeys) return weightedOrderKeys(lanes, config.handBalance, rng);
+    for (; counted < notes.length; counted++) laneLoad[notes[counted].l]++;
+    return lanes
+      .map((lane) => ({ lane, score: laneLoad[lane] + rng() * EVEN_KEYS_JITTER }))
+      .sort((a, b) => a.score - b.score)
+      .map((x) => x.lane);
+  };
+
   const randaMaxSimul = levelMeta.randaMaxSimul;
 
   let prevLanes = new Set<number>(_state.prevLanes);
@@ -1258,8 +1289,8 @@ function generateChunkMeasures(
   let stairsOrder = [...keys];
   let stairsIdx = 0;
   let stairsDir = 1;
-  let currentAxisLanes: number[] = [1];
-  let lastCnLane = 1;
+  let currentAxisLanes: number[] = [keys[0]];
+  let lastCnLane = keys[0];
 
   const startNoteIdx = notes.length;
 
@@ -1270,8 +1301,8 @@ function generateChunkMeasures(
 
     if (i === 0 || plan[i - 1].mode !== mode || measureIdx % 4 === 0) {
       stairsOrder = config.stairsRandomize ? shuffleInPlace([...keys], rng) : [...keys];
-      const axisCandidates = weightedOrderKeys(keys, config.handBalance, rng);
-      currentAxisLanes = axisCandidates.slice(0, config.axisCount);
+      const axisCandidates = orderKeys(keys);
+      currentAxisLanes = axisCandidates.slice(0, Math.min(config.axisCount, Math.max(1, keyCount - 1)));
     }
 
     if (mode === 'randa' || mode === 'sran' || mode === 'soflan') {
@@ -1281,7 +1312,7 @@ function generateChunkMeasures(
           ? 0.52 + 0.48 * (bpm / chart.referenceBpm)
           : 1.0;
       const soflanRelief = blendRelief(rawSoflanFactor);
-      const effectiveDensity = config.density * barWave * soflanRelief;
+      const effectiveDensity = density * barWave * soflanRelief;
 
       const slotsPerSec16 = (bpm / 60) * 4;
       const notesPer16th = effectiveDensity / slotsPerSec16;
@@ -1329,7 +1360,7 @@ function generateChunkMeasures(
 
         let candidates: number[];
         if (allowJackThisStep) {
-          candidates = weightedOrderKeys(keys, config.handBalance, rng);
+          candidates = orderKeys(keys);
         } else {
           // 非縦連優先＋高Lvでは直前レーンの隣接（±1）を優先して運指を忙しくする
           const nonPrev = keys.filter((k) => !prevLanes.has(k));
@@ -1342,18 +1373,18 @@ function generateChunkMeasures(
           const preferAdj = config.level >= 8 && rng() < 0.55;
           const orderedNonPrev = preferAdj
             ? [
-                ...weightedOrderKeys(adjacentToPrev, config.handBalance, rng),
-                ...weightedOrderKeys(farFromPrev, config.handBalance, rng),
+                ...orderKeys(adjacentToPrev),
+                ...orderKeys(farFromPrev),
               ]
-            : weightedOrderKeys(nonPrev, config.handBalance, rng);
-          candidates = [
-            ...orderedNonPrev,
-            ...weightedOrderKeys(
-              keys.filter((k) => prevLanes.has(k)),
-              config.handBalance,
-              rng
-            ),
-          ];
+            : orderKeys(nonPrev);
+          // 鍵盤を絞ると直前の鍵盤しか残らないことがある。縦連になるくらいなら置かない
+          candidates = limited
+            ? orderedNonPrev
+            : [
+                ...orderedNonPrev,
+                ...orderKeys(
+                  keys.filter((k) => prevLanes.has(k))),
+              ];
         }
 
         const guardMs =
@@ -1386,10 +1417,10 @@ function generateChunkMeasures(
         const beat = measureStartBeat + s * stepBeats;
         const timeMs = beatToTimeMs(bpmTimeline, beat);
 
-        const expected = config.density * gachiWave * stepSec;
+        const expected = density * gachiWave * stepSec;
         const accent = s % 2 === 0 ? 0.3 : -0.2;
         const spread = (rng() - 0.5) * 1.5 + accent;
-        let rawCount = Math.max(1, Math.min(maxGachiSimul, Math.round(expected + spread)));
+        let rawCount = Math.max(1, Math.min(maxGachiSimul, keyCount, Math.round(expected + spread)));
 
         // Lv.14〜16 のアクセント拍（小節頭、Lv.15以上は3拍目頭も対象）で明示的に7個全押しを抽選（連続禁止）
         const isAccentBeat = s === 0 || (config.level >= 15 && s === Math.floor(div / 2));
@@ -1398,6 +1429,7 @@ function generateChunkMeasures(
           config.level === 14 ? 0.14 : config.level === 15 ? 0.18 : 0.22;
 
         if (
+          !limited &&
           maxGachiSimul >= 7 &&
           isAccentBeat &&
           !prevWasFull &&
@@ -1423,7 +1455,7 @@ function generateChunkMeasures(
           }
           prevEmptyLanes = new Set<number>();
         } else if (count === 5 || count === 6) {
-          const gapCount = 7 - count;
+          const gapCount = keyCount - count;
           const nonPrevGaps = keys.filter((k) => !prevEmptyLanes.has(k));
           const gapPool = [
             ...shuffleInPlace([...nonPrevGaps], rng),
@@ -1448,18 +1480,12 @@ function generateChunkMeasures(
             : Math.max(config.sranGuardMs, stepMs * 1.05);
 
           const candidates = config.gachiSran
-            ? weightedOrderKeys(keys, config.handBalance, rng)
+            ? orderKeys(keys)
             : [
-                ...weightedOrderKeys(
-                  keys.filter((k) => !prevLanes.has(k)),
-                  config.handBalance,
-                  rng
-                ),
-                ...weightedOrderKeys(
-                  keys.filter((k) => prevLanes.has(k)),
-                  config.handBalance,
-                  rng
-                ),
+                ...orderKeys(
+                  keys.filter((k) => !prevLanes.has(k))),
+                ...orderKeys(
+                  keys.filter((k) => prevLanes.has(k))),
               ];
 
           for (const lane of candidates) {
@@ -1494,22 +1520,19 @@ function generateChunkMeasures(
         if (s % 2 === 1 && rng() > 0.82) continue;
 
         const jitter = (rng() - 0.5) * 1.4;
-        const rawCount = Math.max(2, Math.min(6, Math.round(config.chordAvgCount + jitter)));
+        const rawCount = Math.min(
+          keyCount,
+          Math.max(2, Math.min(6, Math.round(config.chordAvgCount + jitter)))
+        );
         const count = applyCnRelief(rawCount, timeMs);
 
         const chosen = new Set<number>();
         const guardMs = Math.max(config.sranGuardMs, stepSec * 1000 * 0.85);
         const candidates = [
-          ...weightedOrderKeys(
-            keys.filter((k) => !prevLanes.has(k)),
-            config.handBalance,
-            rng
-          ),
-          ...weightedOrderKeys(
-            keys.filter((k) => prevLanes.has(k)),
-            config.handBalance,
-            rng
-          ),
+          ...orderKeys(
+            keys.filter((k) => !prevLanes.has(k))),
+          ...orderKeys(
+            keys.filter((k) => prevLanes.has(k))),
         ];
 
         for (const lane of candidates) {
@@ -1551,12 +1574,9 @@ function generateChunkMeasures(
             if (active < maxHolds) {
               const pool =
                 lv <= 3
-                  ? [1, 7, 2, 6, 3, 5, 4].filter((k) => canPlaceLane(k, timeMs, cnGuardMs))
-                  : weightedOrderKeys(
-                      keys.filter((k) => canPlaceLane(k, timeMs, cnGuardMs)),
-                      config.handBalance,
-                      rng
-                    );
+                  ? [1, 7, 2, 6, 3, 5, 4].filter((k) => keys.includes(k) && canPlaceLane(k, timeMs, cnGuardMs))
+                  : orderKeys(
+                      keys.filter((k) => canPlaceLane(k, timeMs, cnGuardMs)));
               const candidates = lv <= 3 ? shuffleInPlace(pool.slice(0, 4), rng) : pool;
               for (const lane of candidates) {
                 if (active >= maxHolds) break;
@@ -1588,7 +1608,7 @@ function generateChunkMeasures(
             const holdReliefBase =
               lv <= 3 ? 0.65 : maxHolds === 1 ? 0.78 : maxHolds === 2 ? 0.62 : 0.48;
             const mult = blendRelief(holdReliefBase);
-            const expected = config.density * barWave * mult * stepSec;
+            const expected = density * barWave * mult * stepSec;
             const base = Math.floor(expected);
             const maxTaps =
               lv <= 2
@@ -1599,16 +1619,10 @@ function generateChunkMeasures(
             const tapCount = Math.min(maxTaps, base + (rng() < expected - base ? 1 : 0));
 
             const orderedFree = [
-              ...weightedOrderKeys(
-                freeKeys.filter((k) => !prevLanes.has(k)),
-                config.handBalance,
-                rng
-              ),
-              ...weightedOrderKeys(
-                freeKeys.filter((k) => prevLanes.has(k)),
-                config.handBalance,
-                rng
-              ),
+              ...orderKeys(
+                freeKeys.filter((k) => !prevLanes.has(k))),
+              ...orderKeys(
+                freeKeys.filter((k) => prevLanes.has(k))),
             ];
             const chosen = new Set<number>();
             for (const lane of orderedFree) {
@@ -1636,22 +1650,16 @@ function generateChunkMeasures(
           const cnGuardMs = Math.max(config.sranGuardMs, stepSec * 1000 * 0.95, restGapMs);
 
           const shouldTrySwap =
-            s % swapMod === 0 || (lv >= 10 && config.density >= 26 && rng() < 0.28);
+            s % swapMod === 0 || (lv >= 10 && density >= 26 && rng() < 0.28);
           if (shouldTrySwap) {
             let active = countActiveCn(timeMs);
             const swapTarget = Math.min(3, Math.max(1, maxHolds));
             if (active < swapTarget) {
               const available = keys.filter((k) => canPlaceLane(k, timeMs, cnGuardMs));
-              const otherHand = weightedOrderKeys(
-                available.filter((k) => (lastCnLane <= 3 ? k >= 4 : k <= 3)),
-                config.handBalance,
-                rng
-              );
-              const sameHand = weightedOrderKeys(
-                available.filter((k) => (lastCnLane <= 3 ? k <= 3 : k >= 4)),
-                config.handBalance,
-                rng
-              );
+              const otherHand = orderKeys(
+                available.filter((k) => (lastCnLane <= 3 ? k >= 4 : k <= 3)));
+              const sameHand = orderKeys(
+                available.filter((k) => (lastCnLane <= 3 ? k <= 3 : k >= 4)));
               const candidates = [...otherHand, ...sameHand];
 
               for (const lane of candidates) {
@@ -1673,7 +1681,7 @@ function generateChunkMeasures(
           );
           if (freeKeys.length > 0 && !(lv <= 3 && s % 2 === 1)) {
             const swapTapMult = blendRelief(lv <= 5 ? 0.35 : 0.5);
-            const expected = config.density * barWave * swapTapMult * stepSec;
+            const expected = density * barWave * swapTapMult * stepSec;
             const maxTaps =
               config.reliefLevel === 'none' ? Math.min(4, freeKeys.length) : lv <= 5 ? 1 : 2;
             const tapCount = Math.min(
@@ -1681,7 +1689,7 @@ function generateChunkMeasures(
               freeKeys.length,
               Math.floor(expected) + (rng() < expected % 1 ? 1 : 0)
             );
-            const candidates = weightedOrderKeys(freeKeys, config.handBalance, rng);
+            const candidates = orderKeys(freeKeys);
             const chosen = new Set<number>();
             for (const lane of candidates) {
               if (chosen.size >= tapCount) break;
@@ -1698,7 +1706,7 @@ function generateChunkMeasures(
       const isMirroredBar = config.drillMirrorAlternate && Math.floor(measureIdx / 2) % 2 === 1;
       const mapDrillLane = (lane: number): number => {
         if (lane === 0) return 0;
-        return isMirroredBar ? 8 - lane : lane;
+        return keys[((isMirroredBar ? 8 - lane : lane) - 1) % keyCount];
       };
 
       const lv = config.level;
@@ -1914,7 +1922,7 @@ function generateChunkMeasures(
             : 0.94;
         const scratchRelief = blendRelief(rawRelief);
 
-        const expected = config.density * barWave * scratchRelief * keyStepSec;
+        const expected = density * barWave * scratchRelief * keyStepSec;
         const base = Math.floor(expected);
         const maxKeys =
           config.reliefLevel === 'none'
@@ -1930,16 +1938,10 @@ function generateChunkMeasures(
 
         const chosen = new Set<number>();
         const candidates = [
-          ...weightedOrderKeys(
-            keys.filter((k) => !prevLanes.has(k)),
-            config.handBalance,
-            rng
-          ),
-          ...weightedOrderKeys(
-            keys.filter((k) => prevLanes.has(k)),
-            config.handBalance,
-            rng
-          ),
+          ...orderKeys(
+            keys.filter((k) => !prevLanes.has(k))),
+          ...orderKeys(
+            keys.filter((k) => prevLanes.has(k))),
         ];
 
         for (const lane of candidates) {
@@ -1965,7 +1967,7 @@ function generateChunkMeasures(
       for (let s = 0; s < div; s++) {
         const beat = measureStartBeat + s * stepBeats;
         const timeMs = beatToTimeMs(bpmTimeline, beat);
-        const expected = config.density * barWave * stepSec;
+        const expected = density * barWave * stepSec;
         // 階段特性を保つため最大でも3重階段（高Lv）まで
         const maxStairSimul = config.level >= 12 ? 3 : config.level >= 6 ? 2 : 1;
         const rawCount = Math.max(
@@ -1975,20 +1977,23 @@ function generateChunkMeasures(
         const count = applyCnRelief(rawCount, timeMs);
 
         const offsets = [0, 3, 5];
-        for (let c = 0; c < count; c++) {
+        const lanes = new Set(
+          offsets.slice(0, count).map((o) => stairsOrder[(stairsIdx + o) % keyCount])
+        );
+        for (const lane of lanes) {
           tryPlaceKeyNote(
             beat,
-            stairsOrder[(stairsIdx + offsets[c]) % 7],
+            lane,
             Math.min(config.sranGuardMs, stepSec * 1000 * 0.85)
           );
         }
 
-        if (config.stairsTurn) {
-          if (stairsIdx === 6) stairsDir = -1;
+        if (config.stairsTurn && keyCount > 1) {
+          if (stairsIdx === keyCount - 1) stairsDir = -1;
           else if (stairsIdx === 0) stairsDir = 1;
           stairsIdx += stairsDir;
         } else {
-          stairsIdx = (stairsIdx + 1) % 7;
+          stairsIdx = (stairsIdx + 1) % keyCount;
         }
 
         if (s % Math.max(1, Math.round(div / 8)) === 0) {
@@ -2003,7 +2008,7 @@ function generateChunkMeasures(
       for (let s = 0; s < 16; s++) {
         const beat = measureStartBeat + s * stepBeats;
         const timeMs = beatToTimeMs(bpmTimeline, beat);
-        const expected = config.density * barWave * stepSec;
+        const expected = density * barWave * stepSec;
         const base = Math.floor(expected);
         const rawCount = Math.min(
           Math.min(4, randaMaxSimul),
@@ -2012,13 +2017,13 @@ function generateChunkMeasures(
         const count = applyCnRelief(rawCount, timeMs);
 
         if (rng() < config.zureRate && count >= 1) {
-          const burstLen = rng() < 0.45 ? 3 : 2;
-          const startLane = 1 + Math.floor(rng() * (8 - burstLen));
+          const burstLen = Math.min(keyCount, rng() < 0.45 ? 3 : 2);
+          const start = Math.floor(rng() * (keyCount + 1 - burstLen));
           const dir = rng() < 0.5 ? 1 : -1;
           for (let b = 0; b < burstLen; b++) {
             const targetBeat = beat + b * microBeat;
             if (targetBeat < measureStartBeat + 4) {
-              const lane = dir === 1 ? startLane + b : startLane + (burstLen - 1 - b);
+              const lane = keys[dir === 1 ? start + b : start + (burstLen - 1 - b)];
               tryPlaceKeyNote(targetBeat, lane, config.sranGuardMs, false);
             }
           }
@@ -2028,16 +2033,10 @@ function generateChunkMeasures(
 
         const chosen = new Set<number>();
         const candidates = [
-          ...weightedOrderKeys(
-            keys.filter((k) => !prevLanes.has(k)),
-            config.handBalance,
-            rng
-          ),
-          ...weightedOrderKeys(
-            keys.filter((k) => prevLanes.has(k)),
-            config.handBalance,
-            rng
-          ),
+          ...orderKeys(
+            keys.filter((k) => !prevLanes.has(k))),
+          ...orderKeys(
+            keys.filter((k) => prevLanes.has(k))),
         ];
         for (const lane of candidates) {
           if (chosen.size >= count) break;
@@ -2058,10 +2057,13 @@ function generateChunkMeasures(
       const useTrillBar = rng() < config.axisTrillRate;
 
       if (useTrillBar) {
-        const isDenim = rng() < 0.45;
-        const groupA = isDenim ? [1, 3, 5, 7] : shuffleInPlace([...keys], rng).slice(0, 2);
+        const whites = keys.filter((k) => k % 2 === 1);
+        const blues = keys.filter((k) => k % 2 === 0);
+        const isDenim = rng() < 0.45 && whites.length > 0 && blues.length > 0;
+        const groupSize = Math.max(1, Math.min(2, Math.floor(keyCount / 2)));
+        const groupA = isDenim ? whites : shuffleInPlace([...keys], rng).slice(0, groupSize);
         const groupB = isDenim
-          ? [2, 4, 6]
+          ? blues
           : shuffleInPlace(keys.filter((k) => !groupA.includes(k)), rng).slice(0, 2);
 
         for (let s = 0; s < 16; s++) {
@@ -2070,10 +2072,10 @@ function generateChunkMeasures(
           const group = s % 2 === 0 ? groupA : groupB;
           const rawMax = Math.max(
             1,
-            Math.min(group.length, Math.round(config.density * barWave * stepSec))
+            Math.min(group.length, Math.round(density * barWave * stepSec))
           );
           const maxN = applyCnRelief(rawMax, timeMs);
-          for (let g = 0; g < maxN; g++) {
+          for (let g = 0; g < Math.min(maxN, group.length); g++) {
             tryPlaceKeyNote(beat, group[g], config.sranGuardMs, false);
           }
           if (s % 4 === 0) tryPlaceScratch(beat);
@@ -2094,13 +2096,13 @@ function generateChunkMeasures(
             }
           }
 
-          const expected = config.density * barWave * stepSec;
+          const expected = density * barWave * stepSec;
           const rawTotal = Math.min(
             randaMaxSimul,
             Math.floor(expected) + (rng() < expected % 1 ? 1 : 0)
           );
           const targetTotal = applyCnRelief(rawTotal, timeMs);
-          const candidates = weightedOrderKeys(freeKeys, config.handBalance, rng);
+          const candidates = orderKeys(freeKeys);
           for (const lane of candidates) {
             if (chosen.size >= targetTotal) break;
             if (tryPlaceKeyNote(beat, lane, config.sranGuardMs)) {
