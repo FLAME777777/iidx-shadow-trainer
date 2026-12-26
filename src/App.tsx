@@ -10,6 +10,7 @@ import type { HomeTab } from './components/HomeView';
 import { InlineNumberInput } from './components/InlineNumberInput';
 import { KeyLanePicker } from './components/KeyLanePicker';
 import { ResultView } from './components/ResultView';
+import type { ScratchKeysSetting } from './components/ScratchKeysPicker';
 import { HandclapEngine } from './engine/audio';
 import type { TraitTag } from './engine/chartTraits';
 import {
@@ -43,7 +44,8 @@ import {
 } from './engine/generator';
 import type { PlacementProcessor } from './engine/generator';
 import { APP_NAME, SHARE_PREFIX, storageKey } from './engine/identity';
-import { laneDensityScale, usedKeys } from './engine/keyLanes';
+import { laneDensityScale } from './engine/keyLanes';
+import { measureScratchKeys, scratchKeyGroup } from './engine/scratchKeys';
 import {
   JUDGE_OFFSET_MAX,
   JUDGE_OFFSET_MIN,
@@ -324,11 +326,13 @@ export default function App() {
       settings.placementSeed,
       effectiveGuard,
       baseChart.leadInBeats,
-      usedKeys(baseChart.config)
+      baseChart.config
     );
     const transformedNotes = proc.process(baseChart.notes);
     const nextStats =
-      settings.placement === 'all-scratch' || settings.placement === 'no-scratch'
+      settings.placement === 'all-scratch' ||
+      settings.placement === 'no-scratch' ||
+      baseChart.config.scratchKeys
         ? rebuildMeasureStats(baseChart.measureStats, transformedNotes, baseChart.leadInBeats)
         : baseChart.measureStats.map((s) => ({ ...s }));
     return {
@@ -712,7 +716,15 @@ export default function App() {
     setTargetTags(next);
     setWantSlope(slope);
     setSelectedPresetId('');
-    if (next.length > 0) setGenConfig((c) => configForTraits(c, c.level, next, slope).config);
+    // 皿の傾向を外したら、皿絡みの指定も外す
+    const dropsScratch =
+      (tag === 'scratch' || tag === 'rensara') &&
+      !next.includes('scratch') &&
+      !next.includes('rensara');
+    setGenConfig((c) => {
+      const base = dropsScratch ? { ...c, scratchKeys: undefined, scratchOverlap: undefined } : c;
+      return next.length > 0 ? configForTraits(base, base.level, next, slope).config : base;
+    });
   };
 
   const changeSlope = (slope: boolean) => {
@@ -721,13 +733,24 @@ export default function App() {
     setGenConfig((c) => configForTraits(c, c.level, targetTags, slope).config);
   };
 
-  const changeKeyLanes = (keyLanes: number[] | undefined) => {
+  /** 鍵盤や皿絡みの指定を変える。傾向を選んでいれば、その傾向が出るように作り直す */
+  const changeKeySettings = (patch: Pick<GeneratorConfig, 'keyLanes'> | ScratchKeysSetting) => {
     setGenConfig((c) => {
-      const next = { ...c, keyLanes };
+      const next = { ...c, ...patch };
       return targetTags.length > 0
         ? configForTraits(next, next.level, targetTags, wantSlope).config
         : next;
     });
+  };
+
+  const switchSide = () => {
+    setSettings((s) => ({ ...s, side: s.side === '1P' ? '2P' : '1P' }));
+    // 皿の左右が入れ替わるので、「皿に近い側」が近いままになるように選び直す
+    const flipped = { left: 'right', right: 'left' } as const;
+    const { scratchKeys } = genConfig;
+    if (scratchKeys === 'left' || scratchKeys === 'right') {
+      changeKeySettings({ scratchKeys: flipped[scratchKeys], scratchOverlap: genConfig.scratchOverlap });
+    }
   };
 
   /** 再生を止める唯一の経路。音声の停止と記録の途中保存を必ず揃える。 */
@@ -1570,6 +1593,11 @@ export default function App() {
   // 実際に流れる譜面（配置・倍率・無限モードの追記を反映）の特徴
   const traits = useMemo(() => analyzeGenerated(chart, liveRate), [chart, liveRate, infiniteTick]);
 
+  const scratchStats = useMemo(
+    () => measureScratchKeys(chart.notes, scratchKeyGroup(chart.config)),
+    [chart, infiniteTick]
+  );
+
   const effectiveWhite = computeEffectiveWhite(settings);
   const maxMeasureNotes = Math.max(1, ...displayedStats.map((s) => s.total));
   const currentLevelMeta = getLevelMeta(genConfig.level);
@@ -1641,9 +1669,7 @@ export default function App() {
               </button>
               <button
                 className="btn"
-                onClick={() =>
-                  setSettings((s) => ({ ...s, side: s.side === '1P' ? '2P' : '1P' }))
-                }
+                onClick={switchSide}
               >
                 サイド: {settings.side}
               </button>
@@ -2023,6 +2049,9 @@ export default function App() {
                   wantSlope={wantSlope}
                   traits={traits}
                   config={genConfig}
+                  side={settings.side}
+                  scratchStats={scratchStats}
+                  onScratchKeysChange={changeKeySettings}
                   maxTargets={MAX_TARGET_TAGS}
                   onToggle={toggleTargetTag}
                   onSlopeChange={changeSlope}
@@ -2030,7 +2059,7 @@ export default function App() {
 
                 <KeyLanePicker
                   config={genConfig}
-                  onLanesChange={changeKeyLanes}
+                  onLanesChange={(keyLanes) => changeKeySettings({ keyLanes })}
                   onEvenChange={(even) =>
                     setGenConfig((c) => ({ ...c, evenKeys: even ? true : undefined }))
                   }

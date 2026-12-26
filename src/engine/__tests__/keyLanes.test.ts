@@ -50,8 +50,8 @@ describe('使う鍵盤', () => {
     for (const keyLanes of LANE_SETS) {
       for (const placement of placements) {
         const chart = generateChart({ ...base, keyLanes, infinite: true });
-        const { sranGuardMs } = chart.config;
-        const proc = createPlacementProcessor(placement, 7, sranGuardMs, chart.leadInBeats, keyLanes);
+        const { config } = chart;
+        const proc = createPlacementProcessor(placement, 7, config.sranGuardMs, chart.leadInBeats, config);
         chart.notes = proc.process(chart.notes);
         appendInfiniteMeasures(chart, 16, proc);
         expect(chart.notes.filter((n) => n.l !== 0 && !keyLanes.includes(n.l))).toEqual([]);
