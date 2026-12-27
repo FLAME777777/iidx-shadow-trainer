@@ -90,6 +90,8 @@ import {
   saveSavedCharts,
 } from './engine/share';
 import { analyzeGenerated, configForTraits, reseedForTraits } from './engine/traitGenerator';
+import { createWarmUpSteps } from './engine/warmUp';
+import { Live, useLiveStore } from './liveStore';
 import { useRunHistory } from './useRunHistory';
 import type { DecodedShareResult } from './engine/share';
 import type {
@@ -246,9 +248,12 @@ export default function App() {
   const runHistory = useRunHistory();
 
   const [isPlaying, setIsPlaying] = useState(false);
-  const [currentMeasure, setCurrentMeasure] = useState(0);
-  const [liveBpm, setLiveBpm] = useState(180);
-  const [liveGreen, setLiveGreen] = useState(settings.greenNumber);
+  const measureStore = useLiveStore(() => 0);
+  const setCurrentMeasure = measureStore.set;
+  const bpmStore = useLiveStore(() => 180);
+  const setLiveBpm = bpmStore.set;
+  const greenStore = useLiveStore(() => settings.greenNumber);
+  const setLiveGreen = greenStore.set;
   const [liveRate, setLiveRate] = useState(settings.playbackRate);
   const [liveHiSpeed, setLiveHiSpeed] = useState(() =>
     computeHiSpeed(
@@ -283,8 +288,10 @@ export default function App() {
   const [showControllerModal, setShowControllerModal] = useState(false);
   const [showCalibrationModal, setShowCalibrationModal] = useState(false);
   const [playResult, setPlayResult] = useState<PlayResultPayload | null>(null);
-  const [dailyPractice, setDailyPractice] = useState(() => loadDailyPractice());
-  const [continuousPlaySec, setContinuousPlaySec] = useState(0);
+  const dailyStore = useLiveStore(loadDailyPractice);
+  const setDailyPractice = dailyStore.set;
+  const continuousStore = useLiveStore(() => 0);
+  const setContinuousPlaySec = continuousStore.set;
 
   const [captureTarget, setCaptureTarget] = useState<CaptureTarget>(null);
   const [debugSnapshot, setDebugSnapshot] = useState<GamepadDebugSnapshot>({
@@ -292,14 +299,14 @@ export default function App() {
     pressedButtons: [],
     axes: [],
   });
-  const [timingDiagnostics, setTimingDiagnostics] = useState<TimingDiagnosticsSnapshot>({
+  const diagnosticsStore = useLiveStore<TimingDiagnosticsSnapshot>(() => ({
     estimatedHz: 60,
     medianFrameMs: 16.67,
     isLowRefreshWarning: true,
     outputLatencyMs: 0,
     clockMode: 'uninitialized',
     recordedPressCount: 0,
-  });
+  }));
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const controlSectionRef = useRef<HTMLElement | null>(null);
@@ -326,9 +333,8 @@ export default function App() {
     );
   }
   const session = sessionRef.current;
-  const [liveJudge, setLiveJudge] = useState<JudgeLiveSnapshot>(() =>
-    session.judge.getSnapshot()
-  );
+  const judgeStore = useLiveStore<JudgeLiveSnapshot>(() => session.judge.getSnapshot());
+  const setLiveJudge = judgeStore.set;
 
   const baseChart = useMemo(() => generateChart(genConfig), [genConfig]);
 
@@ -437,13 +443,71 @@ export default function App() {
     saveSavedCharts(savedCharts);
   }, [savedCharts]);
 
+  // 打鍵ごとに変わるので、保存は1秒に1回まで
   useEffect(() => {
-    try {
-      window.localStorage.setItem(DAILY_PRACTICE_KEY, JSON.stringify(dailyPractice));
-    } catch {
-      // 無視
-    }
-  }, [dailyPractice]);
+    let timer: number | null = null;
+    const save = () => {
+      timer = null;
+      try {
+        window.localStorage.setItem(DAILY_PRACTICE_KEY, JSON.stringify(dailyStore.get()));
+      } catch {
+        // 無視
+      }
+    };
+    const flush = () => {
+      if (timer === null) return;
+      window.clearTimeout(timer);
+      save();
+    };
+    const unsubscribe = dailyStore.subscribe(() => {
+      timer ??= window.setTimeout(save, 1000);
+    });
+    window.addEventListener('pagehide', flush);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, [dailyStore]);
+
+  // 音声の初期化は 40ms ほどかかり、直後は時計も安定しない。再生より前の、最初の操作で済ませる
+  useEffect(() => {
+    const prepare = () => {
+      audioRef.current?.ensureAudioContext();
+      window.removeEventListener('pointerdown', prepare);
+      window.removeEventListener('keydown', prepare);
+    };
+    window.addEventListener('pointerdown', prepare);
+    window.addEventListener('keydown', prepare);
+    return () => {
+      window.removeEventListener('pointerdown', prepare);
+      window.removeEventListener('keydown', prepare);
+    };
+  }, []);
+
+  // 判定文字やボムを、プレイ前の手の空いた時間に一度描いておく
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (view !== 'play' || !canvas) return;
+    let timer = window.setTimeout(() => {
+      const rect = canvas.getBoundingClientRect();
+      const steps = createWarmUpSteps(
+        rect.width,
+        rect.height,
+        window.devicePixelRatio || 1,
+        chartRef.current,
+        settingsRef.current,
+        judgeSkins
+      );
+      const next = () => {
+        if (audioRef.current?.isPlaying() && audioRef.current.getCountdownMs() <= 0) return;
+        steps.shift()?.();
+        if (steps.length > 0) timer = window.setTimeout(next, 0);
+      };
+      next();
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [view, judgeSkins, settings.judgeStyle, settings.laneWidth, settings.side, settings.colors, settings.bombLevel]);
 
   useEffect(() => {
     if (!isPlaying || view !== 'play') return;
@@ -457,17 +521,17 @@ export default function App() {
       setContinuousPlaySec((s) => s + 1);
     }, 1000);
     return () => window.clearInterval(id);
-  }, [isPlaying, view]);
+  }, [isPlaying, view, setDailyPractice, setContinuousPlaySec]);
 
   useEffect(() => {
     session.setGaugeType(settings.gaugeType, audioRef.current?.getCurrentTimeMs() ?? 0);
     setLiveJudge(session.judge.getSnapshot());
-  }, [session, settings.gaugeType]);
+  }, [session, settings.gaugeType, setLiveJudge]);
 
   useEffect(() => {
     session.setJudgeTiming(settings.judgeTiming);
     setLiveJudge(session.judge.getSnapshot());
-  }, [session, settings.judgeTiming]);
+  }, [session, settings.judgeTiming, setLiveJudge]);
 
   useEffect(() => {
     audioRef.current?.updateAudioConfig(
@@ -534,7 +598,7 @@ export default function App() {
   loopRangeRef.current = { start: loopStartMeasure, end: loopEndMeasure };
 
   const liveHiSpeedRef = useRef(liveHiSpeed);
-  const liveBpmRef = useRef(liveBpm);
+  const liveBpmRef = useRef(bpmStore.get());
   const liveRateRef = useRef(liveRate);
   const lastStepUpBlockRef = useRef(0);
 
@@ -599,7 +663,7 @@ export default function App() {
     liveBpmRef.current = startEffBpm;
     setLiveBpm(startEffBpm);
     setLiveGreen(computeGreenFromHiSpeed(startEffBpm, initialHs, effW));
-  }, [session, chart, placement, placementSeed]);
+  }, [session, chart, placement, placementSeed, setLiveJudge, setCurrentMeasure, setLiveBpm, setLiveGreen]);
 
   const setFhsMode = (nextFhs: boolean) => {
     setSettings((prev) => {
@@ -929,7 +993,7 @@ export default function App() {
         lastDiagUpdateMs = nowMs;
         const fr = frameMonitorRef.current.getStats();
         const cm = clockMapRef.current;
-        setTimingDiagnostics({
+        diagnosticsStore.set({
           estimatedHz: fr.estimatedHz,
           medianFrameMs: fr.medianFrameMs,
           isLowRefreshWarning: fr.isLowRefreshWarning,
@@ -1643,19 +1707,21 @@ export default function App() {
   const isTheaterActive = settings.theaterMode || (settings.theaterAutoOnPlay && isPlaying);
   const activePlacementInfo = PLACEMENT_OPTIONS.find((p) => p.id === settings.placement);
 
-  const gaugeFillClass = liveJudge.gaugeDead
+  const gaugeFillClass = (gauge: number, dead: boolean) => dead
     ? 'dead'
     : settings.gaugeType === 'ex-hard'
       ? 'ex-hard'
       : settings.gaugeType === 'hard'
         ? 'hard'
-        : liveJudge.gauge >= 80
+        : gauge >= 80
           ? 'normal-clear'
           : 'normal-low';
 
-  const progressPct = genConfig.infinite
-    ? 0
-    : Math.min(100, Math.max(0, (currentMeasure / Math.max(1, chart.totalMeasures)) * 100));
+  const measureText = (
+    <Live store={measureStore}>
+      {(measure) => `${measure} / ${genConfig.infinite ? '∞' : chart.totalMeasures}`}
+    </Live>
+  );
   const loopLeftPct =
     !genConfig.infinite && loopStartMeasure !== null && loopEndMeasure !== null
       ? ((loopStartMeasure - 1) / Math.max(1, chart.totalMeasures)) * 100
@@ -1717,7 +1783,9 @@ export default function App() {
               <button className="btn" onClick={() => setShowControllerModal(true)}>
                 フェニワン設定
               </button>
-              {settings.judgeEnabled && liveJudge.judgedCount > 0 && (
+              {settings.judgeEnabled && (
+                <Live store={judgeStore} pick={(j) => j.judgedCount > 0}>
+                  {(hasResult) => hasResult && (
                 <button
                   className="btn"
                   onClick={() => {
@@ -1727,6 +1795,8 @@ export default function App() {
                 >
                   リザルト表示
                 </button>
+                  )}
+                </Live>
               )}
               <button className="btn btn-primary" onClick={togglePlay}>
                 {isPlaying ? '一時停止 (E3 / Space)' : '再生スタート (E3 / Space)'}
@@ -1779,7 +1849,7 @@ export default function App() {
             <div className="hud-column">
               <div className="hud-box">
                 <div className="hud-label">BPM / RATE</div>
-                <div className="hud-value bpm">{liveBpm}</div>
+                <div className="hud-value bpm"><Live store={bpmStore}>{(bpm) => bpm}</Live></div>
                 <div className="rate-badge">
                   {liveRate.toFixed(2)}x{' '}
                   {settings.placement !== 'regular' ? `[${activePlacementInfo?.label}]` : ''}
@@ -1789,7 +1859,7 @@ export default function App() {
                 <div className="hud-label">
                   GREEN {settings.fhs ? `(固定:${settings.greenNumber})` : '(調整中)'}
                 </div>
-                <div className="hud-value green">{liveGreen}</div>
+                <div className="hud-value green"><Live store={greenStore}>{(green) => green}</Live></div>
               </div>
               <div className="hud-box">
                 <div className="hud-label">WHITE / HS</div>
@@ -1802,6 +1872,7 @@ export default function App() {
               </div>
 
               {settings.judgeEnabled && (
+                <Live store={judgeStore}>{(liveJudge) => (
                 <div className="hud-box">
                   <div className="hud-label">
                     {settings.gaugeType.toUpperCase()} {liveJudge.gaugeDead ? '(DEAD)' : ''}
@@ -1815,7 +1886,7 @@ export default function App() {
                   </div>
                   <div className="gauge-track">
                     <div
-                      className={`gauge-fill ${gaugeFillClass}`}
+                      className={`gauge-fill ${gaugeFillClass(liveJudge.gauge, liveJudge.gaugeDead)}`}
                       style={{ width: `${liveJudge.gauge}%` }}
                     />
                   </div>
@@ -1833,6 +1904,7 @@ export default function App() {
                     <span className="fs-slow">S:{liveJudge.slowCount}</span>
                   </div>
                 </div>
+                )}</Live>
               )}
 
               <div className="hud-box">
@@ -1844,7 +1916,7 @@ export default function App() {
                   MEASURE
                 </div>
                 <div className="hud-value small">
-                  {currentMeasure} / {genConfig.infinite ? '∞' : chart.totalMeasures}
+                  {measureText}
                 </div>
                 <div className="hud-label" style={{ marginTop: 6 }}>
                   AVG / PEAK
@@ -1882,7 +1954,7 @@ export default function App() {
                   </strong>{' '}
                   — MEASURE{' '}
                   <span className="mono-accent">
-                    {currentMeasure} / {genConfig.infinite ? '∞' : chart.totalMeasures}
+                    {measureText}
                   </span>
                   {loopStartMeasure !== null && loopEndMeasure !== null && (
                     <span className="rate-badge" style={{ marginLeft: 10 }}>
@@ -1891,6 +1963,7 @@ export default function App() {
                   )}
                 </span>
                 {settings.judgeEnabled && (
+                  <Live store={judgeStore}>{(liveJudge) => (
                   <span className="mono-accent">
                     {settings.gaugeType.toUpperCase()} {liveJudge.gauge.toFixed(0)}%
                     {liveJudge.gaugeDead ? ' [DEAD・完走継続]' : ''} ／ EX {liveJudge.exScore} (
@@ -1898,6 +1971,7 @@ export default function App() {
                     <span className="fs-fast">F:{liveJudge.fastCount}</span>{' '}
                     <span className="fs-slow">S:{liveJudge.slowCount}</span>
                   </span>
+                  )}</Live>
                 )}
               </div>
               {!genConfig.infinite && (
@@ -1908,7 +1982,14 @@ export default function App() {
                       style={{ left: `${loopLeftPct}%`, width: `${loopWidthPct}%` }}
                     />
                   )}
-                  <div className="theater-progress-fill" style={{ width: `${progressPct}%` }} />
+                  <Live store={measureStore}>
+                    {(measure) => (
+                      <div
+                        className="theater-progress-fill"
+                        style={{ width: `${Math.min(100, (measure / Math.max(1, chart.totalMeasures)) * 100)}%` }}
+                      />
+                    )}
+                  </Live>
                 </div>
               )}
             </div>
@@ -1956,9 +2037,9 @@ export default function App() {
                           ? stat.measure >= loopStartMeasure && stat.measure <= loopEndMeasure
                           : stat.measure === loopStartMeasure);
                       return (
+                        <Live key={stat.measure} store={measureStore} pick={(m) => m === stat.measure}>{(isCurrent) => (
                         <div
-                          key={stat.measure}
-                          className={`hist-bar-col ${currentMeasure === stat.measure ? 'current' : ''} ${
+                          className={`hist-bar-col ${isCurrent ? 'current' : ''} ${
                             inLoop ? 'in-loop' : ''
                           }`}
                           title={`#${stat.measure}小節 [BPM${stat.bpm}]: 計${stat.total} (通常${stat.normal} / CN${stat.cn} / 皿${stat.scratch})`}
@@ -1974,6 +2055,7 @@ export default function App() {
                             <div className="hist-seg normal" style={{ height: `${normalPct}%` }} />
                           )}
                         </div>
+                        )}</Live>
                       );
                     })}
                   </div>
@@ -2969,24 +3051,25 @@ export default function App() {
                       onChange={(v) => setSettings((s) => ({ ...s, breakReminderMinutes: v }))}
                     />
                     <span className="panel-sub">
-                      ／ 本日 {Math.floor(dailyPractice.playSec / 60)}分・
-                      {dailyPractice.presses.toLocaleString()}打
+                      <Live store={dailyStore}>
+                        {(d) => `／ 本日 ${Math.floor(d.playSec / 60)}分・${d.presses.toLocaleString()}打`}
+                      </Live>
                     </span>
-                    {continuousPlaySec > 0 && (
+                    <Live store={continuousStore} pick={(sec) => sec > 0}>{(running) => running && (
                       <button
                         className="btn btn-sm"
                         onClick={() => setContinuousPlaySec(0)}
                       >
                         連続タイマーリセット
                       </button>
-                    )}
+                    )}</Live>
                   </div>
                 </div>
 
                 <div className="panel">
                   <div className="panel-header">
                     <h2 className="panel-title">緑数字・白数字・HS・再生倍率・集中モード</h2>
-                    <span className="panel-sub">FHS OFF→ON で現在緑数字({liveGreen})固定</span>
+                    <span className="panel-sub">FHS OFF→ON で現在緑数字(<Live store={greenStore}>{(green) => green}</Live>)固定</span>
                   </div>
                   <div className="inline-row" style={{ marginBottom: 12 }}>
                     <label className="toggle-chip">
@@ -3723,6 +3806,7 @@ export default function App() {
                     />
                   </div>
 
+                  <Live store={diagnosticsStore}>{(timingDiagnostics) => (
                   <div className="diag-box">
                     <div>
                       <span className="panel-sub">同期クロック状態：</span>
@@ -3746,6 +3830,7 @@ export default function App() {
                       </div>
                     )}
                   </div>
+                  )}</Live>
                 </div>
               </div>
             )}
@@ -3820,7 +3905,7 @@ export default function App() {
             ボタン設定 / 調整
           </button>
           <span className="panel-sub" style={{ marginLeft: 8 }}>
-            約{timingDiagnostics.estimatedHz}Hz / 判定補正{' '}
+            約<Live store={diagnosticsStore} pick={(d) => d.estimatedHz}>{(hz) => hz}</Live>Hz / 判定補正{' '}
             {settings.judgeOffsetMs >= 0 ? `+${settings.judgeOffsetMs}` : settings.judgeOffsetMs}ms
           </span>
         </div>
@@ -3876,8 +3961,9 @@ export default function App() {
       )}
 
       {showCalibrationModal && audioRef.current && (
+        <Live store={diagnosticsStore}>{(timingDiagnostics) => (
         <CalibrationModal
-          audioEngine={audioRef.current}
+          audioEngine={audioRef.current!}
           currentJudgeOffsetMs={settings.judgeOffsetMs}
           diagnostics={timingDiagnostics}
           tapHandlerRef={calibrationTapRef}
@@ -3889,14 +3975,15 @@ export default function App() {
           }
           onClose={() => setShowCalibrationModal(false)}
         />
+        )}</Live>
       )}
 
       {playResult && (
         <ResultView
           result={playResult}
-          dailyPlaySec={dailyPractice.playSec}
-          dailyPressCount={dailyPractice.presses}
-          continuousPlaySec={continuousPlaySec}
+          dailyPlaySec={dailyStore.get().playSec}
+          dailyPressCount={dailyStore.get().presses}
+          continuousPlaySec={continuousStore.get()}
           breakReminderMinutes={settings.breakReminderMinutes}
           onOpenAnalytics={() => handleLeaveToHome('analytics')}
           onRetrySame={() => {
