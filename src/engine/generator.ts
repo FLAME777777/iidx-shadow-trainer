@@ -1,6 +1,6 @@
 import { capDensity } from './densityGuard';
 import { ALL_KEYS, laneDensityScale, usedKeys } from './keyLanes';
-import { atLevel, contrastAt, getLevelMeta, levelProgress, modeDensity } from './levels';
+import { atLevel, contrastAt, getLevelMeta, modeDensity } from './levels';
 import type { LevelSpan } from './levels';
 import { createRng } from './prng';
 import { overlayRensara } from './rensaraOverlay';
@@ -666,8 +666,10 @@ const ZURE_SHARE_PER_RATE = 1.5;
 const ZURE_DENSITY_SCALE = 1.27;
 /** ズレの混ぜ具合。全体のノーツに占める割合のつもりで決める */
 const ZURE_RATE: LevelSpan = [0.05, 0.18];
-/** ズレの譜面で、2つ前の打鍵と同じ鍵へ戻る確率。実譜面の ☆12 F〜D は1%台、A+ は6%ほど */
-const zureTurnChance = (level: DifficultyLevel): number => 0.07 * levelProgress(level) ** 2.5;
+/** ズレの譜面で、2つ前の打鍵と同じ鍵へ戻しにいく確率。できた譜面では、戻る割合が10〜15%になる */
+const ZURE_TURN_CHANCE = 0.16;
+/** 乱打で、2つ前の打鍵の鍵盤も避ける確率。実譜面にもある折り返しは残す */
+const RANDA_REST_CHANCE = 0.5;
 
 function resolveSoflanMeasureBpm(
   config: GeneratorConfig,
@@ -1051,7 +1053,10 @@ function generateChunkMeasures(
           candidates = orderKeys(keys);
         } else {
           // 非縦連優先＋高Lvでは直前レーンの隣接（±1）を優先して運指を忙しくする
-          const nonPrev = keys.filter((k) => !prevLanes.has(k));
+          const free = keys.filter((k) => !prevLanes.has(k));
+          const rests = mode === 'randa' && rng() < RANDA_REST_CHANCE;
+          const isRecent = (k: number) => rests && timeMs - _state.lastLaneEndMs[k] < stepMs * 2.5;
+          const nonPrev = free.filter((k) => !isRecent(k));
           const adjacentToPrev = nonPrev.filter(
             (k) => prevLanes.has(k - 1) || prevLanes.has(k + 1)
           );
@@ -1059,12 +1064,13 @@ function generateChunkMeasures(
             (k) => !prevLanes.has(k - 1) && !prevLanes.has(k + 1)
           );
           const preferAdj = config.level >= 8 && rng() < 0.55;
-          const orderedNonPrev = preferAdj
-            ? [
-                ...orderKeys(adjacentToPrev),
-                ...orderKeys(farFromPrev),
-              ]
-            : orderKeys(nonPrev);
+          const orderedNonPrev = [
+            ...(preferAdj
+              ? [...orderKeys(adjacentToPrev), ...orderKeys(farFromPrev)]
+              : orderKeys(nonPrev)),
+            // 休ませたい鍵盤も、置く場所が足りなければ使う。量は減らさない
+            ...(rests ? orderKeys(free.filter(isRecent)) : []),
+          ];
           // 鍵盤を絞ると直前の鍵盤しか残らないことがある。縦連になるくらいなら置かない
           candidates = limited
             ? orderedNonPrev
@@ -1671,7 +1677,6 @@ function generateChunkMeasures(
       const isRested = (lane: number, beat: number) => restMs(lane, beat) > stepMs * 2.5;
       // 縦連にはしない。鍵盤を絞って置く場所がないときも、間を1打は空ける
       const guardMs = Math.max(config.sranGuardMs, stepMs * 1.5);
-      const turnChance = zureTurnChance(config.level);
 
       for (let s = 0; s < 16; s++) {
         const beat = measureStartBeat + s * stepBeats;
@@ -1707,7 +1712,7 @@ function generateChunkMeasures(
         const recent = ordered
           .filter((k) => !isRested(k, beat))
           .sort((x, y) => _state.lastLaneEndMs[x] - _state.lastLaneEndMs[y]);
-        const candidates = rng() < turnChance ? [...recent, ...rested] : [...rested, ...(limited ? recent : [])];
+        const candidates = rng() < ZURE_TURN_CHANCE ? [...recent, ...rested] : [...rested, ...(limited ? recent : [])];
         for (const lane of candidates) {
           if (chosen.size >= count) break;
           const jitter = chosen.size > 0 && rng() < zureRate * 0.6 ? microBeat : 0;

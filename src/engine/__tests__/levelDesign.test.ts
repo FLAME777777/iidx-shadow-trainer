@@ -22,6 +22,28 @@ function peak(times: number[], windowMs: number): number {
 
 const keyTimes = (chart: ChartData) => chart.notes.filter((n) => n.l !== 0).map((n) => n.timeMs);
 
+/** 等間隔の流れで、2つ前の打鍵と同じ鍵盤が占める割合。何ミリ秒以内かで数えると BPM に左右されるので使わない */
+function returnShare(chart: ChartData): number {
+  const steps: { t: number; lanes: number[] }[] = [];
+  for (const n of chart.notes) {
+    if (n.l === 0) continue;
+    const last = steps.at(-1);
+    if (last && n.timeMs - last.t <= 2) last.lanes.push(n.l);
+    else steps.push({ t: n.timeMs, lanes: [n.l] });
+  }
+  let total = 0;
+  let returns = 0;
+  for (let i = 2; i < steps.length; i++) {
+    const gap = steps[i].t - steps[i - 1].t;
+    if (gap > 130 || Math.abs(gap - (steps[i - 1].t - steps[i - 2].t)) > gap * 0.1) continue;
+    for (const lane of steps[i].lanes) {
+      total++;
+      if (!steps[i - 1].lanes.includes(lane) && steps[i - 2].lanes.includes(lane)) returns++;
+    }
+  }
+  return returns / total;
+}
+
 describe('レベルの範囲', () => {
   it('どのプリセット・レベルでも、実譜面に見られる密度に収まる', () => {
     for (const preset of TRAINING_PRESETS)
@@ -68,7 +90,7 @@ describe('レベルの範囲', () => {
     }
   });
 
-  it('ディレイは、直前に使った鍵盤へほとんど戻らず、ズレの割合も上限に収まる', () => {
+  it('ディレイは、同じ鍵盤を詰めて続けず、折り返しとズレの割合が範囲に収まる', () => {
     for (const level of LEVELS)
       for (const seed of [1, 2, 3]) {
         const { config, missing } = configForTraits(
@@ -78,18 +100,32 @@ describe('レベルの範囲', () => {
         );
         const chart = generateChart(config);
         const last = new Map<number, number>();
-        let returns = 0;
         for (const n of chart.notes) {
           if (n.l === 0) continue;
           const gap = n.timeMs - (last.get(n.l) ?? -Infinity);
           expect(gap).toBeGreaterThan(100);
-          if (gap <= 170) returns++;
           last.set(n.l, n.timeMs);
         }
         const name = `Lv${level} seed${seed}`;
         expect(missing, name).toEqual([]);
-        expect(returns / chart.notes.length, name).toBeLessThan(0.07);
+        expect(returnShare(chart), name).toBeGreaterThan(0.08);
+        expect(returnShare(chart), name).toBeLessThan(0.18);
         expect(analyzeGenerated(chart).shares.delay, name).toBeLessThan(0.22);
+      }
+  });
+
+  it('乱打の折り返しは、残しつつ実譜面より多くならない', () => {
+    for (const level of LEVELS)
+      for (const seed of [1, 2, 3]) {
+        const { config, missing } = configForTraits(
+          { ...DEFAULT_GENERATOR_CONFIG, measures: 64, seed },
+          level,
+          ['randa']
+        );
+        const share = returnShare(generateChart(config));
+        expect(missing).toEqual([]);
+        expect(share, `Lv${level} seed${seed}`).toBeGreaterThan(0.05);
+        expect(share, `Lv${level} seed${seed}`).toBeLessThan(0.25);
       }
   });
 
