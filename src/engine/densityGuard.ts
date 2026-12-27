@@ -21,10 +21,10 @@ const WITH_SCRATCH = [
 const KEYS_ONLY = [25, 26, 30, 37, 37];
 
 const PAIR_WINDOW_MS = 2000;
-/** 皿の量によらない上限。4秒間は実譜面の最大、16秒間は1曲平均の最大に合わせる */
-const LONG_WINDOWS = [
+/** 皿の量によらない上限。4秒間は実譜面の最大、16秒間は☆12 S 以上の実譜面の上位5% */
+const longWindows = (row: number) => [
   { ms: 4000, perSecond: 31 },
-  { ms: 16000, perSecond: 22 },
+  { ms: 16000, perSecond: [22, 22, 22, 25, 26.5][row] },
 ];
 const STEP_MS = 250;
 
@@ -83,6 +83,6 @@ export function capDensity(
 
   const seconds = PAIR_WINDOW_MS / 1000;
   sweep(PAIR_WINDOW_MS, (scratches) => keyLimitPerSecond(row, scratches / seconds) * seconds);
-  for (const w of LONG_WINDOWS) sweep(w.ms, () => (w.perSecond * w.ms) / 1000);
+  for (const w of longWindows(row)) sweep(w.ms, () => (w.perSecond * w.ms) / 1000);
   return sorted.filter((n) => !removed.has(n));
 }

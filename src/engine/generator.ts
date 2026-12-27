@@ -645,6 +645,16 @@ function weightedOrderKeys(
     .map((x) => x.lane);
 }
 
+/** 濃い所を長く続ける譜面か。乱打・ディレイと、その2つだけの混合 */
+export const isEndurance = (config: Pick<GeneratorConfig, 'mode' | 'mixModes' | 'rensaraOverlay'>): boolean =>
+  config.mode === 'randa' ||
+  config.mode === 'zure' ||
+  (config.mode === 'mix' &&
+    !config.rensaraOverlay &&
+    config.mixModes.includes('randa') &&
+    config.mixModes.includes('zure') &&
+    config.mixModes.every((m) => m === 'randa' || m === 'zure'));
+
 /** 量をそろえるときの揺らぎ（ノーツ数） */
 const EVEN_KEYS_JITTER = 3;
 
@@ -657,6 +667,15 @@ const SECTION_WAVE = [0.92, 1.06, 0.82, 1.2];
  * 実譜面の ☆12 S〜S+ は、山が平均の1.4〜2倍。
  */
 const CONTRAST_WAVE = [1.0, 1.05, 0.9, 1.0, 0.6, 0.6, 0.6, 0.65, 0.85, 0.9, 0.95, 1.05, 1.6, 1.8, 1.8, 0.65];
+/**
+ * 乱打とディレイの起伏。立ち上がり4小節・持久区間20小節・谷8小節で、BPM 190 なら約40秒でひと回りする。
+ * 実譜面の ☆12 S+ は、22〜26打/秒が20〜35秒続く区間を1曲に2〜3回持ち、谷でも8打/秒を切らない。
+ */
+const ENDURANCE_WAVE = [
+  0.8, 0.9, 1.0, 1.05,
+  1.15, 1.2, 1.1, 1.25, 1.15, 1.25, 1.35, 1.1, 1.15, 1.2, 1.25, 1.15, 1.2, 1.1, 1.25, 1.2, 1.25, 1.35, 1.4, 1.3,
+  0.6, 0.6, 0.65, 0.6, 0.65, 0.7, 0.75, 0.8,
+];
 /** 山とみなす起伏の高さ */
 const PEAK_WAVE = 1.35;
 
@@ -670,7 +689,12 @@ const ZURE_DENSITY_SCALE = 1.27;
 const ZURE_RATE: LevelSpan = [0.05, 0.18];
 /** ズレの譜面で、2つ前の打鍵と同じ鍵へ戻しにいく確率。できた譜面では、戻る割合が10〜15%になる */
 const ZURE_TURN_CHANCE = 0.16;
-/** 乱打で、2つ前の打鍵の鍵盤も避ける確率。実譜面にもある折り返しは残す */
+/** 乱打に混ぜる、直前と同じ鍵盤も選べる打鍵の割合。実譜面の乱打の縦連率は、中央値でほぼ0% */
+const MICRO_JACK_CHANCE = 0.03;
+/** 高いレベルの乱打で、拍の頭に和音を寄せる量（16分4つぶん、合計0）と、1打の鍵数の散らばり */
+const CHORD_ACCENT = [1.2, -0.5, 0.1, -0.8];
+const CHORD_SPREAD = 2.2;
+/** 乱打で、2つ前の打鍵の鍵盤も避ける確率。和音が増える高いレベルでは少し上げる。実譜面にもある折り返しは残す */
 const RANDA_REST_CHANCE = 0.5;
 
 function resolveSoflanMeasureBpm(
@@ -958,6 +982,12 @@ function generateChunkMeasures(
   };
 
   const contrast = contrastAt(config.level);
+  const endurance = isEndurance(config);
+  const wave = endurance ? ENDURANCE_WAVE : CONTRAST_WAVE;
+  /** 混合では、ズレの小節も乱打の小節と同じ密度にそろえる */
+  const zureScale = endurance && config.mode === 'mix' ? 1 : ZURE_DENSITY_SCALE;
+  /** 乱打で、縦連を避けて置けなかった数。続く打鍵で返す */
+  let randaOwed = 0;
   /** ズレの譜面で、目標より多く置いた数 */
   let zureSurplus = 0;
   /** 隣り合う鍵盤を size 個。直前に使った鍵盤を含むものは選ばない */
@@ -981,7 +1011,7 @@ function generateChunkMeasures(
     const section = SECTION_WAVE[Math.floor(measureIdx / 4) % SECTION_WAVE.length];
     const gentle = MEASURE_WAVE[measureIdx % MEASURE_WAVE.length] * atLevel([1, section], config.level);
     const barWave =
-      gentle + (CONTRAST_WAVE[measureIdx % CONTRAST_WAVE.length] - gentle) * contrast;
+      gentle + (wave[measureIdx % wave.length] - gentle) * contrast;
     const isPeak = contrast > 0 && barWave > PEAK_WAVE;
 
     if (i === 0 || plan[i - 1].mode !== mode || measureIdx % 4 === 0) {
@@ -1026,16 +1056,18 @@ function generateChunkMeasures(
             ? 0.55
             : mode === 'sran'
               ? 0.42
-              : config.level >= 13
-                ? 0.24
-                : config.level >= 9
-                  ? 0.14
-                  : 0;
+              : config.level >= 9
+                ? MICRO_JACK_CHANCE
+                : 0;
 
       for (let s = 0; s < div; s++) {
         const beat = measureStartBeat + s * stepBeats;
         const timeMs = beatToTimeMs(bpmTimeline, beat);
-        const expected = effectiveDensity * stepSec;
+        const shape =
+          mode === 'randa' && contrast > 0
+            ? contrast * (CHORD_ACCENT[Math.floor(s / (div / 16)) % 4] + (rng() - 0.5) * CHORD_SPREAD)
+            : 0;
+        const expected = Math.max(0, effectiveDensity * stepSec + randaOwed + shape);
         const base = Math.floor(expected);
         // 1打の同時押しは randaMaxSimul 以下。6〜7個の全押しにしない
         const rawCount = Math.min(randaMaxSimul, base + (rng() < expected - base ? 1 : 0));
@@ -1056,7 +1088,7 @@ function generateChunkMeasures(
         } else {
           // 非縦連優先＋高Lvでは直前レーンの隣接（±1）を優先して運指を忙しくする
           const free = keys.filter((k) => !prevLanes.has(k));
-          const rests = mode === 'randa' && rng() < RANDA_REST_CHANCE;
+          const rests = mode === 'randa' && rng() < RANDA_REST_CHANCE + 0.15 * contrast;
           const isRecent = (k: number) => rests && timeMs - _state.lastLaneEndMs[k] < stepMs * 2.5;
           const nonPrev = free.filter((k) => !isRecent(k));
           const adjacentToPrev = nonPrev.filter(
@@ -1073,14 +1105,8 @@ function generateChunkMeasures(
             // 休ませたい鍵盤も、置く場所が足りなければ使う。量は減らさない
             ...(rests ? orderKeys(free.filter(isRecent)) : []),
           ];
-          // 鍵盤を絞ると直前の鍵盤しか残らないことがある。縦連になるくらいなら置かない
-          candidates = limited
-            ? orderedNonPrev
-            : [
-                ...orderedNonPrev,
-                ...orderKeys(
-                  keys.filter((k) => prevLanes.has(k))),
-              ];
+          // 直前の鍵盤しか残らないときは、縦連になるくらいなら置かない
+          candidates = orderedNonPrev;
         }
 
         // 縦連は、山で刻みが細かくなっても16分より詰めない
@@ -1098,6 +1124,7 @@ function generateChunkMeasures(
             }
           }
         }
+        randaOwed = limited ? 0 : Math.min(1.5, count - chosen.size);
         prevLanes = chosen;
         if (s % Math.max(1, Math.round(div / 8)) === 0) tryPlaceScratch(beat);
       }
@@ -1683,7 +1710,7 @@ function generateChunkMeasures(
       for (let s = 0; s < 16; s++) {
         const beat = measureStartBeat + s * stepBeats;
         const timeMs = beatToTimeMs(bpmTimeline, beat);
-        const expected = density * ZURE_DENSITY_SCALE * barWave * stepSec;
+        const expected = density * zureScale * barWave * stepSec;
         // ズレのかたまりで増えた分は、続く打鍵で少しずつ返す
         const owed = Math.max(0, expected - zureSurplus * 0.3);
         const base = Math.floor(owed);

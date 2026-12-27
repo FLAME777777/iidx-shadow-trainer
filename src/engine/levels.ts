@@ -73,13 +73,13 @@ const S9_TO_SPLUS: LevelSpan = [0, 9];
 
 /** 連皿は型によって密度が変わるので、rensaraPhrase 側で決める */
 const MODE_RANGES: Record<ChartMode, ModeRange> = {
-  randa: { bands: S9_TO_SPLUS, density: [8.5, 20], top: 17.1 },
+  randa: { bands: S9_TO_SPLUS, density: [8.5, 20], top: 20 },
   stairs: { bands: S9_TO_SPLUS, density: [9, 20], top: 17.3 },
   axis: { bands: S9_TO_SPLUS, density: [7.5, 17], top: 15.1 },
   chord: { bands: S9_TO_SPLUS, density: [8.5, 18], top: 16.3 },
   gachi: { bands: [1, 8], density: [13.5, 19.5], top: 18.5 },
   sran: { bands: [1, 9], density: [9, 20], top: 17.2 },
-  zure: { bands: [1, 8], density: [7, 17], top: 14.4 },
+  zure: { bands: [1, 8], density: [7, 17], top: 15.9 },
   cn: { bands: [1, 9], density: [6.5, 10.5], top: 10.9 },
   soflan: { bands: [1, 9], density: [8.5, 19], top: 16.4 },
   scratch: { bands: S9_TO_SPLUS, density: [7.5, 17], top: 16 },
