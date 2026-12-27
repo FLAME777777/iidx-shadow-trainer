@@ -1,3 +1,4 @@
+import { isJudgeTiming } from './judge';
 import { ACCEPTED_SHARE_PREFIXES, SHARE_PREFIX, storageKey } from './identity';
 import { sanitizeArrange } from './arrange';
 import { normalizeKeyLanes } from './keyLanes';
@@ -102,6 +103,7 @@ export const DEFAULT_PLAY_SETTINGS: PlaySettings = {
   metronomeEighthVolume: 0.0,
   metronomeOffbeatVolume: 0.0,
   judgeEnabled: true,
+  judgeTiming: 'normal',
   gaugeType: 'normal',
   judgePositionPct: 38,
   judgeStyle: 'fixed-color',
@@ -452,6 +454,7 @@ export function loadPlaySettings(): PlaySettings {
         clampNum(obj.metronomeOffbeatVolume, 0, 1, d.metronomeOffbeatVolume).toFixed(2)
       ),
       judgeEnabled: obj.judgeEnabled === undefined ? d.judgeEnabled : Boolean(obj.judgeEnabled),
+      judgeTiming: isJudgeTiming(obj.judgeTiming) ? obj.judgeTiming : d.judgeTiming,
       gaugeType:
         obj.gaugeType === 'hard' || obj.gaugeType === 'ex-hard' || obj.gaugeType === 'normal'
           ? (obj.gaugeType as GaugeType)

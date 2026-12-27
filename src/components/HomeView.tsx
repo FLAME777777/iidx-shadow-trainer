@@ -220,6 +220,7 @@ export function HomeView({
         <AnalyticsView
           runHistory={runHistory}
           currentLevel={currentLevel}
+          judgeTiming={settings.judgeTiming}
           onLaunchSpec={onLaunchSpec}
         />
       )}

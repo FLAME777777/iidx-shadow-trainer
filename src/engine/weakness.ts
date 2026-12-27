@@ -1,9 +1,9 @@
 import { NOTE_UNITS, noteUnits, speedPointsFromBpm } from './chartTraits';
 import type { NoteUnit } from './chartTraits';
-import { JUDGE_WINDOWS_MS } from './judge';
-import { buildDigest, replayRun } from './replay';
+import { JUDGE_TIMINGS } from './judge';
+import { buildDigest, replayRun, windowsOf } from './replay';
 import type { InputColumns, RunBundle, RunRecord } from './runTypes';
-import type { ChartNote, JudgeRecord } from './types';
+import type { ChartNote, JudgeRecord, JudgeTiming } from './types';
 
 /**
  * ミスが多い配置を見つける。
@@ -55,7 +55,7 @@ function rateSpans(record: RunRecord): { from: number; to: number; rate: number 
  * 判定の結果をそのまま使うと、同じ鍵が続く所では1回の打ち損ねで後の打鍵がずれて BAD が連なり、
  * 縦連などのミスが実際より多く見えてしまう。
  */
-function hitNotes(notes: readonly ChartNote[], inputs: InputColumns): Set<number> {
+function hitNotes(notes: readonly ChartNote[], inputs: InputColumns, goodMs: number): Set<number> {
   const presses: number[][] = Array.from({ length: 8 }, () => []);
   for (let i = 0; i < inputs.count; i++) {
     if (inputs.judged[i] && inputs.kind[i] === 0) presses[inputs.lane[i]].push(inputs.chartMs[i]);
@@ -65,12 +65,21 @@ function hitNotes(notes: readonly ChartNote[], inputs: InputColumns): Set<number
   const hit = new Set<number>();
   for (const n of [...notes].sort((a, b) => a.timeMs - b.timeMs)) {
     const lane = presses[n.l];
-    while (next[n.l] < lane.length && lane[next[n.l]] < n.timeMs - JUDGE_WINDOWS_MS.GOOD) next[n.l]++;
-    if (next[n.l] >= lane.length || lane[next[n.l]] > n.timeMs + JUDGE_WINDOWS_MS.GOOD) continue;
+    while (next[n.l] < lane.length && lane[next[n.l]] < n.timeMs - goodMs) next[n.l]++;
+    if (next[n.l] >= lane.length || lane[next[n.l]] > n.timeMs + goodMs) continue;
     next[n.l]++;
     hit.add(n.id);
   }
   return hit;
+}
+
+/** 今の設定と同じ判定幅で遊んだ記録か。設定名ではなく数値で見るので、あとで値を見直しても混ざらない */
+export function isSameTiming(record: RunRecord, timing: JudgeTiming): boolean {
+  const used = windowsOf(record);
+  const now = JUDGE_TIMINGS[timing];
+  return (['tap', 'tail'] as const).every((part) =>
+    (['PGREAT', 'GREAT', 'GOOD', 'BAD'] as const).every((kind) => used[part][kind] === now[part][kind])
+  );
 }
 
 /** 記録から判定をやり直して集計する。記録と合わないものは使わない */
@@ -80,7 +89,7 @@ export function samplePlay(bundle: RunBundle): PlaySample | null {
   if (buildDigest(judge).recordsHash !== record.digest.recordsHash) return null;
 
   // CN は、押し始められても離しを逃したらミス1個と数える
-  const hit = hitNotes(chart.notes, inputs);
+  const hit = hitNotes(chart.notes, inputs, windowsOf(record).tap.GOOD);
   const missed = new Map<number, boolean>();
   const started = new Set<number>();
   for (const r of judge.getRecords()) {

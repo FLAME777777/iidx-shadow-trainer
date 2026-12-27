@@ -1,4 +1,5 @@
 import { sanitizeHistoryEntry } from './analytics';
+import { isJudgeTiming, isJudgeWindows } from './judge';
 import { computeChartHash } from './chartHash';
 import { STORAGE_NAMESPACE } from './identity';
 import { verifyReplay } from './replay';
@@ -84,6 +85,10 @@ export function parseBundle(raw: unknown): RunBundle {
   if (!entry) throw new Error('成績の形式が不正です。');
   if (computeChartHash(chart) !== chart.hash || chart.hash !== record.chartHash) {
     throw new Error('譜面データが破損しています。');
+  }
+  const timing = record.judgeTiming;
+  if (timing !== undefined && !(isJudgeTiming(timing?.id) && isJudgeWindows(timing.windows))) {
+    throw new Error('判定幅が不正です。');
   }
   const times = [record.finalWatermarkMs, ...record.controls.map((c) => c.watermarkMs)];
   if (

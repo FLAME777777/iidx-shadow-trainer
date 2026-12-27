@@ -1,6 +1,10 @@
+import { useMemo } from 'react';
 import { noteUnitLabel } from '../engine/chartTraits';
+import { JUDGE_TIMING_LABELS } from '../engine/judge';
 import type { RunRecord } from '../engine/runTypes';
 import { MIN_CHARTS, MIN_NOTES } from '../engine/weakness';
+import { isSameTiming } from '../engine/weakness';
+import type { JudgeTiming } from '../engine/types';
 import type { UnitResult } from '../engine/weakness';
 import { RECENT_PLAYS, useWeaknesses } from '../useWeaknesses';
 
@@ -30,8 +34,10 @@ function UnitList({ title, items, note }: { title: string; items: UnitResult[]; 
 }
 
 /** ミスが多い配置。示すのは配置だけで、押し方や原因には触れない。 */
-export function WeaknessPanel({ runs }: { runs: readonly RunRecord[] }) {
-  const report = useWeaknesses(runs);
+export function WeaknessPanel({ runs, timing }: { runs: readonly RunRecord[]; timing: JudgeTiming }) {
+  const sameTiming = useMemo(() => runs.filter((r) => isSameTiming(r, timing)), [runs, timing]);
+  const others = runs.length - sameTiming.length;
+  const report = useWeaknesses(sameTiming);
   const by = (verdict: UnitResult['verdict']) =>
     report?.results.filter((r) => r.verdict === verdict) ?? [];
   const weak = by('weak');
@@ -42,7 +48,7 @@ export function WeaknessPanel({ runs }: { runs: readonly RunRecord[] }) {
         <div>
           <h2 className="panel-title">ミスが多い配置</h2>
           <div className="panel-sub" style={{ marginTop: 2 }}>
-            最後まで通したプレイの新しい{RECENT_PLAYS}回から、密度の近い別の配置と比べます。
+            最後まで通したプレイの新しい{RECENT_PLAYS}回（判定幅が{JUDGE_TIMING_LABELS[timing]}のもの）から、密度の近い別の配置と比べます。
             1回の打ち損ねで後に連なった BAD は、1個と数えます
           </div>
         </div>
@@ -76,6 +82,9 @@ export function WeaknessPanel({ runs }: { runs: readonly RunRecord[] }) {
           <UnitList title="はっきりした差なし" items={by('even')} />
           <UnitList title="まだ判断できない" items={unknown} note={shortage} />
         </>
+      )}
+      {others > 0 && (
+        <p className="panel-sub">判定幅の違う{others}回は混ぜていません。見るときは、判定幅の設定を切り替えてください。</p>
       )}
       {report !== null && report.skipped > 0 && (
         <p className="panel-sub">記録から成績を再現できなかった{report.skipped}回は使っていません。</p>

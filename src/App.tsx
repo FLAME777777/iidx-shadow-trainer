@@ -48,6 +48,7 @@ import { createArranger, densestSection } from './engine/arrange';
 import { APP_NAME, SHARE_PREFIX, storageKey } from './engine/identity';
 import { laneDensityScale } from './engine/keyLanes';
 import { DIFFICULTY_LEVELS, getLevelMeta, levelBandLabel } from './engine/levels';
+import { JUDGE_TIMINGS, JUDGE_TIMING_LABELS } from './engine/judge';
 import { DENSITY_RANGE, GENERATOR_VERSION } from './engine/limits';
 import { measureScratchKeys, scratchKeyGroup } from './engine/scratchKeys';
 import {
@@ -461,6 +462,11 @@ export default function App() {
     session.setGaugeType(settings.gaugeType, audioRef.current?.getCurrentTimeMs() ?? 0);
     setLiveJudge(session.judge.getSnapshot());
   }, [session, settings.gaugeType]);
+
+  useEffect(() => {
+    session.setJudgeTiming(settings.judgeTiming);
+    setLiveJudge(session.judge.getSnapshot());
+  }, [session, settings.judgeTiming]);
 
   useEffect(() => {
     audioRef.current?.updateAudioConfig(
@@ -2808,6 +2814,26 @@ export default function App() {
                         {g.label}
                       </button>
                     ))}
+                  </div>
+
+                  <div className="inline-row" style={{ marginBottom: 10 }}>
+                    <span className="panel-sub">判定幅:</span>
+                    {(['easy', 'normal', 'hard'] as const).map((t) => (
+                      <button
+                        key={t}
+                        className={`pill ${settings.judgeTiming === t ? 'active' : ''}`}
+                        style={{ padding: '3px 9px', fontSize: 12 }}
+                        disabled={!settings.judgeEnabled}
+                        onClick={() => setSettings((s) => ({ ...s, judgeTiming: t }))}
+                      >
+                        {JUDGE_TIMING_LABELS[t]}
+                      </button>
+                    ))}
+                    <span className="panel-sub">
+                      PGREAT ±{Math.round(JUDGE_TIMINGS[settings.judgeTiming].tap.PGREAT)}ms・GREAT ±
+                      {Math.round(JUDGE_TIMINGS[settings.judgeTiming].tap.GREAT)}ms・GOOD ±
+                      {JUDGE_TIMINGS[settings.judgeTiming].tap.GOOD}ms。途中で変えると、次に始めるプレイから効きます
+                    </span>
                   </div>
 
                   <div className="inline-row" style={{ marginBottom: 10 }}>

@@ -6,7 +6,8 @@ import {
   computeAnalyticsProfile,
   getChartModeLabel,
 } from '../engine/analytics';
-import type { CountermeasureLaunchSpec, DifficultyLevel } from '../engine/types';
+import { JUDGE_TIMING_LABELS } from '../engine/judge';
+import type { CountermeasureLaunchSpec, DifficultyLevel, JudgeTiming } from '../engine/types';
 import type { RunHistory } from '../useRunHistory';
 import { BackupPanel } from './BackupPanel';
 import { WeaknessPanel } from './WeaknessPanel';
@@ -14,6 +15,7 @@ import { WeaknessPanel } from './WeaknessPanel';
 interface AnalyticsViewProps {
   runHistory: RunHistory;
   currentLevel: DifficultyLevel;
+  judgeTiming: JudgeTiming;
   onLaunchSpec: (spec: CountermeasureLaunchSpec) => void;
 }
 
@@ -34,10 +36,14 @@ function formatShortDate(iso: string): string {
 export function AnalyticsView({
   runHistory,
   currentLevel,
+  judgeTiming,
   onLaunchSpec,
 }: AnalyticsViewProps) {
   const history = runHistory.entries;
-  const profile = useMemo(() => computeAnalyticsProfile(history), [history]);
+  const profile = useMemo(
+    () => computeAnalyticsProfile(history.filter((e) => (e.judgeTiming ?? 'normal') === judgeTiming)),
+    [history, judgeTiming]
+  );
 
   const handleClearConfirm = () => {
     if (window.confirm(
@@ -49,13 +55,13 @@ export function AnalyticsView({
 
   return (
     <div className="home-stack">
-      <WeaknessPanel runs={runHistory.completeRuns} />
+      <WeaknessPanel runs={runHistory.completeRuns} timing={judgeTiming} />
 
       {/* 1. 総合サマリー */}
       <div className="panel">
         <div className="panel-header">
           <div>
-            <h2 className="panel-title">系統別の成績（この端末内の集計）</h2>
+            <h2 className="panel-title">系統別の成績（この端末内の集計・判定幅 {JUDGE_TIMING_LABELS[judgeTiming]}）</h2>
             <div className="panel-sub" style={{ marginTop: 2 }}>
               総完走記録 <strong>{profile.totalPlays} プレイ</strong> ／ 計測済み系統{' '}
               <strong>{profile.playedModeCount} / 12</strong> ／ 総合平均スコア率{' '}

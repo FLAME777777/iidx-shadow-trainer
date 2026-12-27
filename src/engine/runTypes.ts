@@ -1,3 +1,4 @@
+import type { JudgeWindows } from './judge';
 import type {
   BpmSegment,
   ChartNote,
@@ -6,6 +7,7 @@ import type {
   InputEdgeKind,
   InputSource,
   JudgeCounts,
+  JudgeTiming,
   PlacementOption,
   PlayHistoryEntry,
   PlaySettings,
@@ -88,6 +90,8 @@ export interface RunRecord {
   start: { kind: RunStartKind; chartMs: number };
   outcome: RunOutcome;
   initialGaugeType: GaugeType;
+  /** 使った判定幅。選べるようになる前の記録にはなく、normal とみなす */
+  judgeTiming?: { id: JudgeTiming; windows: JudgeWindows };
   initialRate: number;
   initialNoteCount: number;
   finalWatermarkMs: number | null;

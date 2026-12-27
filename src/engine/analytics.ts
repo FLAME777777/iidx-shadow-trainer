@@ -1,3 +1,4 @@
+import { isJudgeTiming } from './judge';
 import { MIXABLE_MODE_LABELS, applyLevelScaling } from './generator';
 import { storageKey } from './identity';
 import { RATE_MAX, RATE_MIN } from './limits';
@@ -302,6 +303,7 @@ export function sanitizeHistoryEntry(item: Record<string, unknown>): PlayHistory
       item.weakestLane <= 7
         ? item.weakestLane
         : null,
+    ...(isJudgeTiming(item.judgeTiming) ? { judgeTiming: item.judgeTiming } : {}),
   };
 }
 

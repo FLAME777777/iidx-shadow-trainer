@@ -1,6 +1,6 @@
 import { computeChartHash } from './chartHash';
 import { InputLog } from './inputLog';
-import { JudgeEngine } from './judge';
+import { JUDGE_TIMINGS, JudgeEngine } from './judge';
 import { GENERATOR_VERSION, JUDGE_VERSION, PLACEMENT_VERSION } from './limits';
 import { buildDigest } from './replay';
 import { computeResultSummary } from './resultStats';
@@ -16,6 +16,7 @@ import type {
 import type {
   ChartData,
   GaugeType,
+  JudgeTiming,
   PlacementOption,
   PlayHistoryEntry,
   PlaySettings,
@@ -51,6 +52,7 @@ interface ActiveRun {
   startMs: number;
   initialNoteCount: number;
   initialGaugeType: GaugeType;
+  judgeTiming: JudgeTiming;
   rate: number;
   controls: RunControl[];
 }
@@ -67,6 +69,7 @@ export class PlaySession {
   private placement: PlacementOption = 'regular';
   private placementSeed = 0;
   private gaugeType: GaugeType = 'normal';
+  private judgeTiming: JudgeTiming = 'normal';
   private run: ActiveRun | null = null;
   private hashCache: { chart: ChartData; noteCount: number; hash: string } | null = null;
 
@@ -97,7 +100,7 @@ export class PlaySession {
   public restart(startKind: RunStartKind, startMs: number): void {
     this.close('interrupted');
     if (!this.chart) return;
-    this.judge.reset(this.chart.notes, this.gaugeType);
+    this.judge.reset(this.chart.notes, this.gaugeType, JUDGE_TIMINGS[this.judgeTiming]);
     if (startKind !== 'start') this.judge.resetFromTime(startMs);
     this.log.clear();
     this.run = {
@@ -108,6 +111,7 @@ export class PlaySession {
       startMs,
       initialNoteCount: this.chart.notes.length,
       initialGaugeType: this.gaugeType,
+      judgeTiming: this.judgeTiming,
       rate: 1,
       controls: [],
     };
@@ -145,6 +149,15 @@ export class PlaySession {
     if (this.run && this.run.env === null) this.run.initialGaugeType = gaugeType;
     else this.control({ type: 'gauge', gaugeType, chartMs });
     this.judge.setGaugeType(gaugeType);
+  }
+
+  /**
+   * 判定幅を変える。1つの記録に2つの判定幅を混ぜないため、始めたプレイには効かず、次に始めるときから使う。
+   */
+  public setJudgeTiming(judgeTiming: JudgeTiming): void {
+    if (this.judgeTiming === judgeTiming) return;
+    this.judgeTiming = judgeTiming;
+    if (this.run && this.run.env === null) this.restart(this.run.startKind, this.run.startMs);
   }
 
   /** 無限モードの追記。chart.notes は同じ配列へ追記済みであること。 */
@@ -218,6 +231,7 @@ export class PlaySession {
       start: { kind: run.startKind, chartMs: run.startMs },
       outcome,
       initialGaugeType: run.initialGaugeType,
+      judgeTiming: { id: run.judgeTiming, windows: structuredClone(JUDGE_TIMINGS[run.judgeTiming]) },
       initialRate: run.env.rate,
       initialNoteCount: run.initialNoteCount,
       finalWatermarkMs: Number.isFinite(w) ? w : null,
@@ -270,6 +284,7 @@ export class PlaySession {
       meanMs: summary.meanMs,
       sdMs: summary.sdMs,
       weakestLane: summary.weakestLane,
+      judgeTiming: run.judgeTiming,
     };
   }
 
