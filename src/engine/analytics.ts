@@ -64,10 +64,10 @@ export const WEAKNESS_MENUS: WeaknessMenuItem[] = [
     id: 'wm-randa-basic',
     title: '1. ☆12 地力入門（重乱打）',
     subtitle: '基礎物量・脱力処理',
-    recommendedText: '重乱打 × Lv.3 × 0.90x',
-    guide: '左右バランス均等で脱力して叩ける速度から開始し、安定したら 1.00x・Lv.4〜5 へ段階アップします。',
+    recommendedText: '重乱打 × Lv.9 × 0.90x',
+    guide: '左右バランス均等で脱力して叩ける速度から開始し、安定したら 1.00x・Lv.10〜11 へ段階アップします。',
     presetId: 'heavy-randa',
-    level: 3,
+    level: 9,
     playbackRate: 0.9,
     placement: 'regular',
     configPatch: { handBalance: 0, measures: 32 },
@@ -87,9 +87,9 @@ export const WEAKNESS_MENUS: WeaknessMenuItem[] = [
   {
     id: 'wm-rensara-rhythm',
     title: '3. 連皿リズム感覚の強化',
-    subtitle: '16/12/24分 拍境界切替',
-    recommendedText: '連皿・音楽的混合 × Lv.4 × 緩和「標準」',
-    guide: '皿音をはっきり聴きながら16/12/24分の切替を体感で覚えます。慣れたら難所緩和を「ハード」へ。',
+    subtitle: '規則的な16分と短い休み',
+    recommendedText: '連皿（体力型） × Lv.4',
+    guide: '皿音をはっきり聴きながら、同じ速さを保ちます。慣れたらレベルを上げるか、ほかの型へ進みます。',
     presetId: 'scratch-rensara-mix',
     level: 4,
     playbackRate: 1.0,
@@ -98,13 +98,13 @@ export const WEAKNESS_MENUS: WeaknessMenuItem[] = [
   },
   {
     id: 'wm-gachi-gap',
-    title: '4. 発狂・st帯の空きレーン腕押し',
-    subtitle: '5〜6個押し毎打移動＋7個アクセント',
-    recommendedText: '超高密度ガチ押し(16分) × Lv.13 × 0.85x',
-    guide: 'まずは 0.85x で毎打移動する「押さない空きレーン」を見ることに慣れ、段階的に 1.00x へ近づけます。',
+    title: '4. ガチ押しの持久力',
+    subtitle: '1打2鍵前後が続く腕押し',
+    recommendedText: 'ガチ押し(16分) × Lv.8 × 0.95x',
+    guide: 'まずは 0.95x で押し切れることを確かめ、安定したら 1.00x、次のレベルへ進みます。',
     presetId: 'gachi-16th-st',
-    level: 13,
-    playbackRate: 0.85,
+    level: 8,
+    playbackRate: 0.95,
     placement: 'regular',
     configPatch: { measures: 32 },
   },
@@ -202,7 +202,7 @@ export function buildCountermeasureLaunch(
     Math.min(16, Math.round(avgLevel ?? fallbackLevel))
   ) as DifficultyLevel;
   const presetId =
-    mode === 'gachi' && targetLv >= 12 ? 'gachi-16th-st' : MODE_DEFAULT_PRESET[mode];
+    MODE_DEFAULT_PRESET[mode];
   const scaled = applyLevelScaling(
     { ...DEFAULT_GENERATOR_CONFIG, measures: 32 },
     targetLv,

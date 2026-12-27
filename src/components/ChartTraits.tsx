@@ -8,7 +8,8 @@ import {
 import type { ChartTraits, RadarAxis, RadarValues, TraitTag } from '../engine/chartTraits';
 import { laneLimitReason, missingTraits } from '../engine/traitGenerator';
 import type { ScratchKeyStats } from '../engine/scratchKeys';
-import type { GeneratorConfig, PlaySide } from '../engine/types';
+import type { GeneratorConfig, PlaySide, RensaraStyle } from '../engine/types';
+import { RensaraStylePicker } from './RensaraStylePicker';
 import { ScratchKeysPicker } from './ScratchKeysPicker';
 import type { ScratchKeysSetting } from './ScratchKeysPicker';
 
@@ -99,13 +100,14 @@ interface TraitPickerProps {
   /** 階段を坂に絞るか。階段を選んでいるときだけ意味を持つ */
   wantSlope: boolean;
   traits: ChartTraits;
-  config: Pick<GeneratorConfig, 'keyLanes' | 'scratchKeys' | 'scratchOverlap' | 'arrange'>;
+  config: Pick<GeneratorConfig, 'keyLanes' | 'scratchKeys' | 'scratchOverlap' | 'arrange' | 'rensaraStyles'>;
   side: PlaySide;
   scratchStats: ScratchKeyStats;
   maxTargets: number;
   onToggle: (tag: TraitTag) => void;
   onSlopeChange: (slope: boolean) => void;
   onScratchKeysChange: (next: ScratchKeysSetting) => void;
+  onRensaraStylesChange: (styles: RensaraStyle[] | undefined) => void;
 }
 
 export function TraitPicker({
@@ -119,6 +121,7 @@ export function TraitPicker({
   onToggle,
   onSlopeChange,
   onScratchKeysChange,
+  onRensaraStylesChange,
 }: TraitPickerProps) {
   const missing = missingTraits(traits, targets, wantSlope);
   const showScratchKeys =
@@ -163,6 +166,9 @@ export function TraitPicker({
                     </button>
                   ))}
                 </span>
+              )}
+              {group.tags.includes('rensara') && targets.includes('rensara') && (
+                <RensaraStylePicker config={config} onChange={onRensaraStylesChange} />
               )}
               {group.tags.includes('scratch') && showScratchKeys && (
                 <ScratchKeysPicker

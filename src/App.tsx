@@ -11,6 +11,7 @@ import { InlineNumberInput } from './components/InlineNumberInput';
 import { ArrangePanel } from './components/ArrangePanel';
 import { KeyLanePicker } from './components/KeyLanePicker';
 import { RensaraGapField } from './components/RensaraGapField';
+import { RensaraStylePicker } from './components/RensaraStylePicker';
 import { ResultView } from './components/ResultView';
 import type { ScratchKeysSetting } from './components/ScratchKeysPicker';
 import { HandclapEngine } from './engine/audio';
@@ -28,7 +29,6 @@ import {
 } from './engine/gamepad';
 import type { GamepadDebugSnapshot } from './engine/gamepad';
 import {
-  DIFFICULTY_LEVELS,
   DRILL_PATTERN_LIST,
   MIXABLE_MODE_LABELS,
   TRAINING_PRESETS,
@@ -39,7 +39,6 @@ import {
   createPlacementProcessor,
   generateChart,
   getGachiIntervalInfo,
-  getLevelMeta,
   rebuildMeasureStats,
   rescaleLevelKeepingEdits,
   resolveEffectiveJackGuardMs,
@@ -48,6 +47,8 @@ import type { PlacementProcessor } from './engine/generator';
 import { createArranger, densestSection } from './engine/arrange';
 import { APP_NAME, SHARE_PREFIX, storageKey } from './engine/identity';
 import { laneDensityScale } from './engine/keyLanes';
+import { DIFFICULTY_LEVELS, getLevelMeta, levelBandLabel } from './engine/levels';
+import { DENSITY_RANGE, GENERATOR_VERSION } from './engine/limits';
 import { measureScratchKeys, scratchKeyGroup } from './engine/scratchKeys';
 import {
   JUDGE_OFFSET_MAX,
@@ -116,6 +117,7 @@ import type {
   SavedChartItem,
   ScratchRhythmMode,
   ScratchSoundPreset,
+  RensaraStyle,
   ScratchStyle,
   ScratchVisualMode,
   SoflanType,
@@ -709,7 +711,7 @@ export default function App() {
       outcome,
       traitLabel: formatTags(analyzeGenerated(curChart, liveRateRef.current)),
       levelLabel: meta.shortLabel,
-      tableTag: meta.tableTag,
+      tableTag: levelBandLabel(curChart.config.mode, curChart.config.level),
       bpm: curChart.config.bpm,
       playbackRate: liveRateRef.current,
       placementLabel: plInfo?.label ?? '正規',
@@ -761,6 +763,16 @@ export default function App() {
       return targetTags.length > 0
         ? configForTraits(next, next.level, targetTags, wantSlope).config
         : next;
+    });
+  };
+
+  /** 連皿の型を変える。型によって合う BPM と密度が違うので、設定を決め直す */
+  const changeRensaraStyles = (rensaraStyles: RensaraStyle[] | undefined) => {
+    setGenConfig((c) => {
+      const next = { ...c, rensaraStyles };
+      return targetTags.length > 0
+        ? configForTraits(next, next.level, targetTags, wantSlope).config
+        : applyLevelScaling(next, next.level, selectedPresetId || undefined);
     });
   };
 
@@ -1360,6 +1372,9 @@ export default function App() {
   };
 
   const handleLoadSharedChart = (decoded: DecodedShareResult) => {
+    if (decoded.generatorVersion !== GENERATOR_VERSION) {
+      window.alert('このコードは前の版で作られたものです。設定は引き継ぎますが、元とは別の譜面になります。');
+    }
     setGenConfig(decoded.config);
     setTargetTags([]);
     setSelectedPresetId('');
@@ -1550,7 +1565,7 @@ export default function App() {
   const handleSaveCurrentChart = () => {
     const meta = getLevelMeta(genConfig.level);
     const title =
-      saveTitle.trim() || `${meta.shortLabel}(${meta.tableTag}) ${formatTags(traits)} BPM${genConfig.bpm}`;
+      saveTitle.trim() || `${meta.shortLabel}(${levelBandLabel(genConfig.mode, genConfig.level)}) ${formatTags(traits)} BPM${genConfig.bpm}`;
     const item: SavedChartItem = {
       id: `${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       title: title.slice(0, 60),
@@ -1571,7 +1586,7 @@ export default function App() {
   const handleCopyShareCode = async () => {
     const meta = getLevelMeta(genConfig.level);
     const title =
-      saveTitle.trim() || `${meta.shortLabel}(${meta.tableTag}) ${formatTags(traits)} BPM${genConfig.bpm}`;
+      saveTitle.trim() || `${meta.shortLabel}(${levelBandLabel(genConfig.mode, genConfig.level)}) ${formatTags(traits)} BPM${genConfig.bpm}`;
     const code = encodeShareCode(genConfig, title, saveComment, {
       placement: settings.placement,
       placementSeed: settings.placementSeed,
@@ -1616,6 +1631,7 @@ export default function App() {
   const effectiveWhite = computeEffectiveWhite(settings);
   const maxMeasureNotes = Math.max(1, ...displayedStats.map((s) => s.total));
   const currentLevelMeta = getLevelMeta(genConfig.level);
+  const currentBand = levelBandLabel(genConfig.mode, genConfig.level);
   const gachiInfo = getGachiIntervalInfo(genConfig.bpm, genConfig.gachiDivision, genConfig.level);
   const isTheaterActive = settings.theaterMode || (settings.theaterAutoOnPlay && isPlaying);
   const activePlacementInfo = PLACEMENT_OPTIONS.find((p) => p.id === settings.placement);
@@ -1814,7 +1830,7 @@ export default function App() {
 
               <div className="hud-box">
                 <div className="hud-label">
-                  {currentLevelMeta.shortLabel} ({currentLevelMeta.tableTag})
+                  {currentLevelMeta.shortLabel} ({currentBand})
                 </div>
                 <TraitTagList traits={traits} />
                 <div className="hud-label" style={{ marginTop: 6 }}>
@@ -1855,7 +1871,7 @@ export default function App() {
               <div className="theater-mini-row">
                 <span>
                   <strong>
-                    {currentLevelMeta.shortLabel} ({currentLevelMeta.tableTag}) / {formatTags(traits)}
+                    {currentLevelMeta.shortLabel} ({currentBand}) / {formatTags(traits)}
                   </strong>{' '}
                   — MEASURE{' '}
                   <span className="mono-accent">
@@ -2067,6 +2083,7 @@ export default function App() {
                   side={settings.side}
                   scratchStats={scratchStats}
                   onScratchKeysChange={changeKeySettings}
+                  onRensaraStylesChange={changeRensaraStyles}
                   maxTargets={MAX_TARGET_TAGS}
                   onToggle={toggleTargetTag}
                   onSlopeChange={changeSlope}
@@ -2082,21 +2099,21 @@ export default function App() {
                 />
 
                 <div className="info-hint" style={{ marginBottom: 6, color: '#cbd5e1' }}>
-                  選択中（独自強度・参考値）: <strong>{currentLevelMeta.title}</strong>
+                  選択中: <strong>{currentLevelMeta.shortLabel}（{currentBand} 前後の実譜面を参考にした独自の強度）</strong>
                 </div>
 
                 <div className="level-strip-16">
                   {DIFFICULTY_LEVELS.map((meta) => (
                     <button
                       key={meta.level}
-                      title={meta.title}
+                      title={`${meta.shortLabel}（参考: ${levelBandLabel(genConfig.mode, meta.level)}）`}
                       className={`level-btn-rich tier-${meta.tier} ${
                         genConfig.level === meta.level ? 'active' : ''
                       }`}
                       onClick={() => handleSelectLevel(meta.level)}
                     >
                       <span className="lv-num">{meta.shortLabel}</span>
-                      <span className="lv-tag">{meta.tableTag}</span>
+                      <span className="lv-tag">{levelBandLabel(genConfig.mode, meta.level)}</span>
                     </button>
                   ))}
                 </div>
@@ -2209,7 +2226,7 @@ export default function App() {
                   {genConfig.mode === 'chord' ? (
                     <div className="field">
                       <div className="field-head">
-                        <span>平均同時押し数（8分主体・上限約30n/s）</span>
+                        <span>平均同時押し数（8分主体）</span>
                         <InlineNumberInput
                           value={genConfig.chordAvgCount}
                           min={2.0}
@@ -2241,8 +2258,8 @@ export default function App() {
                         </span>
                         <InlineNumberInput
                           value={genConfig.density}
-                          min={4}
-                          max={70}
+                          min={DENSITY_RANGE.min}
+                          max={DENSITY_RANGE.max}
                           step={0.5}
                           decimals={1}
                           unit="n/s"
@@ -2251,8 +2268,8 @@ export default function App() {
                       </div>
                       <input
                         type="range"
-                        min={4}
-                        max={70}
+                        min={DENSITY_RANGE.min}
+                        max={DENSITY_RANGE.max}
                         step={0.5}
                         value={genConfig.density}
                         onChange={(e) =>
@@ -2415,7 +2432,7 @@ export default function App() {
                           ).toFixed(1)}
                           個
                         </strong>
-                        ・Lv.14〜16はアクセント7個全押しあり／連続禁止）
+                        ）
                       </div>
                       {gachiInfo.belowMinWarning && (
                         <div className="error-text" style={{ marginTop: 2 }}>
@@ -2504,7 +2521,7 @@ export default function App() {
                         ))}
                       </div>
                       <div className="info-hint">
-                        Lv.1〜3 は 1本・左右の手分離＆余白あり／Lv.4〜8 で 2本・Lv.9以上で 3本同時CNが解放されます。
+                        Lv.1〜3 は1本、Lv.4〜11 は2本、Lv.12 以上は3本まで同時に押さえます。
                       </div>
                     </div>
                   )}
@@ -2518,7 +2535,7 @@ export default function App() {
                         <span className="panel-sub">皿タイプ:</span>
                         {(
                           [
-                            { id: 'complex', label: '皿複合（裏皿・2〜3枚皿）' },
+                            { id: 'complex', label: '散らした皿（裏皿・2〜3枚皿）' },
                             { id: 'rensara', label: '連皿特化' },
                           ] as { id: ScratchStyle; label: string }[]
                         ).map((st) => (
@@ -2539,7 +2556,7 @@ export default function App() {
                             { id: '16', label: '16分地帯' },
                             { id: '12', label: '12分地帯' },
                             { id: '24', label: '24分地帯' },
-                            { id: 'musical-mix', label: '音楽的混合（16/12/24分）' },
+                            { id: 'musical-mix', label: 'おまかせ' },
                           ] as { id: ScratchRhythmMode; label: string }[]
                         ).map((rh) => (
                           <button
@@ -2552,6 +2569,9 @@ export default function App() {
                           </button>
                         ))}
                       </div>
+                      {genConfig.scratchStyle === 'rensara' && targetTags.length === 0 && (
+                        <RensaraStylePicker config={genConfig} onChange={changeRensaraStyles} />
+                      )}
                       {genConfig.scratchStyle === 'rensara' && (
                         <RensaraGapField
                           config={genConfig}
@@ -2724,7 +2744,7 @@ export default function App() {
                     >
                       <div className="inline-row">
                         <span className="panel-sub">切替区間:</span>
-                        {([4, 8] as const).map((blk) => (
+                        {([2, 4, 8] as const).map((blk) => (
                           <button
                             key={blk}
                             className={`pill ${genConfig.mixBlockMeasures === blk ? 'active' : ''}`}
@@ -3695,7 +3715,7 @@ export default function App() {
                   <input
                     type="text"
                     className="text-input"
-                    placeholder="譜面タイトル（例：st10 空きレーン移動ガチ押し）"
+                    placeholder="譜面タイトル（例：苦手な連皿 Lv.8）"
                     value={saveTitle}
                     onChange={(e) => setSaveTitle(e.target.value)}
                   />

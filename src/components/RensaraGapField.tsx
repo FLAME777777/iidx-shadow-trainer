@@ -3,7 +3,7 @@ import type { GeneratorConfig } from '../engine/types';
 import { InlineNumberInput } from './InlineNumberInput';
 
 interface RensaraGapFieldProps {
-  config: Pick<GeneratorConfig, 'level' | 'bpm' | 'scratchRhythm' | 'scratchMinGapMs'>;
+  config: Pick<GeneratorConfig, 'level' | 'bpm' | 'scratchRhythm' | 'scratchMinGapMs' | 'rensaraStyles'>;
   /** 再生の倍率 */
   rate: number;
   onChange: (minGapMs: number | undefined) => void;
@@ -25,7 +25,7 @@ export function RensaraGapField({ config, rate, onChange }: RensaraGapFieldProps
           checked={custom === undefined}
           onChange={(e) => onChange(e.target.checked ? undefined : minGapMs)}
         />
-        レベルに合わせる
+        レベルと枚数に合わせる
       </label>
       <InlineNumberInput
         value={minGapMs}

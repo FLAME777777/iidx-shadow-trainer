@@ -56,6 +56,8 @@ export type DrillPatternId =
 
 export type SoflanType = 'step-up' | 'rapid-ramp' | 'sudden-shift';
 export type ScratchStyle = 'complex' | 'rensara';
+/** 連皿の型。体力型・技巧型・高速バースト型・実戦型 */
+export type RensaraStyle = 'stamina' | 'tricky' | 'burst' | 'combat';
 export type ScratchRhythmMode = '16' | '12' | '24' | 'musical-mix';
 export type CnStyle = 'hold-and-tap' | 'complex-swap' | 'mixed';
 export type StairsDivision = 12 | 16 | 24 | 32 | 'mix';
@@ -212,6 +214,10 @@ export interface GeneratorConfig {
   scratchRhythm: ScratchRhythmMode;
   /** 連皿の最小間隔（ms、等倍のとき）。指定しなければレベルで決まる */
   scratchMinGapMs?: number;
+  /** 連皿の型。2つ以上なら4小節ごとに切り替える。体力型だけのときは持たない */
+  rensaraStyles?: RensaraStyle[];
+  /** 鍵盤の譜面（mix）に連皿を重ねる。alternate は4小節ごとに、散らした皿と切り替える */
+  rensaraOverlay?: 'all' | 'alternate';
   cnStyle: CnStyle;
   cnMaxHolds: 1 | 2 | 3;
   zureDivision: 24 | 32 | 48;
@@ -224,7 +230,7 @@ export interface GeneratorConfig {
   axisTrillRate: number;
   drillPattern: DrillPatternId;
   drillMirrorAlternate: boolean;
-  mixBlockMeasures: 4 | 8;
+  mixBlockMeasures: 2 | 4 | 8;
   mixModes: MixableMode[];
   /** 使う鍵盤（1〜7 の昇順）。7鍵すべてを使うときは持たない */
   keyLanes?: number[];
