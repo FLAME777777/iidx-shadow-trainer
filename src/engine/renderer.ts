@@ -301,7 +301,7 @@ export function renderPlayfield(
 
     if (note.type === 1 && note.end !== undefined) {
       // 途中離し・始点失敗のときは、暗くして残す
-      const { base, lit } = longNoteColors(note, kind, colors);
+      const { base, lit } = longNoteColors(note, kind, colors, settings.hcnLikeCn);
       const isMulti = note.mss !== undefined;
       const isHolding = Boolean(settings.judgeEnabled && judgeState?.holdingNoteIds.has(note.id));
       if (isHolding) holdingLanes.set(note.l, lit);
@@ -311,16 +311,16 @@ export function renderPlayfield(
       const clampedTop = Math.max(yEnd, 0);
 
       const failedBodyFill = isScratch
-        ? 'rgba(92, 42, 48, 0.36)'
+        ? 'rgba(44, 42, 48, 0.6)'
         : isBlueKey
           ? 'rgba(38, 56, 88, 0.36)'
           : 'rgba(92, 98, 110, 0.30)';
       const failedBorder = isScratch
-        ? 'rgba(128, 58, 66, 0.50)'
+        ? isMulti ? 'rgba(150, 154, 164, 0.5)' : 'rgba(128, 58, 66, 0.6)'
         : isBlueKey
           ? 'rgba(62, 88, 130, 0.52)'
           : 'rgba(125, 134, 148, 0.46)';
-      const failedCapColor = isScratch ? '#5e2c34' : isBlueKey ? '#2d4368' : '#535b68';
+      const failedCapColor = isScratch ? (isMulti ? '#5a5e68' : '#5e2c34') : isBlueKey ? '#2d4368' : '#535b68';
 
       const drawCap = (y: number, marked: boolean) => {
         if (isFailed) {
@@ -340,7 +340,7 @@ export function renderPlayfield(
           ctx.lineWidth = 1.2;
           ctx.strokeRect(x + 3.5, clampedTop, Math.max(2, w - 7), clampedBottom - clampedTop);
         } else {
-          drawCnBody(ctx, base, isHolding ? lit : null, x, clampedTop, w, clampedBottom);
+          drawCnBody(ctx, base, isHolding ? lit : null, x, clampedTop, w, clampedBottom, isScratch);
         }
       }
 

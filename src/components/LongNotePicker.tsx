@@ -1,5 +1,6 @@
-import { HCN_MIN_LEVEL } from '../engine/longNotes';
-import type { GeneratorConfig } from '../engine/types';
+import { useMemo } from 'react';
+import { countLongNotes } from '../engine/longNotes';
+import type { ChartNote, GeneratorConfig } from '../engine/types';
 
 const HCN_OPTIONS: { id: GeneratorConfig['hcn']; label: string }[] = [
   { id: undefined, label: 'なし' },
@@ -7,56 +8,51 @@ const HCN_OPTIONS: { id: GeneratorConfig['hcn']; label: string }[] = [
   { id: 'all', label: 'すべて' },
 ];
 
-/** CN や皿の譜面に、BSS・MSS と HCN を入れるか */
+/** CN や皿の譜面に、BSS・MSS と HCN を入れるか。実際に入った数も示す */
 export function LongNotePicker({
   config,
+  notes,
   onChange,
 }: {
   config: GeneratorConfig;
+  notes: readonly ChartNote[];
   onChange: (next: GeneratorConfig) => void;
 }) {
-  const hcnReady = config.level >= HCN_MIN_LEVEL;
+  const counts = useMemo(() => countLongNotes(notes), [notes]);
   const pill = (active: boolean) => ({
     className: `pill ${active ? 'active' : ''}`,
     style: { padding: '4px 10px', fontSize: 12 },
   });
+  const set = <K extends 'bss' | 'mss' | 'hcn'>(key: K, value: GeneratorConfig[K]) => {
+    const next = { ...config };
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+    onChange(next);
+  };
   return (
     <div className="sub-options">
-      <span className="panel-sub">BSS・MSS（皿の長押し）:</span>
-      {([true, false] as const).map((on) => (
-        <button
-          key={String(on)}
-          {...pill((config.longScratch !== 'off') === on)}
-          onClick={() => {
-            const next = { ...config };
-            if (on) delete next.longScratch;
-            else next.longScratch = 'off';
-            onChange(next);
-          }}
-        >
-          {on ? 'あり' : 'なし'}
-        </button>
+      {(['bss', 'mss'] as const).map((key) => (
+        <span key={key} className="inline-row" style={{ gap: 6, marginRight: 10 }}>
+          <span className="panel-sub">{key === 'bss' ? 'BSS（皿の長押し）' : 'MSS（往復）'}:</span>
+          <button {...pill(config[key] !== 'off')} onClick={() => set(key, undefined)}>
+            出す
+          </button>
+          <button {...pill(config[key] === 'off')} onClick={() => set(key, 'off')}>
+            出さない
+          </button>
+        </span>
       ))}
-      <span className="panel-sub" style={{ marginLeft: 10 }}>
-        HCN:
+      <span className="inline-row" style={{ gap: 6 }}>
+        <span className="panel-sub">HCN（離すとゲージが減り続ける CN）:</span>
+        {HCN_OPTIONS.map((o) => (
+          <button key={o.label} {...pill(config.hcn === o.id)} onClick={() => set('hcn', o.id)}>
+            {o.label}
+          </button>
+        ))}
       </span>
-      {HCN_OPTIONS.map((o) => (
-        <button
-          key={o.label}
-          {...pill(hcnReady ? config.hcn === o.id : o.id === undefined)}
-          disabled={!hcnReady}
-          title={hcnReady ? undefined : `Lv.${HCN_MIN_LEVEL} から選べます`}
-          onClick={() => {
-            const next = { ...config };
-            if (o.id) next.hcn = o.id;
-            else delete next.hcn;
-            onChange(next);
-          }}
-        >
-          {o.label}
-        </button>
-      ))}
-      {!hcnReady && <span className="panel-sub">HCN は Lv.{HCN_MIN_LEVEL} から</span>}
+      <div className="panel-sub" style={{ marginTop: 4 }}>
+        この譜面: CN {counts.cn}・HCN {counts.hcn}・BSS {counts.bss}・MSS {counts.mss}
+      </div>
     </div>
   );
 }

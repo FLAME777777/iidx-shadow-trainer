@@ -105,7 +105,7 @@ describe('連皿のまとまり', () => {
     for (const level of LEVELS) {
       const totals = [0, 0, 0];
       for (let seed = 1; seed <= 20; seed++) {
-        const counts = bars(generateChart(rensara(level, { seed, measures: 16, longScratch: 'off' }))).map((b) => b.length);
+        const counts = bars(generateChart(rensara(level, { seed, measures: 16, bss: 'off', mss: 'off' }))).map((b) => b.length);
         expect(counts.slice(8, 10)).toEqual([0, 0]);
         totals.forEach((_, i) => {
           totals[i] += counts.slice(i * 4, i * 4 + 4).reduce((a, b) => a + b, 0);

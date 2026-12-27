@@ -136,6 +136,7 @@ export const DEFAULT_PLAY_SETTINGS: PlaySettings = {
   judgePositionPct: 38,
   judgeStyle: 'arcade-flash',
   bombLevel: 'strong',
+  hcnLikeCn: false,
   showFastSlow: true,
   showEarlyLateMs: true,
   scratchVisualMode: 'normal',
@@ -378,7 +379,9 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
     cnStyle,
     cnMaxHolds,
     ...(obj.hcn === 'some' || obj.hcn === 'all' ? { hcn: obj.hcn } : {}),
-    ...(obj.longScratch === 'off' ? { longScratch: 'off' as const } : {}),
+    // longScratch は、BSS と MSS をまとめて切っていたころの項目
+    ...(obj.bss === 'off' || obj.longScratch === 'off' ? { bss: 'off' as const } : {}),
+    ...(obj.mss === 'off' || obj.longScratch === 'off' ? { mss: 'off' as const } : {}),
     zureDivision,
     zureRate: Number(clampNum(obj.zureRate, 0.05, 0.5, d.zureRate).toFixed(2)),
     soflanType,
@@ -521,6 +524,7 @@ export function loadPlaySettings(): PlaySettings {
         obj.bombLevel === 'off' || obj.bombLevel === 'weak' || obj.bombLevel === 'strong'
           ? (obj.bombLevel as BombLevel)
           : d.bombLevel,
+      hcnLikeCn: obj.hcnLikeCn === true,
       showFastSlow: obj.showFastSlow === undefined ? d.showFastSlow : Boolean(obj.showFastSlow),
       showEarlyLateMs:
         obj.showEarlyLateMs === undefined ? d.showEarlyLateMs : Boolean(obj.showEarlyLateMs),
