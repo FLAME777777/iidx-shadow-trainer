@@ -686,8 +686,8 @@ const ENDURANCE_WAVE = [
 const CN_EDGE_MS = 110;
 /** 山とみなす起伏の高さ */
 const PEAK_WAVE = 1.35;
-/** Lv.11 までの乱打の起伏の深さ。打鍵の偶然の偏りが加わるので、ほかの系統より浅くする */
-const RANDA_WAVE_DEPTH = 0.6;
+/** Lv.11 までの乱打の、山の高さと谷の深さの割合。山は打鍵の偶然の偏りが加わるので、ほかの系統より低くする */
+const RANDA_DEPTH = { peak: 0.6, valley: 1.2 };
 /** Lv.12 までのズレの譜面の、密度の割合と起伏の深さ。平均を下げて、山は残す */
 const ZURE_EASE: LevelSpan = [0.92, 0.86];
 const ZURE_WAVE_DEPTH = 1.1;
@@ -1092,7 +1092,8 @@ function generateChunkMeasures(
           ? 0.52 + 0.48 * (bpm / chart.referenceBpm)
           : 1.0;
       const soflanRelief = blendRelief(rawSoflanFactor);
-      const waveDepth = mode === 'randa' && config.level < 12 ? RANDA_WAVE_DEPTH : 1;
+      const waveDepth =
+        config.mode === 'randa' && config.level < 12 ? (barWave > 1 ? RANDA_DEPTH.peak : RANDA_DEPTH.valley) : 1;
       const effectiveDensity = density * (1 + (barWave - 1) * waveDepth) * soflanRelief;
 
       const slotsPerSec16 = (bpm / 60) * 4;
