@@ -50,6 +50,12 @@ describe('縦連', () => {
       }
   });
 
+  it('ほかの傾向と混ぜても、縦連の傾向が残る', () => {
+    for (const other of ['randa', 'stairs', 'axis'] as TraitTag[])
+      for (const level of LEVELS)
+        expect(configForTraits({ ...DEFAULT_GENERATOR_CONFIG, seed: 7919 }, level, [other, 'jack']).missing).toEqual([]);
+  });
+
   it('長い縦連を選んだときだけ、5〜8回続く', () => {
     for (const level of LEVELS) {
       const longest = Math.max(...jackRuns(chartOf('jack', level, 31, { jackRun: 'long' })));
