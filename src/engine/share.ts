@@ -1,3 +1,4 @@
+import { NOTE_DESIGNS, NOTE_THICKNESS } from './noteDesign';
 import { isJudgeTiming } from './judge';
 import { ACCEPTED_SHARE_PREFIXES, SHARE_PREFIX, storageKey } from './identity';
 import { sanitizeArrange } from './arrange';
@@ -47,12 +48,12 @@ const SAVED_CHARTS_KEY = storageKey('saved-charts-v1');
 
 export const DEFAULT_NOTE_COLORS: NoteColors = {
   whiteKey: '#ffffff',
-  blueKey: '#30a8ff',
-  scratch: '#ff2040',
+  blueKey: '#2448f4',
+  scratch: '#f01418',
   judgeLine: '#ff1828',
   cnWhite: '#ffffff',
-  cnBlue: '#30a8ff',
-  cnScratch: '#ff2040',
+  cnBlue: '#2448f4',
+  cnScratch: '#f01418',
   cnBody: '#ffc21e',
   cnBlueLit: '#48c4ff',
   cnScratchLit: '#ff8a1e',
@@ -60,6 +61,9 @@ export const DEFAULT_NOTE_COLORS: NoteColors = {
   hcnBlue: '#a044ff',
   hcnScratch: '#f038d0',
   mss: '#eef2f8',
+  beamScratch: '#1be1e0',
+  beamWhite: '#4287e5',
+  beamBlue: '#85c6e2',
 };
 
 export const COLOR_PALETTES: Record<Exclude<ColorPalettePreset, 'custom'>, NoteColors> = {
@@ -80,6 +84,9 @@ export const COLOR_PALETTES: Record<Exclude<ColorPalettePreset, 'custom'>, NoteC
     hcnBlue: '#cc79a7',
     hcnScratch: '#009e73',
     mss: '#eef2f8',
+    beamScratch: '#e69f00',
+    beamWhite: '#56b4e9',
+    beamBlue: '#0072b2',
   },
   'high-contrast': {
     whiteKey: '#ffffff',
@@ -96,6 +103,9 @@ export const COLOR_PALETTES: Record<Exclude<ColorPalettePreset, 'custom'>, NoteC
     hcnBlue: '#b14dff',
     hcnScratch: '#ff4de1',
     mss: '#ffffff',
+    beamScratch: '#1be1e0',
+    beamWhite: '#ffffff',
+    beamBlue: '#00e5ff',
   },
 };
 
@@ -137,6 +147,11 @@ export const DEFAULT_PLAY_SETTINGS: PlaySettings = {
   judgeStyle: 'arcade-flash',
   bombLevel: 'strong',
   hcnLikeCn: false,
+  noteDesign: 'default',
+  cnDesign: 'default',
+  noteThickness: 'normal',
+  frameEnabled: true,
+  fullComboEffect: true,
   showFastSlow: true,
   showEarlyLateMs: true,
   scratchVisualMode: 'normal',
@@ -423,6 +438,9 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
 }
 
 /** 足りない色は既定の色で補う。CN だけの色ができる前の設定では、CN は通常ノーツの色を引き継ぐ */
+const oneOf = <T,>(list: readonly { id: T }[], value: unknown, fallback: T): T =>
+  list.find((x) => x.id === value)?.id ?? fallback;
+
 function sanitizeColors(raw: Partial<NoteColors>): NoteColors {
   const base: NoteColors = {
     ...DEFAULT_NOTE_COLORS,
@@ -525,6 +543,11 @@ export function loadPlaySettings(): PlaySettings {
           ? (obj.bombLevel as BombLevel)
           : d.bombLevel,
       hcnLikeCn: obj.hcnLikeCn === true,
+      noteDesign: oneOf(NOTE_DESIGNS, obj.noteDesign, d.noteDesign),
+      cnDesign: oneOf(NOTE_DESIGNS, obj.cnDesign, d.cnDesign),
+      noteThickness: oneOf(NOTE_THICKNESS, obj.noteThickness, d.noteThickness),
+      frameEnabled: obj.frameEnabled !== false,
+      fullComboEffect: obj.fullComboEffect !== false,
       showFastSlow: obj.showFastSlow === undefined ? d.showFastSlow : Boolean(obj.showFastSlow),
       showEarlyLateMs:
         obj.showEarlyLateMs === undefined ? d.showEarlyLateMs : Boolean(obj.showEarlyLateMs),

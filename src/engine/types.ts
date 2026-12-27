@@ -77,6 +77,8 @@ export type JudgeKind = 'PGREAT' | 'GREAT' | 'GOOD' | 'BAD' | 'POOR';
 export type GaugeType = 'normal' | 'hard' | 'ex-hard';
 /** 判定幅の設定。normal は IIDX、easy は LR2 の EASY、hard は LR2 の HARD に合わせる */
 export type JudgeTiming = 'easy' | 'normal' | 'hard';
+export type NoteDesign = 'default' | 'simple' | 'pastel' | 'photon' | 'light';
+export type NoteThickness = 'extra-thin' | 'thin' | 'normal' | 'thick';
 export type JudgeStyle = 'arcade-flash' | 'fixed-color' | 'monochrome' | 'custom-image';
 /** 叩いた所の光（ボム）の強さ */
 export type BombLevel = 'off' | 'weak' | 'strong';
@@ -152,6 +154,8 @@ export interface JudgeLiveSnapshot {
   completedCnIds: ReadonlySet<number>;
   /** レーンごとの、最後に GREAT 以上で取った判定と時刻（performance.now 基準） */
   laneHits: readonly (LaneHit | null)[];
+  /** 最後の判定でフルコンボになった時刻（performance.now 基準） */
+  fullComboAtPerfMs: number | null;
 }
 
 export interface LaneHit {
@@ -184,6 +188,10 @@ export interface NoteColors {
   hcnBlue: string;
   hcnScratch: string;
   mss: string;
+  /** キービーム。皿・白鍵・黒鍵 */
+  beamScratch: string;
+  beamWhite: string;
+  beamBlue: string;
 }
 
 export interface BpmSegment {
@@ -348,6 +356,13 @@ export interface PlaySettings {
   bombLevel: BombLevel;
   /** HCN を CN と同じ色で描く */
   hcnLikeCn: boolean;
+  noteDesign: NoteDesign;
+  /** CN・BSS・MSS・HCN の始点と終点 */
+  cnDesign: NoteDesign;
+  noteThickness: NoteThickness;
+  /** レーンの枠と、下の台座を描く */
+  frameEnabled: boolean;
+  fullComboEffect: boolean;
   showFastSlow: boolean;
   showEarlyLateMs: boolean;
   scratchVisualMode: ScratchVisualMode;
