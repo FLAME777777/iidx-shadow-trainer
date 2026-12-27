@@ -1,5 +1,10 @@
+import { capDensity } from './densityGuard';
 import { ALL_KEYS, laneDensityScale, usedKeys } from './keyLanes';
+import { atLevel, getLevelMeta, modeDensity } from './levels';
+import type { LevelSpan } from './levels';
 import { createRng } from './prng';
+import { overlayRensara } from './rensaraOverlay';
+import { PHRASE_MEASURES, buildRensaraMeasure, rensaraPace, runBeats } from './rensaraPhrase';
 import { applyScratchKeys } from './scratchKeys';
 import type {
   BpmSegment,
@@ -14,7 +19,6 @@ import type {
   MixableMode,
   PlacementOption,
   ReliefLevel,
-  ScratchRhythmMode,
 } from './types';
 
 export const MIXABLE_MODE_LABELS: Record<Exclude<ChartMode, 'mix'>, string> = {
@@ -30,317 +34,6 @@ export const MIXABLE_MODE_LABELS: Record<Exclude<ChartMode, 'mix'>, string> = {
   axis: '軸・トリル',
   drill: 'パターン練習',
 };
-
-export interface DifficultyLevelMeta {
-  level: DifficultyLevel;
-  tier: 'iidx' | 'satellite' | 'stella';
-  shortLabel: string;
-  tableTag: string;
-  title: string;
-  densityBase: number;        // 基準「平均」密度 (n/s)
-  peakGuide: number;          // 瞬間最大密度の目安 (n/s)
-  bpmScale: number;
-  chordCount: number;         // 同時押し認識モードの平均同時数
-  randaMaxSimul: number;      // 乱打系での1打最大同時数（全押し化を完全防止）
-  gachiTargetMs: number;      // ガチ押し自動間隔の目標(ms)
-  gachiMinMs: number;         // ガチ押し自動間隔の安全下限(ms)
-  gachiMaxSimul: number;      // ガチ押しの1打最大同時数
-  sranGuardMs: number;
-  relief: ReliefLevel;
-  cnMaxHolds: 1 | 2 | 3;
-}
-
-// 本家☆10〜☆12最上位と Satellite(sl0〜12)・Stella(st0〜12)・発狂(★)・第2発狂(▼) の実重複を反映した16段階
-export const DIFFICULTY_LEVELS: DifficultyLevelMeta[] = [
-  {
-    level: 1,
-    tier: 'iidx',
-    shortLabel: 'Lv.1',
-    tableTag: '☆10',
-    title: 'Lv.1（本家 ☆10 相当｜平均~7.5 / 瞬間~11 n/s）',
-    densityBase: 7.5,
-    peakGuide: 11,
-    bpmScale: 0.84,
-    chordCount: 2.2,
-    randaMaxSimul: 2,
-    gachiTargetMs: 162,
-    gachiMinMs: 145,
-    gachiMaxSimul: 2,
-    sranGuardMs: 82,
-    relief: 'standard',
-    cnMaxHolds: 1,
-  },
-  {
-    level: 2,
-    tier: 'iidx',
-    shortLabel: 'Lv.2',
-    tableTag: '☆11/sl0下',
-    title: 'Lv.2（本家 ☆11 〜 sl0下位｜平均~9.5 / 瞬間~14 n/s）',
-    densityBase: 9.5,
-    peakGuide: 14,
-    bpmScale: 0.89,
-    chordCount: 2.5,
-    randaMaxSimul: 2,
-    gachiTargetMs: 150,
-    gachiMinMs: 136,
-    gachiMaxSimul: 3,
-    sranGuardMs: 74,
-    relief: 'standard',
-    cnMaxHolds: 1,
-  },
-  {
-    level: 3,
-    tier: 'iidx',
-    shortLabel: 'Lv.3',
-    tableTag: '☆12下/sl0-1',
-    title: 'Lv.3（☆12下[D〜C] / sl0〜1 / ★1 / ▼1｜平均~11.5 / 瞬間~17 n/s）',
-    densityBase: 11.5,
-    peakGuide: 17,
-    bpmScale: 0.93,
-    chordCount: 2.9,
-    randaMaxSimul: 3,
-    gachiTargetMs: 142,
-    gachiMinMs: 128,
-    gachiMaxSimul: 3,
-    sranGuardMs: 68,
-    relief: 'standard',
-    cnMaxHolds: 1,
-  },
-  {
-    level: 4,
-    tier: 'iidx',
-    shortLabel: 'Lv.4',
-    tableTag: '☆12中/sl2-3',
-    title: 'Lv.4（☆12中[B〜A] / sl2〜3 / ★2〜5 / ▼2〜5｜平均~13.5 / 瞬間~20 n/s）',
-    densityBase: 13.5,
-    peakGuide: 20,
-    bpmScale: 0.96,
-    chordCount: 3.3,
-    randaMaxSimul: 3,
-    gachiTargetMs: 134,
-    gachiMinMs: 122,
-    gachiMaxSimul: 3,
-    sranGuardMs: 64,
-    relief: 'standard',
-    cnMaxHolds: 2,
-  },
-  {
-    level: 5,
-    tier: 'iidx',
-    shortLabel: 'Lv.5',
-    tableTag: '☆12上/sl4-5',
-    title: 'Lv.5（☆12上[A+〜S] / sl4〜5 / ★6〜9 / ▼6〜9｜平均~15.5 / 瞬間~23 n/s）',
-    densityBase: 15.5,
-    peakGuide: 23,
-    bpmScale: 1.0,
-    chordCount: 3.6,
-    randaMaxSimul: 3,
-    gachiTargetMs: 128,
-    gachiMinMs: 116,
-    gachiMaxSimul: 4,
-    sranGuardMs: 60,
-    relief: 'standard',
-    cnMaxHolds: 2,
-  },
-  {
-    level: 6,
-    tier: 'satellite',
-    shortLabel: 'Lv.6',
-    tableTag: 'S+/sl6-8',
-    title: 'Lv.6（☆12最上位[S+] / sl6〜8 / ★10〜13 / ▼10〜13｜平均~18.0 / 瞬間~26 n/s）',
-    densityBase: 18.0,
-    peakGuide: 26,
-    bpmScale: 1.02,
-    chordCount: 4.0,
-    randaMaxSimul: 3,
-    gachiTargetMs: 122,
-    gachiMinMs: 110,
-    gachiMaxSimul: 4,
-    sranGuardMs: 58,
-    relief: 'standard',
-    cnMaxHolds: 2,
-  },
-  {
-    level: 7,
-    tier: 'satellite',
-    shortLabel: 'Lv.7',
-    tableTag: 'sl9-10/★14-17',
-    title: 'Lv.7（sl9〜10 / ★14〜17 / ▼14〜17｜平均~20.5 / 瞬間~30 n/s）',
-    densityBase: 20.5,
-    peakGuide: 30,
-    bpmScale: 1.04,
-    chordCount: 4.3,
-    randaMaxSimul: 3,
-    gachiTargetMs: 116,
-    gachiMinMs: 105,
-    gachiMaxSimul: 4,
-    sranGuardMs: 55,
-    relief: 'hard',
-    cnMaxHolds: 2,
-  },
-  {
-    level: 8,
-    tier: 'satellite',
-    shortLabel: 'Lv.8',
-    tableTag: 'sl11-12/★18-19',
-    title: 'Lv.8（sl11〜12 / ★18〜19 / ▼18〜19｜平均~23.0 / 瞬間~33 n/s）',
-    densityBase: 23.0,
-    peakGuide: 33,
-    bpmScale: 1.06,
-    chordCount: 4.5,
-    randaMaxSimul: 4,
-    gachiTargetMs: 112,
-    gachiMinMs: 100,
-    gachiMaxSimul: 5,
-    sranGuardMs: 52,
-    relief: 'hard',
-    cnMaxHolds: 2,
-  },
-  {
-    level: 9,
-    tier: 'stella',
-    shortLabel: 'Lv.9',
-    tableTag: 'st0-1/★20-21',
-    title: 'Lv.9（st0〜1 / ★20〜21 / ▼20〜21｜平均~25.5 / 瞬間~37 n/s）',
-    densityBase: 25.5,
-    peakGuide: 37,
-    bpmScale: 1.08,
-    chordCount: 4.7,
-    randaMaxSimul: 4,
-    gachiTargetMs: 108,
-    gachiMinMs: 96,
-    gachiMaxSimul: 5,
-    sranGuardMs: 50,
-    relief: 'hard',
-    cnMaxHolds: 3,
-  },
-  {
-    level: 10,
-    tier: 'stella',
-    shortLabel: 'Lv.10',
-    tableTag: 'st2-3/★22-23',
-    title: 'Lv.10（st2〜3 / ★22〜23 / ▼22〜23｜平均~28.0 / 瞬間~41 n/s）',
-    densityBase: 28.0,
-    peakGuide: 41,
-    bpmScale: 1.1,
-    chordCount: 4.9,
-    randaMaxSimul: 4,
-    gachiTargetMs: 104,
-    gachiMinMs: 94,
-    gachiMaxSimul: 5,
-    sranGuardMs: 46,
-    relief: 'hard',
-    cnMaxHolds: 3,
-  },
-  {
-    level: 11,
-    tier: 'stella',
-    shortLabel: 'Lv.11',
-    tableTag: 'st4-5/★24',
-    title: 'Lv.11（st4〜5 / ★24 / ▼24〜25｜平均~31.0 / 瞬間~45 n/s）',
-    densityBase: 31.0,
-    peakGuide: 45,
-    bpmScale: 1.12,
-    chordCount: 5.1,
-    randaMaxSimul: 4,
-    gachiTargetMs: 101,
-    gachiMinMs: 92,
-    gachiMaxSimul: 6,
-    sranGuardMs: 42,
-    relief: 'hard',
-    cnMaxHolds: 3,
-  },
-  {
-    level: 12,
-    tier: 'stella',
-    shortLabel: 'Lv.12',
-    tableTag: 'st6/★★1-2',
-    title: 'Lv.12（st6 / ★★1〜2｜平均~34.0 / 瞬間~49 n/s）',
-    densityBase: 34.0,
-    peakGuide: 49,
-    bpmScale: 1.13,
-    chordCount: 5.3,
-    randaMaxSimul: 4,
-    gachiTargetMs: 98,
-    gachiMinMs: 90,
-    gachiMaxSimul: 6,
-    sranGuardMs: 38,
-    relief: 'hard',
-    cnMaxHolds: 3,
-  },
-  {
-    level: 13,
-    tier: 'stella',
-    shortLabel: 'Lv.13',
-    tableTag: 'st7-8/★★3-4',
-    title: 'Lv.13（st7〜8 / ★★3〜4｜平均~37.5 / 瞬間~53 n/s）',
-    densityBase: 37.5,
-    peakGuide: 53,
-    bpmScale: 1.15,
-    chordCount: 5.5,
-    randaMaxSimul: 5,
-    gachiTargetMs: 96,
-    gachiMinMs: 88,
-    gachiMaxSimul: 6,
-    sranGuardMs: 34,
-    relief: 'none',
-    cnMaxHolds: 3,
-  },
-  {
-    level: 14,
-    tier: 'stella',
-    shortLabel: 'Lv.14',
-    tableTag: 'st9/★★5',
-    title: 'Lv.14（st9 / ★★5｜平均~41.5 / 瞬間~58 n/s・6個空き探し開始）',
-    densityBase: 41.5,
-    peakGuide: 58,
-    bpmScale: 1.16,
-    chordCount: 5.6,
-    randaMaxSimul: 5,
-    gachiTargetMs: 94,
-    gachiMinMs: 85,
-    gachiMaxSimul: 7,
-    sranGuardMs: 30,
-    relief: 'none',
-    cnMaxHolds: 3,
-  },
-  {
-    level: 15,
-    tier: 'stella',
-    shortLabel: 'Lv.15',
-    tableTag: 'st10/★★6',
-    title: 'Lv.15（st10 / ★★6｜平均~46.0 / 瞬間~63 n/s・5〜6個空き移動＋7個混）',
-    densityBase: 46.0,
-    peakGuide: 63,
-    bpmScale: 1.18,
-    chordCount: 5.8,
-    randaMaxSimul: 5,
-    gachiTargetMs: 92,
-    gachiMinMs: 82,
-    gachiMaxSimul: 7,
-    sranGuardMs: 26,
-    relief: 'none',
-    cnMaxHolds: 3,
-  },
-  {
-    level: 16,
-    tier: 'stella',
-    shortLabel: 'Lv.16',
-    tableTag: 'st11-12/★★7',
-    title: 'Lv.16（st11〜12 / ★★7〜｜平均~51.0 / 瞬間~69 n/s・最上位物量＆技術）',
-    densityBase: 51.0,
-    peakGuide: 69,
-    bpmScale: 1.2,
-    chordCount: 6.0,
-    randaMaxSimul: 5,
-    gachiTargetMs: 88,
-    gachiMinMs: 78,
-    gachiMaxSimul: 7,
-    sranGuardMs: 22,
-    relief: 'none',
-    cnMaxHolds: 3,
-  },
-];
 
 export const DRILL_PATTERN_LIST: {
   id: DrillPatternId;
@@ -361,151 +54,129 @@ export interface TrainingPreset {
   id: string;
   name: string;
   description: string;
-  baseBpm: number;
-  densityOffset: number;
-  fixedBpmBand?: boolean;
+  /** Lv.1 と Lv.16 の BPM。間は直線でつなぐ */
+  bpm: LevelSpan;
   patch: Partial<GeneratorConfig>;
 }
 
 export const TRAINING_PRESETS: TrainingPreset[] = [
   {
     id: 'heavy-randa',
-    name: '重乱打・二重乱打（高Lvで24/32分ディレイ自動昇格）',
+    name: '重乱打（BPM150〜190の16分）',
     description: '乱打の特性を保ったまま緩急と技術配置で段階強化',
-    baseBpm: 180,
-    densityOffset: 0.5,
+    bpm: [150, 190],
     patch: { mode: 'randa', scratchRate: 0.08, cnEnabled: false },
   },
   {
     id: 'fast-randa',
     name: '高速物量乱打',
     description: '高BPM帯の16分物量耐性・高速認識',
-    baseBpm: 200,
-    densityOffset: 0.5,
+    bpm: [170, 212],
     patch: { mode: 'randa', scratchRate: 0.1, cnEnabled: false },
   },
   {
     id: 'gachi-16th-st',
-    name: '超高密度ガチ押し（16分・空きレーン移動・st帯対応）',
-    description: 'BPM155〜165の16分腕押し。高Lvで5〜6個空き移動＋アクセント7個押し',
-    baseBpm: 158,
-    densityOffset: 2.0,
-    fixedBpmBand: true,
+    name: 'ガチ押し（BPM120〜140の16分）',
+    description: '1打2鍵前後が16分で続く腕押し',
+    bpm: [118, 140],
     patch: { mode: 'gachi', gachiDivision: 16, gachiSran: true, scratchRate: 0.08, cnEnabled: false },
   },
   {
     id: 'gachi-physical',
     name: '高速ガチ押し（自動間隔・縦連あり）',
     description: 'レベル別に無理のない間隔を自動選択して腕押しフィジカルを鍛える',
-    baseBpm: 245,
-    densityOffset: 0,
+    bpm: [236, 280],
     patch: { mode: 'gachi', gachiDivision: 'auto', gachiSran: true, scratchRate: 0.1, cnEnabled: false },
   },
   {
     id: 'chord-recognition',
     name: '重同時押し（認識力・視力検査）',
-    description: '中速8分主体・非縦連優先で厚い同時押しを見切る認識強化',
-    baseBpm: 154,
-    densityOffset: 0,
-    fixedBpmBand: true,
+    description: '8分主体の同時押し。高いレベルでは16分が混ざる',
+    bpm: [145, 162],
     patch: { mode: 'chord', scratchRate: 0.12, cnEnabled: false },
   },
   {
     id: 'scratch-complex',
     name: '皿複合（裏皿・2〜3枚皿）',
     description: '鍵盤と皿が絶え間なく絡む皿複合トレーニング',
-    baseBpm: 150,
-    densityOffset: -1.5,
-    fixedBpmBand: true,
+    bpm: [138, 165],
     patch: { mode: 'scratch', scratchStyle: 'complex', scratchRhythm: '16', scratchRate: 0.45, cnEnabled: false },
   },
   {
     id: 'scratch-rensara-mix',
-    name: '連皿・音楽的混合リズム（16/12/24分）',
-    description: '拍境界で16分・12分・24分が自然に切り替わる連皿特訓',
-    baseBpm: 152,
-    densityOffset: -2.0,
-    fixedBpmBand: true,
+    name: '連皿（型を選べる）',
+    description: '4小節のまとまりで、基本の形・反復・変化・締めを作る連皿特訓',
+    bpm: [128, 172],
     patch: { mode: 'scratch', scratchStyle: 'rensara', scratchRhythm: 'musical-mix', scratchRate: 0.65, cnEnabled: false },
   },
   {
     id: 'cn-hold-tap',
-    name: 'CN拘束＋鍵盤処理（16段階レベル対応）',
-    description: 'Lv.1(☆10: 1本・左右分離)からst帯(3本・高密度)まで段階練習',
-    baseBpm: 165,
-    densityOffset: -1.5,
+    name: 'CN拘束＋鍵盤処理',
+    description: '1本・左右分離から3本同時まで段階練習',
+    bpm: [140, 175],
     patch: { mode: 'cn', cnStyle: 'hold-and-tap', scratchRate: 0.08 },
   },
   {
     id: 'cn-complex-mixed',
-    name: 'CN複雑入れ替え・混合（16段階レベル対応）',
+    name: 'CN複雑入れ替え・混合',
     description: '複数CNのズレ持ち替えと拘束処理の段階的トレーニング',
-    baseBpm: 170,
-    densityOffset: -2.0,
+    bpm: [145, 180],
     patch: { mode: 'cn', cnStyle: 'mixed', scratchRate: 0.08 },
   },
   {
     id: 'stairs-24',
-    name: '24分高速階段・折り返し',
-    description: '24分間隔の滑らかな高速階段・折り返し練習',
-    baseBpm: 175,
-    densityOffset: 0,
+    name: '階段・折り返し',
+    description: '16分から始め、Lv.10 以上は24分になる',
+    bpm: [150, 182],
     patch: { mode: 'stairs', stairsDivision: 24, stairsTurn: true, stairsRandomize: false, scratchRate: 0.06, cnEnabled: false },
   },
   {
     id: 'stairs-32',
     name: '32分超高速階段・折り返し',
-    description: '高BPM帯の32分階段・視認力強化',
-    baseBpm: 235,
-    densityOffset: -1.0,
+    description: 'Lv.10 以上は32分。低いレベルは24分までに抑える',
+    bpm: [170, 200],
     patch: { mode: 'stairs', stairsDivision: 32, stairsTurn: true, stairsRandomize: false, scratchRate: 0.06, cnEnabled: false },
   },
   {
     id: 'sran-tateren',
     name: 'S乱・縦連対策',
     description: '縦連ガード付きS乱配置＋CN混入トレーニング',
-    baseBpm: 162,
-    densityOffset: 0,
+    bpm: [130, 142],
     patch: { mode: 'sran', scratchRate: 0.1, cnEnabled: true, cnRate: 0.06 },
   },
   {
     id: 'zure-48',
     name: '微ズレ・認識難（48分混）',
     description: '16分乱打に24/48分の微ズレと局所階段を混入',
-    baseBpm: 186,
-    densityOffset: 0,
+    bpm: [155, 200],
     patch: { mode: 'zure', zureDivision: 48, zureRate: 0.22, scratchRate: 0.1, cnEnabled: false },
   },
   {
     id: 'soflan-step',
     name: '段階加速ソフラン',
     description: '低速から1小節ごとに段階加速するギアチェン練習',
-    baseBpm: 200,
-    densityOffset: -1.0,
+    bpm: [160, 200],
     patch: { mode: 'soflan', soflanType: 'step-up', soflanMinBpm: 100, soflanMaxBpm: 200, scratchRate: 0.08, cnEnabled: false },
   },
   {
     id: 'axis-trill',
     name: '軸・トリル・デニム',
     description: '8分軸押し＋片手乱打＋二重トリル混入',
-    baseBpm: 190,
-    densityOffset: 0,
+    bpm: [160, 200],
     patch: { mode: 'axis', axisCount: 1, axisDivision: 8, axisTrillRate: 0.25, scratchRate: 0.12, cnEnabled: false },
   },
   {
     id: 'drill-technique',
     name: 'パターン練習ドリル（定型難所反復）',
     description: '二重トリル・デニム・隣接・片手・CN固定階段などの反復',
-    baseBpm: 175,
-    densityOffset: -1.0,
+    bpm: [108, 140],
     patch: { mode: 'drill', drillPattern: 'double-trill', drillMirrorAlternate: true, scratchRate: 0.1, cnEnabled: false },
   },
   {
     id: 'all-mix',
     name: '総合地力ミックス（4小節切替）',
     description: '乱打・階段・ガチ押し・同時押し・皿・CN・ズレ・軸の総合試験',
-    baseBpm: 192,
-    densityOffset: 0,
+    bpm: [155, 195],
     patch: {
       mode: 'mix',
       mixBlockMeasures: 4,
@@ -517,8 +188,14 @@ export const TRAINING_PRESETS: TrainingPreset[] = [
   },
 ];
 
-export function getLevelMeta(level: DifficultyLevel): DifficultyLevelMeta {
-  return DIFFICULTY_LEVELS[Math.max(0, Math.min(15, level - 1))];
+/** 階段の分割と BPM。1打の間隔がレベルに合うように選ぶ（ms） */
+const STAIRS_GAP: Record<string, LevelSpan> = { 'stairs-24': [100, 55], 'stairs-32': [80, 50] };
+
+function stairsPace(presetId: string, level: DifficultyLevel) {
+  const gapMs = atLevel(STAIRS_GAP[presetId], level);
+  const divisions = presetId === 'stairs-32' ? ([24, 32] as const) : ([16, 24] as const);
+  const stairsDivision = level < 10 ? divisions[0] : divisions[1];
+  return { stairsDivision, bpm: Math.round(240_000 / stairsDivision / gapMs) };
 }
 
 export function applyLevelScaling(
@@ -529,53 +206,30 @@ export function applyLevelScaling(
   const meta = getLevelMeta(level);
   const preset = presetId ? TRAINING_PRESETS.find((p) => p.id === presetId) : undefined;
   const merged: GeneratorConfig = preset ? { ...prev, ...preset.patch } : { ...prev };
+  delete merged.rensaraOverlay;
 
-  const baseBpm = preset ? preset.baseBpm : merged.bpm;
-  let scaledBpm = merged.bpm;
-  if (preset) {
-    if (preset.fixedBpmBand) {
-      const gentleScale = 0.94 + ((level - 1) / 15) * 0.11;
-      scaledBpm = Math.max(125, Math.min(180, Math.round(baseBpm * gentleScale)));
-    } else {
-      scaledBpm = Math.max(90, Math.min(320, Math.round(baseBpm * meta.bpmScale)));
-    }
-  }
-
-  const densityOffset = preset ? preset.densityOffset : 0;
-  const density = Number(
-    Math.max(5, Math.min(70, meta.densityBase + densityOffset)).toFixed(1)
-  );
-
+  const isRensara = merged.mode === 'scratch' && merged.scratchStyle === 'rensara';
+  const pace = isRensara ? rensaraPace(merged, level) : undefined;
+  let bpm = merged.bpm;
   let stairsDivision = merged.stairsDivision;
-  if (preset && merged.mode === 'stairs') {
-    if (level <= 3) stairsDivision = 16;
-    else if (level <= 6 && stairsDivision === 32) stairsDivision = 24;
-  }
+  if (preset && preset.id in STAIRS_GAP) ({ stairsDivision, bpm } = stairsPace(preset.id, level));
+  else if (preset) bpm = pace?.bpm ?? Math.round(atLevel(preset.bpm, level));
 
-  let cnStyle = merged.cnStyle;
-  if (preset && merged.mode === 'cn' && level <= 3) {
-    cnStyle = 'hold-and-tap';
-  }
-
+  const isSoflan = merged.mode === 'soflan';
   return {
     ...merged,
     level,
-    bpm: scaledBpm,
-    density,
+    bpm,
+    density: Number((pace?.density ?? modeDensity(merged.mode, level)).toFixed(1)),
     chordAvgCount: meta.chordCount,
-    sranGuardMs: meta.sranGuardMs,
+    // 縦連は、レベルが上がっても同じ鍵盤の間隔を縮めない
+    sranGuardMs: merged.mode === 'sran' ? 95 : meta.sranGuardMs,
     reliefLevel: meta.relief,
     cnMaxHolds: meta.cnMaxHolds,
     stairsDivision,
-    cnStyle,
-    soflanMinBpm:
-      merged.mode === 'soflan'
-        ? Math.max(70, Math.round(100 * meta.bpmScale))
-        : merged.soflanMinBpm,
-    soflanMaxBpm:
-      merged.mode === 'soflan'
-        ? Math.min(320, Math.round(200 * meta.bpmScale))
-        : merged.soflanMaxBpm,
+    cnStyle: preset && merged.mode === 'cn' && level <= 3 ? 'hold-and-tap' : merged.cnStyle,
+    soflanMinBpm: isSoflan ? Math.round(100 * meta.bpmScale) : merged.soflanMinBpm,
+    soflanMaxBpm: isSoflan ? Math.round(200 * meta.bpmScale) : merged.soflanMaxBpm,
   };
 }
 
@@ -990,8 +644,10 @@ function weightedOrderKeys(
 /** 量をそろえるときの揺らぎ（ノーツ数） */
 const EVEN_KEYS_JITTER = 3;
 
-// 4小節周期の緩急ウェーブ（実譜面のように回復と瞬間発狂のメリハリを演出）
+// 4小節周期の緩急ウェーブ（実譜面のように濃い所と回復する所を作る）
 const MEASURE_WAVE = [0.84, 0.96, 1.04, 1.18];
+// 16小節の起伏。難しい譜面ほど、平均に比べて濃い所がはっきりするので、レベルとともに強める
+const SECTION_WAVE = [0.92, 1.06, 0.82, 1.2];
 
 function resolveSoflanMeasureBpm(
   config: GeneratorConfig,
@@ -1026,95 +682,11 @@ function resolveSoflanMeasureBpm(
   return Math.floor(localMeasureIndex / half) % 2 === 0 ? minB : maxB;
 }
 
-function buildRensaraMeasureOffsets(
-  rhythmMode: ScratchRhythmMode,
-  measureIdx: number,
-  rng: () => number
-): number[] {
-  const offsets: number[] = [];
+/** 縦連の系統で、直前の鍵盤を続ける割合 */
+const SRAN_REPEAT_CHANCE = 0.4;
 
-  const pushGrid = (startBeat: number, durationBeats: number, perBeat: number, skipProb = 0) => {
-    const count = Math.round(durationBeats * perBeat);
-    for (let i = 0; i < count; i++) {
-      if (i > 0 && skipProb > 0 && rng() < skipProb) continue;
-      offsets.push(startBeat + i / perBeat);
-    }
-  };
-
-  if (rhythmMode === '16') {
-    const pattern = Math.floor(rng() * 3);
-    if (pattern === 0) {
-      pushGrid(0, 1.75, 4);
-      pushGrid(2, 1.25, 4);
-      offsets.push(3.5);
-    } else if (pattern === 1) {
-      pushGrid(0, 0.75, 4);
-      pushGrid(1, 0.75, 4);
-      pushGrid(2, 1.25, 4);
-      offsets.push(3.5);
-    } else {
-      pushGrid(0, 4, 4, 0.14);
-    }
-    return offsets;
-  }
-
-  if (rhythmMode === '12') {
-    const pattern = Math.floor(rng() * 3);
-    if (pattern === 0) {
-      pushGrid(0, 2, 3);
-      pushGrid(2, 1, 3);
-      offsets.push(3.0, 3 + 2 / 3);
-    } else if (pattern === 1) {
-      pushGrid(0, 4, 3, 0.1);
-    } else {
-      pushGrid(0, 1, 3);
-      offsets.push(1.5);
-      pushGrid(2, 2, 3, 0.12);
-    }
-    return offsets;
-  }
-
-  if (rhythmMode === '24') {
-    const pattern = Math.floor(rng() * 3);
-    if (pattern === 0) {
-      pushGrid(0, 5 / 6, 6);
-      offsets.push(1.5);
-      pushGrid(2, 5 / 6, 6);
-      pushGrid(3, 1, 6);
-    } else if (pattern === 1) {
-      pushGrid(0, 1.5, 6);
-      offsets.push(2.0, 2.5);
-      pushGrid(3, 0.5, 6);
-      offsets.push(3.5);
-    } else {
-      pushGrid(0, 0.5, 6);
-      pushGrid(1, 5 / 6, 6);
-      pushGrid(2, 7 / 6, 6);
-      offsets.push(3.5);
-    }
-    return offsets;
-  }
-
-  const phrase = (measureIdx + Math.floor(rng() * 2)) % 4;
-  if (phrase === 0) {
-    pushGrid(0, 1.25, 4);
-    pushGrid(1.5, 1.25, 4);
-    pushGrid(3, 1, 6);
-  } else if (phrase === 1) {
-    pushGrid(0, 2, 3, 0.08);
-    pushGrid(2, 1.25, 4);
-    offsets.push(3.5);
-  } else if (phrase === 2) {
-    pushGrid(0, 2, 3);
-    pushGrid(2, 1.5, 6);
-  } else {
-    pushGrid(0, 1.75, 4);
-    pushGrid(2, 1, 3);
-    pushGrid(3, 0.5, 6);
-    offsets.push(3.5);
-  }
-  return offsets;
-}
+/** 連皿が続く間の、1打の上限 */
+const RENSARA_MAX_KEYS: Record<ReliefLevel, number> = { standard: 1, hard: 2, none: 3 };
 
 function generateChunkMeasures(
   chart: ChartData,
@@ -1306,13 +878,70 @@ function generateChunkMeasures(
   let currentAxisLanes: number[] = [keys[0]];
   let lastCnLane = keys[0];
 
+  /**
+   * 連皿の1小節。皿が続く間は、鍵盤を皿と同じ刻みにそろえて減らし、8分の位置に多めに置く。
+   * 皿のない所は、ふだんどおり16分の刻みで置く。
+   */
+  const placeRensaraMeasure = (measureIdx: number, bpm: number, keyDensity: number): void => {
+    const measureStartBeat = leadInBeats + measureIdx * 4;
+    const isMix = config.mode === 'mix' && activeMixPool.length > 1;
+    // 混合では、連皿の番が来た小節だけを数える
+    const inBlock = isMix ? measureIdx % blockSize : measureIdx;
+    const turn = isMix ? Math.floor(measureIdx / (blockSize * activeMixPool.length)) : 0;
+    const phrase = turn * Math.ceil(blockSize / PHRASE_MEASURES) + Math.floor(inBlock / PHRASE_MEASURES);
+    const runs = buildRensaraMeasure(config, bpm, phrase, inBlock % PHRASE_MEASURES, isMix);
+
+    const steps: { offset: number; lengthBeats: number; share?: number }[] = [];
+    for (const run of runs) {
+      for (const offset of runBeats(run)) {
+        // 間隔は並びを作るときに守っているので、ここでは二重に置かないことだけを確かめる
+        if (!tryPlaceScratch(measureStartBeat + offset, 1.0, 28)) continue;
+        steps.push({ offset, lengthBeats: 1 / run.perBeat, share: run.keyShare });
+      }
+    }
+    for (let s = 0; s < 16; s++) {
+      const offset = s * 0.25;
+      if (runs.every((r) => offset <= r.from - 0.2 || offset >= r.to + 0.2)) {
+        steps.push({ offset, lengthBeats: 0.25 });
+      }
+    }
+    steps.sort((a, b) => a.offset - b.offset);
+
+    const { reliefLevel } = config;
+    for (const { offset, lengthBeats, share } of steps) {
+      const beat = measureStartBeat + offset;
+      const stepSec = (lengthBeats * 60) / bpm;
+      const onEighth = Math.abs(offset * 2 - Math.round(offset * 2)) < 1e-6;
+      const weight = share === undefined ? 1 : share * (onEighth ? 1.3 : 0.7);
+      const expected = keyDensity * weight * stepSec;
+      const base = Math.floor(expected);
+      const cap = share === undefined ? 3 : RENSARA_MAX_KEYS[reliefLevel];
+      const rawCount = Math.min(cap, randaMaxSimul, base + (rng() < expected - base ? 1 : 0));
+      const count = applyCnRelief(rawCount, beatToTimeMs(bpmTimeline, beat));
+      const chosen = new Set<number>();
+      const candidates = [
+        ...orderKeys(keys.filter((k) => !prevLanes.has(k))),
+        ...orderKeys(keys.filter((k) => prevLanes.has(k))),
+      ];
+      for (const lane of candidates) {
+        if (chosen.size >= count) break;
+        if (tryPlaceKeyNote(beat, lane, Math.min(config.sranGuardMs, stepSec * 1000 * 0.9))) {
+          chosen.add(lane);
+        }
+      }
+      prevLanes = chosen;
+    }
+  };
+
   const startNoteIdx = notes.length;
   const laneEndBefore = [..._state.lastLaneEndMs];
 
   for (let i = 0; i < plan.length; i++) {
     const { mode, bpm, measureIdx } = plan[i];
     const measureStartBeat = leadInBeats + measureIdx * 4;
-    const barWave = MEASURE_WAVE[measureIdx % MEASURE_WAVE.length];
+    const section = SECTION_WAVE[Math.floor(measureIdx / 4) % SECTION_WAVE.length];
+    const barWave =
+      MEASURE_WAVE[measureIdx % MEASURE_WAVE.length] * atLevel([1, section], config.level);
 
     if (i === 0 || plan[i - 1].mode !== mode || measureIdx % 4 === 0) {
       stairsOrder = config.stairsRandomize ? shuffleInPlace([...keys], rng) : [...keys];
@@ -1321,7 +950,7 @@ function generateChunkMeasures(
     }
 
     if (mode === 'randa' || mode === 'sran' || mode === 'soflan') {
-      // 乱打系は「同時押し上限(最大5)」を守り、低BPM×高密度では24分/32分高速乱打へ自動昇格して全押し崩壊を防ぐ
+      // 乱打系は「同時押し上限」を守り、低BPM×高密度では24分/32分高速乱打へ自動昇格して全押し崩壊を防ぐ
       const rawSoflanFactor =
         mode === 'soflan' && bpm < chart.referenceBpm * 0.85
           ? 0.52 + 0.48 * (bpm / chart.referenceBpm)
@@ -1345,7 +974,7 @@ function generateChunkMeasures(
       const stepSec = (stepBeats * 60) / bpm;
       const stepMs = stepSec * 1000;
 
-      // Stella上位(Lv.9+)では「微縦連」や「直前隣接シフト」を混ぜて乱打の技術難度を上げる
+      // 高いレベルでは「微縦連」や「直前隣接シフト」を混ぜて乱打の技術難度を上げる
       const microJackChance =
         config.jackMode === 'strict'
           ? mode === 'sran'
@@ -1366,7 +995,7 @@ function generateChunkMeasures(
         const timeMs = beatToTimeMs(bpmTimeline, beat);
         const expected = effectiveDensity * stepSec;
         const base = Math.floor(expected);
-        // 1打の同時押しは必ず randaMaxSimul（最大5個）以下。6〜7個全押し化を完全防止
+        // 1打の同時押しは randaMaxSimul 以下。6〜7個の全押しにしない
         const rawCount = Math.min(randaMaxSimul, base + (rng() < expected - base ? 1 : 0));
         const count = applyCnRelief(rawCount, timeMs);
 
@@ -1374,7 +1003,13 @@ function generateChunkMeasures(
         const allowJackThisStep = mode === 'sran' || rng() < microJackChance;
 
         let candidates: number[];
-        if (allowJackThisStep) {
+        if (mode === 'sran' && config.jackMode !== 'strict' && rng() < SRAN_REPEAT_CHANCE) {
+          // 直前と同じ鍵盤を続けて、縦連を作る
+          candidates = [
+            ...orderKeys(keys.filter((k) => prevLanes.has(k))),
+            ...orderKeys(keys.filter((k) => !prevLanes.has(k))),
+          ];
+        } else if (allowJackThisStep) {
           candidates = orderKeys(keys);
         } else {
           // 非縦連優先＋高Lvでは直前レーンの隣接（±1）を優先して運指を忙しくする
@@ -1419,7 +1054,7 @@ function generateChunkMeasures(
         if (s % Math.max(1, Math.round(div / 8)) === 0) tryPlaceScratch(beat);
       }
     } else if (mode === 'gachi') {
-      // ガチ押し（腕押しフィジカル）：縦連標準混入 ＋ 高Lvでは「空きレーン毎打移動＋アクセント7個全押し（連続禁止）」
+      // ガチ押し（腕押しフィジカル）：1打2鍵前後で、縦連を標準で混ぜる
       const div = resolveGachiDivision(bpm, config.gachiDivision, config.level);
       const stepBeats = 4 / div;
       const stepSec = (stepBeats * 60) / bpm;
@@ -1435,28 +1070,7 @@ function generateChunkMeasures(
         const expected = density * gachiWave * stepSec;
         const accent = s % 2 === 0 ? 0.3 : -0.2;
         const spread = (rng() - 0.5) * 1.5 + accent;
-        let rawCount = Math.max(1, Math.min(maxGachiSimul, keyCount, Math.round(expected + spread)));
-
-        // Lv.14〜16 のアクセント拍（小節頭、Lv.15以上は3拍目頭も対象）で明示的に7個全押しを抽選（連続禁止）
-        const isAccentBeat = s === 0 || (config.level >= 15 && s === Math.floor(div / 2));
-        const prevWasFull = prevLanes.size >= 7;
-        const accentSevenProb =
-          config.level === 14 ? 0.14 : config.level === 15 ? 0.18 : 0.22;
-
-        if (
-          !limited &&
-          maxGachiSimul >= 7 &&
-          isAccentBeat &&
-          !prevWasFull &&
-          countActiveCn(timeMs) === 0 &&
-          rng() < accentSevenProb
-        ) {
-          rawCount = 7;
-        } else if (rawCount >= 7) {
-          if (prevWasFull || rng() > 0.2) {
-            rawCount = 6;
-          }
-        }
+        const rawCount = Math.max(1, Math.min(maxGachiSimul, keyCount, Math.round(expected + spread)));
 
         const count = applyCnRelief(rawCount, timeMs);
         const chosen = new Set<number>();
@@ -1525,7 +1139,8 @@ function generateChunkMeasures(
         if (s % 2 === 0) tryPlaceScratch(beat);
       }
     } else if (mode === 'chord') {
-      // 同時押し（認識力・視力検査特化）：中速8分主体・非縦連優先・最大6個（全押し禁止）
+      // 同時押し（認識力・視力検査特化）：中速8分主体・非縦連優先・最大6個（全押し禁止）。高いレベルは4小節目だけ裏の16分も混ぜる
+      const offbeatChance = measureIdx % 4 === 3 ? atLevel([0, 0.9], config.level) : 0;
       const stepBeats = 0.5;
       const stepSec = (stepBeats * 60) / bpm;
 
@@ -1558,13 +1173,22 @@ function generateChunkMeasures(
         }
         prevLanes = chosen;
         tryPlaceScratch(beat);
+        if (rng() < offbeatChance) {
+          const between = beat + stepBeats / 2;
+          const extra = applyCnRelief(rng() < 0.5 ? 2 : 1, beatToTimeMs(bpmTimeline, between));
+          let placed = 0;
+          for (const lane of orderKeys(keys.filter((k) => !chosen.has(k)))) {
+            if (placed >= extra) break;
+            if (tryPlaceKeyNote(between, lane, config.sranGuardMs, false)) placed++;
+          }
+        }
       }
     } else if (mode === 'cn') {
       const lv = config.level;
       const stepBeats = 0.25;
       const stepSec = (stepBeats * 60) / bpm;
 
-      const maxHolds = lv <= 3 ? 1 : Math.min(config.cnMaxHolds, lv <= 8 ? 2 : 3);
+      const maxHolds = lv <= 3 ? 1 : Math.min(config.cnMaxHolds, lv <= 11 ? 2 : 3);
       const restGapBeats = lv <= 2 ? 1.0 : lv <= 4 ? 0.5 : lv <= 7 ? 0.25 : 0;
       const restGapMs = (restGapBeats * 60_000) / bpm;
 
@@ -1665,7 +1289,7 @@ function generateChunkMeasures(
           const cnGuardMs = Math.max(config.sranGuardMs, stepSec * 1000 * 0.95, restGapMs);
 
           const shouldTrySwap =
-            s % swapMod === 0 || (lv >= 10 && density >= 26 && rng() < 0.28);
+            s % swapMod === 0 || (lv >= 12 && rng() < 0.28);
           if (shouldTrySwap) {
             let active = countActiveCn(timeMs);
             const swapTarget = Math.min(3, Math.max(1, maxHolds));
@@ -1735,7 +1359,7 @@ function generateChunkMeasures(
           [[1, 5], [2, 6]],
         ];
         const [a, b] = pairs[Math.floor(measureIdx / 2) % pairs.length];
-        const div = lv <= 1 ? 8 : lv >= 12 ? 24 : 16;
+        const div = lv <= 1 ? 8 : 16;
         const stepB = 4 / div;
         for (let s = 0; s < div; s++) {
           const beat = measureStartBeat + s * stepB;
@@ -1743,28 +1367,23 @@ function generateChunkMeasures(
           for (const lane of group) {
             tryPlaceKeyNote(beat, mapDrillLane(lane), 20, false);
           }
-          if (lv >= 8 && s % 2 === 0) {
-            const extra = mapDrillLane(group[0] <= 3 ? 7 : 1);
-            tryPlaceKeyNote(beat, extra, 20, false);
-          }
-          if (lv >= 13 && s % 2 === 1) {
-            const extra2 = mapDrillLane(group[0] <= 3 ? 6 : 2);
-            tryPlaceKeyNote(beat, extra2, 20, false);
-          }
         }
       } else if (pat === 'denim') {
-        const div = lv <= 1 ? 8 : 16;
-        const stepB = 4 / div;
-        const whiteGroup = lv <= 2 ? [1, 3, 5] : [1, 3, 5, 7];
-        const blueGroup = lv <= 2 ? [2, 4] : [2, 4, 6];
-        for (let s = 0; s < div; s++) {
-          const beat = measureStartBeat + s * stepB;
-          const group = s % 2 === 0 ? whiteGroup : blueGroup;
-          for (const lane of group) {
+        // 全部の白黒を16分で続ける形は実譜面にないので、前半だけ16分にする
+        const whiteGroup = [1, 3, 5];
+        const blueGroup = [2, 4];
+        const fast = lv >= 6;
+        const offsets = [
+          ...(fast ? [0, 1, 2, 3, 4, 5, 6, 7].map((i) => i / 4) : [0, 0.5, 1, 1.5]),
+          2, 2.5, 3, 3.5,
+        ];
+        offsets.forEach((offset, i) => {
+          const beat = measureStartBeat + offset;
+          for (const lane of i % 2 === 0 ? whiteGroup : blueGroup) {
             tryPlaceKeyNote(beat, mapDrillLane(lane), 20, false);
           }
-          if (s % 4 === 0) tryPlaceScratch(beat);
-        }
+          if (offset % 1 === 0) tryPlaceScratch(beat);
+        });
       } else if (pat === 'adjacent') {
         const seq: number[][] = [
           [1, 2],
@@ -1784,14 +1403,10 @@ function generateChunkMeasures(
           for (const lane of chord) {
             tryPlaceKeyNote(beat, mapDrillLane(lane), 20, false);
           }
-          if (lv >= 9 && s % 2 === 0) {
-            const extra = ((chord[0] + 3) % 7) + 1;
-            tryPlaceKeyNote(beat, mapDrillLane(extra), 20, false);
-          }
         }
       } else if (pat === 'double-stairs') {
         const seq = [1, 2, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2];
-        const div = lv <= 2 ? 16 : lv >= 11 ? 24 : 16;
+        const div = 16;
         const stepB = 4 / div;
         for (let s = 0; s < div; s++) {
           const beat = measureStartBeat + s * stepB;
@@ -1799,13 +1414,10 @@ function generateChunkMeasures(
           const l2 = ((l1 + 2) % 7) + 1;
           tryPlaceKeyNote(beat, mapDrillLane(l1), 20, false);
           if (lv >= 4) tryPlaceKeyNote(beat, mapDrillLane(l2), 20, false);
-          if (lv >= 12 && s % 2 === 0) {
-            tryPlaceKeyNote(beat, mapDrillLane(((l1 + 4) % 7) + 1), 20, false);
-          }
         }
       } else if (pat === 'onehand-drill') {
         const subPattern = measureIdx % 2 === 0 ? [1, 2, 3, 4, 3, 2] : [1, 3, 2, 4, 1, 2, 3, 4];
-        const div = lv <= 1 ? 8 : lv >= 11 ? 24 : 16;
+        const div = lv <= 1 ? 8 : 16;
         const stepB = 4 / div;
         for (let s = 0; s < div; s++) {
           const beat = measureStartBeat + s * stepB;
@@ -1850,10 +1462,6 @@ function generateChunkMeasures(
             const trashLane = ((jackLane + 2 + (s % 4)) % 7) + 1;
             tryPlaceKeyNote(beat, mapDrillLane(trashLane), 20, false);
           }
-          if (lv >= 13 && s % 2 === 0) {
-            const trash2 = ((jackLane + 4 + (s % 3)) % 7) + 1;
-            tryPlaceKeyNote(beat, mapDrillLane(trash2), 20, false);
-          }
         }
       } else if (pat === 'cn-stairs') {
         const hold1 = mapDrillLane(1);
@@ -1875,41 +1483,32 @@ function generateChunkMeasures(
           }
         }
       }
+    } else if (mode === 'scratch' && config.scratchStyle === 'rensara') {
+      // 起伏は連皿のまとまりが受け持つので、鍵盤の側では付けない
+      placeRensaraMeasure(measureIdx, bpm, density);
     } else if (mode === 'scratch') {
-      const isRensara = config.scratchStyle === 'rensara';
       const scratchBeatSet: number[] = [];
+      const subDiv =
+        config.scratchRhythm === '12'
+          ? 12
+          : config.scratchRhythm === '24'
+            ? 24
+            : config.scratchRhythm === 'musical-mix' && measureIdx % 2 === 1
+              ? 12
+              : 16;
+      const stepB = 4 / subDiv;
+      let burstRemain = 0;
 
-      if (isRensara) {
-        const offsets = buildRensaraMeasureOffsets(config.scratchRhythm, measureIdx, rng);
-        for (const off of offsets) {
-          const beat = measureStartBeat + off;
-          if (tryPlaceScratch(beat, 1.0, 28)) {
+      for (let s = 0; s < subDiv; s++) {
+        const beat = measureStartBeat + s * stepB;
+        if (burstRemain > 0) {
+          if (tryPlaceScratch(beat, 1.0, 30)) scratchBeatSet.push(beat);
+          burstRemain--;
+        } else if (s % 2 === 0) {
+          const prob = s % 4 === 2 ? 0.62 : 0.4;
+          if (tryPlaceScratch(beat, prob, 38)) {
             scratchBeatSet.push(beat);
-          }
-        }
-      } else {
-        const subDiv =
-          config.scratchRhythm === '12'
-            ? 12
-            : config.scratchRhythm === '24'
-              ? 24
-              : config.scratchRhythm === 'musical-mix' && measureIdx % 2 === 1
-                ? 12
-                : 16;
-        const stepB = 4 / subDiv;
-        let burstRemain = 0;
-
-        for (let s = 0; s < subDiv; s++) {
-          const beat = measureStartBeat + s * stepB;
-          if (burstRemain > 0) {
-            if (tryPlaceScratch(beat, 1.0, 30)) scratchBeatSet.push(beat);
-            burstRemain--;
-          } else if (s % 2 === 0) {
-            const prob = s % 4 === 2 ? 0.62 : 0.4;
-            if (tryPlaceScratch(beat, prob, 38)) {
-              scratchBeatSet.push(beat);
-              if (rng() < 0.28) burstRemain = rng() < 0.65 ? 1 : 2;
-            }
+            if (rng() < 0.28) burstRemain = rng() < 0.65 ? 1 : 2;
           }
         }
       }
@@ -1926,27 +1525,14 @@ function generateChunkMeasures(
           if (Math.abs(sb - beat) <= 0.26) nearbyScratches++;
         }
 
-        const rawRelief = isRensara
-          ? nearbyScratches >= 2
-            ? 0.28
-            : nearbyScratches === 1
-              ? 0.48
-              : 0.78
-          : nearbyScratches >= 1
-            ? 0.68
-            : 0.94;
-        const scratchRelief = blendRelief(rawRelief);
+        const scratchRelief = blendRelief(nearbyScratches >= 1 ? 0.68 : 0.94);
 
         const expected = density * barWave * scratchRelief * keyStepSec;
         const base = Math.floor(expected);
         const maxKeys =
           config.reliefLevel === 'none'
             ? Math.min(4, randaMaxSimul)
-            : isRensara && nearbyScratches >= 1
-              ? config.reliefLevel === 'standard'
-                ? 1
-                : 2
-              : Math.min(3, randaMaxSimul);
+            : Math.min(3, randaMaxSimul);
 
         const rawCount = Math.min(maxKeys, base + (rng() < expected - base ? 1 : 0));
         const count = applyCnRelief(rawCount, timeMs);
@@ -1983,8 +1569,8 @@ function generateChunkMeasures(
         const beat = measureStartBeat + s * stepBeats;
         const timeMs = beatToTimeMs(bpmTimeline, beat);
         const expected = density * barWave * stepSec;
-        // 階段特性を保つため最大でも3重階段（高Lv）まで
-        const maxStairSimul = config.level >= 12 ? 3 : config.level >= 6 ? 2 : 1;
+        // 階段特性を保つため最大でも二重階段（高Lv）まで
+        const maxStairSimul = config.level >= 12 ? 2 : 1;
         const rawCount = Math.max(
           1,
           Math.min(maxStairSimul, Math.floor(expected) + (rng() < expected % 1 ? 1 : 0))
@@ -2027,7 +1613,7 @@ function generateChunkMeasures(
         const base = Math.floor(expected);
         const rawCount = Math.min(
           Math.min(4, randaMaxSimul),
-          Math.max(1, base + (rng() < expected - base ? 1 : 0))
+          base + (rng() < expected - base ? 1 : 0)
         );
         const count = applyCnRelief(rawCount, timeMs);
 
@@ -2134,16 +1720,27 @@ function generateChunkMeasures(
   _state.prevLanes = Array.from(prevLanes);
 
   let newSlice = notes.slice(startNoteIdx);
+  if (config.rensaraOverlay) {
+    newSlice = overlayRensara(newSlice, config, {
+      leadInBeats,
+      startMeasure: startMeasureIdx,
+      measureCount,
+      timeAt: (beat) => beatToTimeMs(bpmTimeline, beat),
+      bpmAt: (measure) => plan[measure - startMeasureIdx].bpm,
+      nextId: () => _state.nextId++,
+    });
+  }
+  newSlice = capDensity(newSlice, config);
   if (config.scratchKeys) {
     newSlice = applyScratchKeys(newSlice, config, {
       guardMs: effectiveJackGuardMs,
       laneEndMs: laneEndBefore,
       nextId: () => _state.nextId++,
     });
-    _state.lastLaneEndMs = laneEndBefore;
-    for (const n of newSlice) {
-      _state.lastLaneEndMs[n.l] = Math.max(_state.lastLaneEndMs[n.l], n.endTimeMs ?? n.timeMs);
-    }
+  }
+  _state.lastLaneEndMs = [...laneEndBefore];
+  for (const n of newSlice) {
+    _state.lastLaneEndMs[n.l] = Math.max(_state.lastLaneEndMs[n.l], n.endTimeMs ?? n.timeMs);
   }
   newSlice.sort((a, b) => (a.timeMs !== b.timeMs ? a.timeMs - b.timeMs : a.l - b.l));
   notes.length = startNoteIdx + newSlice.length;

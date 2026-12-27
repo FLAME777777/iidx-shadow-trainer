@@ -72,56 +72,24 @@ describe('generator.ts & chartValidator.ts', () => {
     }
   });
 
-  it('REV-01: 超高密度ガチ押し Lv.14〜16 で7個全押しが発生し、かつ2連続しない', () => {
-    const levels: DifficultyLevel[] = [14, 15, 16];
-    for (const lv of levels) {
-      let totalSevens = 0;
-      let consecutiveSevens = 0;
-
-      for (let seed = 1; seed <= 10; seed++) {
-        const cfg = applyLevelScaling(
-          { ...DEFAULT_GENERATOR_CONFIG, measures: 32, seed },
-          lv,
-          'gachi-16th-st'
-        );
-        const chart = generateChart(cfg);
-        const groups = new Map<number, number>();
-        for (const n of chart.notes) {
-          if (n.l === 0) continue;
-          const key = Math.round(n.timeMs);
-          groups.set(key, (groups.get(key) ?? 0) + 1);
-        }
-        const sortedCounts = Array.from(groups.entries())
-          .sort((a, b) => a[0] - b[0])
-          .map((e) => e[1]);
-
-        let prev7 = false;
-        for (const cnt of sortedCounts) {
-          if (cnt === 7) {
-            totalSevens++;
-            if (prev7) consecutiveSevens++;
-            prev7 = true;
-          } else {
-            prev7 = false;
-          }
-        }
-      }
-      expect(totalSevens, `Lv.${lv} should contain 7-key chords`).toBeGreaterThan(0);
-      expect(consecutiveSevens, `Lv.${lv} must not have consecutive 7-key chords`).toBe(0);
+  it('ガチ押しは1打4鍵までで、7個全押しを作らない', () => {
+    for (const lv of [1, 8, 16] as const) {
+      const chart = generateChart(applyLevelScaling(DEFAULT_GENERATOR_CONFIG, lv, 'gachi-16th-st'));
+      const counts = new Map<number, number>();
+      for (const n of chart.notes) if (n.l !== 0) counts.set(n.t, (counts.get(n.t) ?? 0) + 1);
+      expect(Math.max(...counts.values())).toBeLessThanOrEqual(4);
     }
   });
 
-  it('REV-02: ガチ押し自動間隔は Lv.1 × 高BPM(220〜340) でも安全下限 145ms を守る', () => {
+  it('REV-02: ガチ押しの自動間隔は、Lv.1 × 高BPM でも下限を守る', () => {
     for (const bpm of [220, 260, 300, 340]) {
-      const div = resolveGachiDivision(bpm, 'auto', 1);
-      expect(div).toBe(4);
+      expect([4, 8]).toContain(resolveGachiDivision(bpm, 'auto', 1));
       const info = getGachiIntervalInfo(bpm, 'auto', 1);
       expect(info.intervalMs).toBeGreaterThanOrEqual(info.minAllowedMs);
       expect(info.belowMinWarning).toBe(false);
     }
-    // 手動16分指定で安全下限を下回った場合は警告フラグが立つ
-    const manualWarn = getGachiIntervalInfo(240, 16, 1);
-    expect(manualWarn.belowMinWarning).toBe(true);
+    // 手動16分指定で下限を下回った場合は警告フラグが立つ
+    expect(getGachiIntervalInfo(240, 16, 1).belowMinWarning).toBe(true);
   });
 
   it('全10種の配置オプション適用後も CN 衝突・集計不一致が発生しない', () => {
@@ -168,9 +136,9 @@ describe('generator.ts & chartValidator.ts', () => {
       applyLevelScaling(preset, 9, 'all-mix')
     );
     // 低レベルで自動的に粗くなった階段は、レベルを戻せば元の細かさに戻る
-    const stairs = applyLevelScaling(DEFAULT_GENERATOR_CONFIG, 8, 'stairs-24');
+    const stairs = applyLevelScaling(DEFAULT_GENERATOR_CONFIG, 12, 'stairs-24');
     const low = rescaleLevelKeepingEdits(stairs, 2, 'stairs-24');
     expect(low.stairsDivision).toBe(16);
-    expect(rescaleLevelKeepingEdits(low, 8, 'stairs-24').stairsDivision).toBe(24);
+    expect(rescaleLevelKeepingEdits(low, 12, 'stairs-24').stairsDivision).toBe(24);
   });
 });

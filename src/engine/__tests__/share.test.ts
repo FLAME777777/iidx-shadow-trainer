@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GENERATOR_VERSION, RATE_MAX, RATE_MIN, SHARE_CODE_MAX_LEN } from '../limits';
+import { DENSITY_RANGE, GENERATOR_VERSION, RATE_MAX, RATE_MIN, SHARE_CODE_MAX_LEN } from '../limits';
 import {
   DEFAULT_GENERATOR_CONFIG,
   decodeShareCode,
@@ -42,6 +42,11 @@ describe('share.ts (IIDX2- + invariants)', () => {
       mode: 'gachi',
       level: 15,
       seed: 314159,
+      // コードに書かれた値が、今の初期値より優先される
+      bpm: 180,
+      density: 15.5,
+      sranGuardMs: 60,
+      chordAvgCount: 3.6,
     });
   });
 
@@ -68,7 +73,7 @@ describe('share.ts (IIDX2- + invariants)', () => {
     expect(sanitized.mode).toBe(DEFAULT_GENERATOR_CONFIG.mode);
     expect(sanitized.level).toBe(16);
     expect(sanitized.bpm).toBe(DEFAULT_GENERATOR_CONFIG.bpm);
-    expect(sanitized.density).toBe(70);
+    expect(sanitized.density).toBe(DENSITY_RANGE.max);
     expect(sanitized.measures).toBe(4);
     expect(sanitized.sranGuardMs).toBe(20);
     expect(RATE_MIN).toBe(0.5);

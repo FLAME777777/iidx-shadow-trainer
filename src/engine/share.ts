@@ -1,6 +1,8 @@
 import { ACCEPTED_SHARE_PREFIXES, SHARE_PREFIX, storageKey } from './identity';
+import { sanitizeArrange } from './arrange';
 import { normalizeKeyLanes } from './keyLanes';
 import {
+  DENSITY_RANGE,
   GENERATOR_VERSION,
   JUDGE_OFFSET_MAX,
   JUDGE_OFFSET_MIN,
@@ -10,6 +12,7 @@ import {
   SHARE_DECODED_MAX_BYTES,
   SUPPORTED_GENERATOR_VERSIONS,
 } from './limits';
+import { RENSARA_STYLES, SCRATCH_MIN_GAP_RANGE } from './rensaraPhrase';
 import { DEFAULT_SCRATCH_OVERLAP } from './scratchKeys';
 import type {
   ChartMode,
@@ -113,11 +116,11 @@ export const DEFAULT_PLAY_SETTINGS: PlaySettings = {
 export const DEFAULT_GENERATOR_CONFIG: GeneratorConfig = {
   mode: 'randa',
   level: 5,
-  bpm: 180,
-  density: 15.5,
+  bpm: 161,
+  density: 11.6,
   measures: 32,
   infinite: false,
-  sranGuardMs: 60,
+  sranGuardMs: 77,
   jackMode: 'standard',
   scratchRate: 0.1,
   cnEnabled: false,
@@ -130,7 +133,7 @@ export const DEFAULT_GENERATOR_CONFIG: GeneratorConfig = {
   stairsRandomize: false,
   gachiDivision: 'auto',
   gachiSran: true,
-  chordAvgCount: 3.6,
+  chordAvgCount: 2.3,
   scratchStyle: 'complex',
   scratchRhythm: 'musical-mix',
   cnStyle: 'mixed',
@@ -305,7 +308,7 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
     ? (obj.drillPattern as DrillPatternId)
     : d.drillPattern;
   const mixBlockMeasures =
-    obj.mixBlockMeasures === 4 || obj.mixBlockMeasures === 8
+    obj.mixBlockMeasures === 2 || obj.mixBlockMeasures === 4 || obj.mixBlockMeasures === 8
       ? obj.mixBlockMeasures
       : d.mixBlockMeasures;
 
@@ -314,12 +317,15 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
     : d.mixModes;
   const mixModes = rawMix.length > 0 ? Array.from(new Set(rawMix)) : [...d.mixModes];
   const keyLanes = normalizeKeyLanes(obj.keyLanes);
+  const styles = obj.rensaraStyles;
+  const rensaraStyles = Array.isArray(styles) ? RENSARA_STYLES.filter((x) => styles.includes(x)) : [];
+  const arrange = sanitizeArrange(obj.arrange);
 
   return {
     mode,
     level: rawLevel,
     bpm: Math.round(clampNum(obj.bpm, 60, 360, d.bpm)),
-    density: Number(clampNum(obj.density, 4, 70, d.density).toFixed(1)),
+    density: Number(clampNum(obj.density, DENSITY_RANGE.min, DENSITY_RANGE.max, d.density).toFixed(1)),
     measures: Math.round(clampNum(obj.measures, 4, 1024, d.measures)),
     infinite: Boolean(obj.infinite),
     sranGuardMs: Math.round(clampNum(obj.sranGuardMs, 20, 120, d.sranGuardMs)),
@@ -356,6 +362,18 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
     mixBlockMeasures,
     mixModes,
     ...(keyLanes ? { keyLanes } : {}),
+    ...(arrange ? { arrange } : {}),
+    ...(typeof obj.scratchMinGapMs === 'number' && Number.isFinite(obj.scratchMinGapMs)
+      ? {
+          scratchMinGapMs: Math.round(
+            clampNum(obj.scratchMinGapMs, SCRATCH_MIN_GAP_RANGE.min, SCRATCH_MIN_GAP_RANGE.max, 0)
+          ),
+        }
+      : {}),
+    ...(rensaraStyles.length > 0 ? { rensaraStyles } : {}),
+    ...(mode === 'mix' && (obj.rensaraOverlay === 'all' || obj.rensaraOverlay === 'alternate')
+      ? { rensaraOverlay: obj.rensaraOverlay }
+      : {}),
     ...(obj.evenKeys === true ? { evenKeys: true as const } : {}),
     ...(obj.scratchKeys === 'left' || obj.scratchKeys === 'right' || obj.scratchKeys === 'chord'
       ? {

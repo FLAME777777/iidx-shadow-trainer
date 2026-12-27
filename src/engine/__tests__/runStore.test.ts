@@ -77,6 +77,16 @@ describe('プレイ記録の保存', () => {
     expect(toPlayHistory(await loadRuns()).map((e) => e.id)).toEqual([full.record.id]);
   });
 
+  it('鍵盤を減らした譜面は履歴に出さず、形だけ変えた譜面は出す', async () => {
+    const reduced = makeBundle(1);
+    reduced.record.config.arrange = { thin: 2 };
+    const shifted = makeBundle(2);
+    shifted.record.config.arrange = { shift: 1 };
+    await saveRun(reduced);
+    await saveRun(shifted);
+    expect(toPlayHistory(await loadRuns()).map((e) => e.id)).toEqual([shifted.record.id]);
+  });
+
   it('旧履歴は一度だけ取り込み、消した後に復活しない', async () => {
     const legacy = { ...makeBundle(1).record.entry, id: 'old-1' };
     expect(await importLegacyHistory([])).toBe(0);

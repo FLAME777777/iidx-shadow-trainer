@@ -1076,7 +1076,7 @@
   font-weight: 700;
 }
 
-/* Step 4-6: 16段階レベル（本家 / Satellite / Stella）2段グリッド */
+/* 16段階レベルの2段グリッド */
 .level-strip-16 {
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
@@ -1117,19 +1117,19 @@
   max-width: 100%;
 }
 
-.level-btn-rich.tier-iidx.active {
+.level-btn-rich.tier-low.active {
   background: #0284c7;
   border-color: #38bdf8;
   color: #ffffff;
 }
 
-.level-btn-rich.tier-satellite.active {
+.level-btn-rich.tier-mid.active {
   background: #7c3aed;
   border-color: #a78bfa;
   color: #ffffff;
 }
 
-.level-btn-rich.tier-stella.active {
+.level-btn-rich.tier-high.active {
   background: #be123c;
   border-color: #fb7185;
   color: #ffffff;
@@ -1816,6 +1816,16 @@
   margin-top: 12px;
   padding-top: 10px;
   border-top: 1px solid #1f2937;
+}
+
+.arrange-panel .trait-variant {
+  margin-bottom: 8px;
+}
+
+.arrange-badge {
+  margin-left: 8px;
+  color: #38bdf8;
+  font-weight: 700;
 }
 
 .recipe-details > summary {

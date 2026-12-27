@@ -291,13 +291,10 @@ describe('譜面の傾向とレーダー', () => {
 });
 
 describe('傾向からの譜面生成', () => {
-  // 低レベルの密度では成り立たない組み合わせ
-  const impossible = new Set(['jack/1', 'chord/1', 'gachi/1']);
   it('選んだ傾向が、ほぼ全レベルで実際の譜面に出る', () => {
     const failed: string[] = [];
     for (const tag of TRAIT_TAGS) {
       for (const level of [1, 3, 5, 8, 11, 13, 16] as const) {
-        if (impossible.has(`${tag}/${level}`)) continue;
         let hits = 0;
         for (const seed of [1, 2, 3, 4]) {
           const r = configForTraits({ ...DEFAULT_GENERATOR_CONFIG, seed }, level, [tag]);
@@ -340,7 +337,7 @@ describe('傾向からの譜面生成', () => {
   });
 
   it('作れない組み合わせは黙って通さず、足りない傾向を返す', () => {
-    expect(configForTraits(DEFAULT_GENERATOR_CONFIG, 1, ['gachi']).missing).toEqual(['gachi']);
+    expect(configForTraits(DEFAULT_GENERATOR_CONFIG, 1, ['randa', 'gachi']).missing).toEqual(['gachi']);
   });
 
   it('引き直しても狙いを保つ', () => {

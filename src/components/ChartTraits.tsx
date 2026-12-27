@@ -8,7 +8,8 @@ import {
 import type { ChartTraits, RadarAxis, RadarValues, TraitTag } from '../engine/chartTraits';
 import { laneLimitReason, missingTraits } from '../engine/traitGenerator';
 import type { ScratchKeyStats } from '../engine/scratchKeys';
-import type { GeneratorConfig, PlaySide } from '../engine/types';
+import type { GeneratorConfig, PlaySide, RensaraStyle } from '../engine/types';
+import { RensaraStylePicker } from './RensaraStylePicker';
 import { ScratchKeysPicker } from './ScratchKeysPicker';
 import type { ScratchKeysSetting } from './ScratchKeysPicker';
 
@@ -99,13 +100,14 @@ interface TraitPickerProps {
   /** 階段を坂に絞るか。階段を選んでいるときだけ意味を持つ */
   wantSlope: boolean;
   traits: ChartTraits;
-  config: Pick<GeneratorConfig, 'keyLanes' | 'scratchKeys' | 'scratchOverlap'>;
+  config: Pick<GeneratorConfig, 'keyLanes' | 'scratchKeys' | 'scratchOverlap' | 'arrange' | 'rensaraStyles'>;
   side: PlaySide;
   scratchStats: ScratchKeyStats;
   maxTargets: number;
   onToggle: (tag: TraitTag) => void;
   onSlopeChange: (slope: boolean) => void;
   onScratchKeysChange: (next: ScratchKeysSetting) => void;
+  onRensaraStylesChange: (styles: RensaraStyle[] | undefined) => void;
 }
 
 export function TraitPicker({
@@ -119,6 +121,7 @@ export function TraitPicker({
   onToggle,
   onSlopeChange,
   onScratchKeysChange,
+  onRensaraStylesChange,
 }: TraitPickerProps) {
   const missing = missingTraits(traits, targets, wantSlope);
   const showScratchKeys =
@@ -164,6 +167,9 @@ export function TraitPicker({
                   ))}
                 </span>
               )}
+              {group.tags.includes('rensara') && targets.includes('rensara') && (
+                <RensaraStylePicker config={config} onChange={onRensaraStylesChange} />
+              )}
               {group.tags.includes('scratch') && showScratchKeys && (
                 <ScratchKeysPicker
                   config={config}
@@ -182,6 +188,7 @@ export function TraitPicker({
           <div className="error-text" role="status">
             「{missing.map((t) => traitLabel(t, { slope: wantSlope })).join('・')}」は、今のレベル・使う鍵盤・配置・倍率では十分に出ていません。
             {reasons.map((r) => `${r}。`).join('')}
+            {config.arrange && '分解・変形を使うと、傾向は弱まることがあります。'}
           </div>
         )}
       </div>
