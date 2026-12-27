@@ -36,7 +36,7 @@ function buildMeta(level: DifficultyLevel): DifficultyLevelMeta {
     tier: level <= 5 ? 'low' : level <= 11 ? 'mid' : 'high',
     shortLabel: `Lv.${level}`,
     bpmScale: atLevel([0.84, 1.05], level),
-    chordCount: Number(atLevel([2.1, 3], level).toFixed(1)),
+    chordCount: Number(atLevel([2.1, 2.7], level).toFixed(1)),
     randaMaxSimul: level <= 3 ? 2 : level <= 11 ? 3 : 4,
     gachiTargetMs: Math.round(atLevel([128, 106], level)),
     gachiMinMs: Math.round(atLevel([118, 98], level)),
@@ -63,30 +63,43 @@ const BAND_LABELS = [
 
 interface ModeRange {
   bands: LevelSpan;
-  /** 目標の平均密度（鍵盤、打/秒） */
+  /** 目標の平均密度（鍵盤、打/秒）。Lv.12 まではこの直線の上にある */
   density: LevelSpan;
+  /** Lv.16 の平均密度。Lv.13 からは濃淡で難しくするので、直線より低い */
+  top: number;
 }
 
 const S9_TO_SPLUS: LevelSpan = [0, 9];
 
 /** 連皿は型によって密度が変わるので、rensaraPhrase 側で決める */
 const MODE_RANGES: Record<ChartMode, ModeRange> = {
-  randa: { bands: S9_TO_SPLUS, density: [8.5, 20] },
-  stairs: { bands: S9_TO_SPLUS, density: [9, 20] },
-  axis: { bands: S9_TO_SPLUS, density: [7.5, 17] },
-  chord: { bands: S9_TO_SPLUS, density: [8.5, 18] },
-  gachi: { bands: [1, 8], density: [13.5, 19.5] },
-  sran: { bands: [1, 9], density: [9, 20] },
-  zure: { bands: [1, 8], density: [7, 17] },
-  cn: { bands: [1, 9], density: [6.5, 10.5] },
-  soflan: { bands: [1, 9], density: [8.5, 19] },
-  scratch: { bands: S9_TO_SPLUS, density: [7.5, 17] },
-  drill: { bands: S9_TO_SPLUS, density: [8.5, 18] },
-  mix: { bands: S9_TO_SPLUS, density: [8.5, 19] },
+  randa: { bands: S9_TO_SPLUS, density: [8.5, 20], top: 17.1 },
+  stairs: { bands: S9_TO_SPLUS, density: [9, 20], top: 17.3 },
+  axis: { bands: S9_TO_SPLUS, density: [7.5, 17], top: 15.1 },
+  chord: { bands: S9_TO_SPLUS, density: [8.5, 18], top: 16.3 },
+  gachi: { bands: [1, 8], density: [13.5, 19.5], top: 18.5 },
+  sran: { bands: [1, 9], density: [9, 20], top: 17.2 },
+  zure: { bands: [1, 8], density: [7, 17], top: 14.4 },
+  cn: { bands: [1, 9], density: [6.5, 10.5], top: 10.9 },
+  soflan: { bands: [1, 9], density: [8.5, 19], top: 16.4 },
+  scratch: { bands: S9_TO_SPLUS, density: [7.5, 17], top: 16 },
+  drill: { bands: S9_TO_SPLUS, density: [8.5, 18], top: 17 },
+  mix: { bands: S9_TO_SPLUS, density: [8.5, 19], top: 17.2 },
 };
 
-export const modeDensity = (mode: ChartMode, level: DifficultyLevel): number =>
-  atLevel(MODE_RANGES[mode].density, level);
+/** 濃淡を広げ始めるレベル。これより上は、平均ではなく山の高さで難しくする */
+const CONTRAST_FROM = 12;
+
+/** 濃淡の広げ具合。Lv.12 以下は 0、Lv.16 で 1（Lv.15 でほぼ最大） */
+export const contrastAt = (level: DifficultyLevel): number =>
+  Math.max(0, Math.min(1, (level - CONTRAST_FROM) / 3.2));
+
+export const modeDensity = (mode: ChartMode, level: DifficultyLevel): number => {
+  const { density, top } = MODE_RANGES[mode];
+  if (level <= CONTRAST_FROM) return atLevel(density, level);
+  const base = atLevel(density, CONTRAST_FROM);
+  return base + ((top - base) * (level - CONTRAST_FROM)) / (16 - CONTRAST_FROM);
+};
 
 /** そのレベルが参考にした帯の番号（0 = ☆9 〜 9 = ☆12 S+） */
 export const levelBandIndex = (mode: ChartMode, level: DifficultyLevel): number =>

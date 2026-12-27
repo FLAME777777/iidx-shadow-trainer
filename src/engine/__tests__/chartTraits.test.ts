@@ -326,7 +326,10 @@ describe('傾向からの譜面生成', () => {
       expect(made.slope).toBe(true);
       return made.radar.NOTES;
     });
-    expect(amounts).toEqual([...amounts].sort((a, b) => a - b));
+    // Lv.12 から上は、平均ではなく濃淡で難しくする
+    const lower = amounts.slice(0, 4);
+    expect(lower).toEqual([...lower].sort((a, b) => a - b));
+    expect(amounts[4]).toBeGreaterThan(amounts[3] * 0.97);
     expect(amounts[0]).toBeLessThan(130);
   });
 

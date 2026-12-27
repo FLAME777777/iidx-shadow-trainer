@@ -41,7 +41,12 @@ const RECIPES: Record<TraitTag, Recipe> = {
     patch: { axisTrillRate: 0 },
     variants: [{}, { bpm: 200 }],
   },
-  delay: { presetId: 'zure-48', mode: 'zure', variants: [{}, { zureRate: 0.4 }] },
+  // 短い譜面では、固めたズレの所が足りずタグに届かないことがある
+  delay: {
+    presetId: 'zure-48',
+    mode: 'zure',
+    variants: [{}, { zureRate: 0.08 }, { zureRate: 0.1 }, { zureRate: 0.13 }, { zureRate: 0.2 }],
+  },
   jack: {
     presetId: 'sran-tateren',
     mode: 'sran',
