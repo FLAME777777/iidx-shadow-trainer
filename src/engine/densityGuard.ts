@@ -55,7 +55,7 @@ export function capDensity(
 ): ChartNote[] {
   if (notes.length === 0) return [];
   const sorted = [...notes].sort((a, b) => a.timeMs - b.timeMs || a.l - b.l);
-  const row = LIMIT_ROW[levelBandIndex(config.mode, config.level)];
+  const row = LIMIT_ROW[Math.max(0, levelBandIndex(config.mode, config.level))];
   const removed = new Set<ChartNote>();
   const first = sorted[0].timeMs;
   const last = sorted[sorted.length - 1].timeMs;

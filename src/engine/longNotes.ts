@@ -1,3 +1,4 @@
+import { cnKeysWhileSpinning } from './cnDesign';
 import { createRng } from './prng';
 import type { ChartMode, ChartNote, GeneratorConfig } from './types';
 
@@ -12,7 +13,7 @@ const HCN_SOME = 0.35;
 const SCRATCH_REST_MS = 200;
 const MIN_SPAN_MS = 330;
 /** 片手が皿でふさがる間の、鍵盤の同時押し（押さえている CN を含む） */
-const KEYS_WHILE_HOLDING = 3;
+const ONE_HAND = { keys: 3, keepsCn: true, everyBeats: 0 };
 const BEATS_PER_MEASURE = 4;
 
 export interface LongNoteContext {
@@ -57,12 +58,13 @@ export function applyLongNotes(
   // 両方出すときは、置く場所ごとに交互にする。どちらかだけが続いて、一度も出ないことを避ける
   const firstMss = config.seed % 2;
 
-  // 4小節（低いレベルと皿の譜面は8小節）に1つずつ。連皿では、16小節に1度の皿の休みに置く
+  // 皿の譜面は8小節に1つずつ。連皿では、16小節に1度の皿の休みに置く。
+  // CN の譜面では鍵盤の CN に重なる拘束になるので、実譜面の量に合わせて16小節に1つ
   const every = (mode: string) =>
     config.rensaraOverlay || (mode === 'scratch' && config.scratchStyle === 'rensara')
       ? 16
-      : mode === 'cn' && config.level >= 5
-        ? 4
+      : mode === 'cn'
+        ? 16
         : 8;
   const scratches = new Array<number>(ctx.modes.length).fill(0);
   for (const n of notes) {
@@ -107,7 +109,7 @@ export function applyLongNotes(
     next = next.filter(
       (n) => n.l !== 0 || n.timeMs < from - SCRATCH_REST_MS || n.timeMs > endMs + SCRATCH_REST_MS
     );
-    next = leaveOneHand(next, from, endMs);
+    next = leaveOneHand(next, from, endMs, mode === 'cn' ? cnKeysWhileSpinning(config.level) : ONE_HAND);
     const isMulti = beats.length > 2;
     for (let k = 0; k + 1 < beats.length; k++) {
       const note: ChartNote = {
@@ -136,8 +138,13 @@ function pickSpans(level: number, isMss: boolean, rng: () => number, bpm: number
   return Array.from({ length: count }, () => pick(spans));
 }
 
-/** 皿を回している間は片手なので、CN は1本まで、同時に押す鍵盤は3つまでにする */
-function leaveOneHand(notes: readonly ChartNote[], fromMs: number, toMs: number): ChartNote[] {
+/** 皿を回している間は片手なので、CN は1本まで、同時に押す鍵盤は limit までにする */
+function leaveOneHand(
+  notes: readonly ChartNote[],
+  fromMs: number,
+  toMs: number,
+  limit: typeof ONE_HAND
+): ChartNote[] {
   const out: ChartNote[] = [];
   let heldUntil = -Infinity;
   let stepMs = -Infinity;
@@ -148,7 +155,7 @@ function leaveOneHand(notes: readonly ChartNote[], fromMs: number, toMs: number)
       out.push(n);
       continue;
     }
-    const overlapping = heldUntil > n.timeMs + 1;
+    const overlapping = !limit.keepsCn || heldUntil > n.timeMs + 1;
     if (n.timeMs < fromMs - 1) {
       // 皿の前から押さえている CN。1本だけ残し、ほかは皿の前で離せる普通のノーツにする
       if (n.type === 0 || !overlapping) out.push(n);
@@ -158,9 +165,9 @@ function leaveOneHand(notes: readonly ChartNote[], fromMs: number, toMs: number)
     }
     if (n.timeMs - stepMs > 0.5) {
       stepMs = n.timeMs;
-      used = overlapping ? 1 : 0;
+      used = heldUntil > n.timeMs + 1 ? 1 : 0;
     }
-    if (used >= KEYS_WHILE_HOLDING) continue;
+    if (used >= limit.keys || (limit.everyBeats > 0 && Math.abs(n.t / limit.everyBeats - Math.round(n.t / limit.everyBeats)) > 1e-6)) continue;
     used++;
     if (n.type === 1 && overlapping) out.push(toTap(n));
     else {

@@ -92,7 +92,7 @@ export const TAG_SHARE: Record<Exclude<TraitTag, 'sofran'>, number> = {
   gachi: 0.15,
   scratch: 0.12,
   rensara: 0.08,
-  cn: 0.12,
+  cn: 0.06,
 };
 /** ソフランのタグは、「速度のずれ」かレーダーの SOFRAN のどちらかが届けば付ける */
 const SOFRAN_MIN_DEVIATION = 15;

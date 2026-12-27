@@ -72,6 +72,8 @@ const RECIPES: Record<TraitTag, Recipe> = {
 };
 
 const JACK_BPM = 136;
+/** ほかの傾向と組み合わせたときに、CN 以外の小節へ混ぜる CN の割合 */
+const MIXED_CN_RATE = [0, 0.03] as const;
 
 /** 密度を動かす順番。レベル本来の密度を最優先し、出ないときだけ離れていく。 */
 const DENSITY_FACTORS = [1, 0.85, 1.2, 0.7, 1.45, 0.55, 0.4, 0.3];
@@ -253,7 +255,8 @@ function* mixedCandidates(
     scratchStyle: has('rensara') ? 'rensara' : 'complex',
     scratchRate: has('scratch') ? 0.45 : 0.1,
     cnEnabled: has('cn'),
-    cnRate: has('cn') ? 0.2 : 0.05,
+    // ほかの系統の小節には、押さえながら叩く量を抑える仕組みがないので、少しだけ混ぜる
+    cnRate: has('cn') ? Number(atLevel(MIXED_CN_RATE, level).toFixed(3)) : 0.05,
   };
   // 皿は鍵盤に重ね、鍵盤どうしは2小節ずつ分け合う。それで傾向が出ないときは4小節ごとに切り替える
   const layered: GeneratorConfig | null =
