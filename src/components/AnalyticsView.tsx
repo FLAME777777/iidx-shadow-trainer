@@ -9,6 +9,7 @@ import {
 import type { CountermeasureLaunchSpec, DifficultyLevel } from '../engine/types';
 import type { RunHistory } from '../useRunHistory';
 import { BackupPanel } from './BackupPanel';
+import { WeaknessPanel } from './WeaknessPanel';
 
 interface AnalyticsViewProps {
   runHistory: RunHistory;
@@ -37,7 +38,6 @@ export function AnalyticsView({
 }: AnalyticsViewProps) {
   const history = runHistory.entries;
   const profile = useMemo(() => computeAnalyticsProfile(history), [history]);
-  const primaryWeakness = profile.topWeaknesses[0] ?? null;
 
   const handleClearConfirm = () => {
     if (window.confirm(
@@ -49,11 +49,13 @@ export function AnalyticsView({
 
   return (
     <div className="home-stack">
-      {/* 1. 総合サマリー ＆ 最弱系統ワンクリック対策カード */}
+      <WeaknessPanel runs={runHistory.completeRuns} />
+
+      {/* 1. 総合サマリー */}
       <div className="panel">
         <div className="panel-header">
           <div>
-            <h2 className="panel-title">BPIM2風 12系統別 得意・不得意分析（匿名ローカル集計）</h2>
+            <h2 className="panel-title">系統別の成績（この端末内の集計）</h2>
             <div className="panel-sub" style={{ marginTop: 2 }}>
               総完走記録 <strong>{profile.totalPlays} プレイ</strong> ／ 計測済み系統{' '}
               <strong>{profile.playedModeCount} / 12</strong> ／ 総合平均スコア率{' '}
@@ -71,45 +73,9 @@ export function AnalyticsView({
           )}
         </div>
 
-        {primaryWeakness ? (
-          <div className="recommend-banner">
-            <div>
-              <div className="hub-badge" style={{ marginBottom: 4 }}>
-                最優先の弱点候補（アプリ内実測・参考値）
-              </div>
-              <div style={{ fontSize: 15, fontWeight: 700, color: '#f8fafc' }}>
-                「{primaryWeakness.label}」が平均より{' '}
-                <span style={{ color: '#f87171' }}>
-                  {primaryWeakness.diffFromOverallPct?.toFixed(1)}%
-                </span>{' '}
-                低めです（平均 {((primaryWeakness.avgScoreRate ?? 0) * 100).toFixed(1)}% ／{' '}
-                {primaryWeakness.playCount}回プレイ）
-              </div>
-              <div className="bind-desc" style={{ marginTop: 3 }}>
-                ※ 試行数が少ない系統はブレが大きいため、各系統 3回以上の完走で傾向が安定します。
-              </div>
-            </div>
-            <button
-              className="btn btn-primary"
-              onClick={() =>
-                onLaunchSpec(
-                  buildCountermeasureLaunch(
-                    primaryWeakness.mode,
-                    primaryWeakness.avgLevel,
-                    currentLevel,
-                    true
-                  )
-                )
-              }
-            >
-              ▶ {primaryWeakness.label} をワンクリック対策練習
-            </button>
-          </div>
-        ) : (
+        {profile.totalPlays === 0 && (
           <div className="info-hint">
-            {profile.totalPlays === 0
-              ? 'まだ完走リザルトの記録がありません。有限小節（16〜32小節等）を完走すると自動で蓄積され、ここに得意・不得意バーグラフが表示されます。まずは下の「弱点別メニュー7選」から始めてみてください！'
-              : '2系統以上を完走すると、全系統平均を 0% とした得意・不得意の平均差バーグラフが算出されます。'}
+            まだ完走の記録がありません。小節数を決めた譜面を最後まで通すと、ここに成績がたまります。
           </div>
         )}
       </div>
@@ -117,7 +83,7 @@ export function AnalyticsView({
       {/* 2. BPIM2風 12系統 偏差バーグラフ */}
       <div className="panel">
         <div className="panel-header">
-          <h2 className="panel-title">12系統別 平均差バーグラフ（左＝不得意 ／ 中央0%＝自己平均 ／ 右＝得意）</h2>
+          <h2 className="panel-title">系統別の平均スコア率（中央0%＝自分の平均。レベルの差は考えない）</h2>
           <span className="panel-sub">スケール：−15% 〜 ＋15%</span>
         </div>
 
