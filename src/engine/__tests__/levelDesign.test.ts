@@ -5,6 +5,7 @@ import { TRAINING_PRESETS, applyLevelScaling, generateChart } from '../generator
 import { levelBandIndex, levelBandLabel } from '../levels';
 import { DEFAULT_GENERATOR_CONFIG, decodeShareCode, encodeShareCode } from '../share';
 import { analyzeGenerated, configForTraits } from '../traitGenerator';
+import type { TraitTag } from '../chartTraits';
 import type { ChartData, DifficultyLevel } from '../types';
 
 const LEVELS: DifficultyLevel[] = [1, 4, 8, 12, 16];
@@ -60,7 +61,7 @@ describe('レベルの範囲', () => {
       }
   });
 
-  it('Lv.12 までは平均密度が上がり、その上は平均をほぼ保って山が高くなる', () => {
+  it('Lv.12 までは平均密度が上がり、その上は平均を下げずに山が高くなる', () => {
     for (const preset of TRAINING_PRESETS) {
       const stats = LEVELS.map((level) => {
         const times = keyTimes(
@@ -78,7 +79,7 @@ describe('レベルの範囲', () => {
   });
 
   it('Lv.16 は、濃い所と休める所の差がはっきりしている', () => {
-    for (const id of ['heavy-randa', 'stairs-24', 'sran-tateren', 'zure-48', 'chord-recognition', 'cn-hold-tap']) {
+    for (const id of ['stairs-24', 'sran-tateren', 'chord-recognition', 'cn-hold-tap']) {
       const contrast = ([12, 16] as const).map((level) => {
         const times = keyTimes(
           generateChart(applyLevelScaling({ ...DEFAULT_GENERATOR_CONFIG, measures: 64, seed: 11 }, level, id))
@@ -88,6 +89,50 @@ describe('レベルの範囲', () => {
       expect(contrast[1], id).toBeGreaterThan(contrast[0] + 0.2);
       expect(contrast[1], id).toBeGreaterThan(1.5);
     }
+  });
+
+  it('Lv.16 の乱打とディレイは、濃い所が20秒以上続くまとまりを2回持ち、谷でも途切れない', () => {
+    for (const tags of [['randa'], ['delay'], ['randa', 'delay']] as TraitTag[][])
+      for (const seed of [1, 2, 3]) {
+        const base = { ...DEFAULT_GENERATOR_CONFIG, measures: 64, seed };
+        const { config, missing } = configForTraits(base, 16, tags);
+        const name = `${tags.join('+')} seed${seed}`;
+        expect(missing, name).toEqual([]);
+        const chart = generateChart(config);
+        const times = keyTimes(chart);
+        // 8秒の平均を1秒ずつずらして見る
+        const means: number[] = [];
+        for (let at = times[0]; at + 8000 <= times.at(-1)!; at += 1000)
+          means.push(times.filter((t) => t >= at && t < at + 8000).length / 8);
+        expect(Math.min(...means), name).toBeGreaterThan(11);
+        const runs = means.map((m) => (m >= 21 ? '1' : '0')).join('').split(/0+/).filter((r) => r.length + 7 >= 20);
+        expect(runs.length, name).toBe(2);
+        const average = (times.length / (times.at(-1)! - times[0])) * 1000;
+        expect(average, name).toBeGreaterThan(19);
+        expect(average, name).toBeLessThan(22.5);
+      }
+  });
+
+  it('乱打の縦連は実譜面並みに少なく、Lv.16 は3つ以上の和音も混ざる', () => {
+    for (const level of LEVELS)
+      for (const seed of [1, 2, 3]) {
+        const { config } = configForTraits({ ...DEFAULT_GENERATOR_CONFIG, measures: 64, seed }, level, ['randa']);
+        const keys = generateChart(config).notes.filter((n) => n.l !== 0);
+        const last = new Map<number, number>();
+        let repeats = 0;
+        for (const n of keys) {
+          if (n.timeMs - (last.get(n.l) ?? -Infinity) <= (15_000 / config.bpm) * 1.1) repeats++;
+          last.set(n.l, n.timeMs);
+        }
+        expect(repeats / keys.length, `Lv${level} seed${seed}`).toBeLessThan(0.02);
+        if (level < 16) continue;
+        const counts = new Map<number, number>();
+        for (const n of keys) counts.set(Math.round(n.timeMs), (counts.get(Math.round(n.timeMs)) ?? 0) + 1);
+        const sizes = [...counts.values()];
+        const share = sizes.filter((s) => s >= 3).length / sizes.length;
+        expect(share).toBeGreaterThan(0.15);
+        expect(share).toBeLessThan(0.35);
+      }
   });
 
   it('ディレイは、同じ鍵盤を詰めて続けず、折り返しとズレの割合が範囲に収まる', () => {

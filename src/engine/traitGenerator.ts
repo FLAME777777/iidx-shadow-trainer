@@ -1,9 +1,9 @@
 import { SLOPE_GAP_MS, TRAIT_LABELS, analyzeChart, speedPointsFromBpm } from './chartTraits';
 import type { ChartTraits, TraitTag } from './chartTraits';
-import { applyLevelScaling, generateChart } from './generator';
+import { applyLevelScaling, generateChart, isEndurance } from './generator';
 import { laneDensityScale, usedKeys } from './keyLanes';
 import { DENSITY_RANGE } from './limits';
-import { atLevel } from './levels';
+import { atLevel, modeDensity } from './levels';
 import { rensaraPace } from './rensaraPhrase';
 import type { ChartData, DifficultyLevel, GeneratorConfig, MixableMode } from './types';
 
@@ -267,7 +267,14 @@ function* mixedCandidates(
               }
             : {}),
         };
-  const shapes = layered ? [layered, mixed] : [mixed];
+  let shapes = layered ? [layered, mixed] : [mixed];
+  if (shapes.every(isEndurance)) {
+    // 密度を下げる前に、ズレの割合を上げて傾向を出す
+    const density = modeDensity('randa', level);
+    shapes = shapes.flatMap((shape) =>
+      [1, 1.5, 2].map((k) => ({ ...shape, density, zureRate: Number((shape.zureRate * k).toFixed(3)) }))
+    );
+  }
   for (const factor of DENSITY_FACTORS) {
     for (const shape of shapes) {
       if (has('stairs') && wantSlope) {

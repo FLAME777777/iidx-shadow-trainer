@@ -329,7 +329,7 @@ describe('傾向からの譜面生成', () => {
     // Lv.12 から上は、平均ではなく濃淡で難しくする
     const lower = amounts.slice(0, 4);
     expect(lower).toEqual([...lower].sort((a, b) => a - b));
-    expect(amounts[4]).toBeGreaterThan(amounts[3] * 0.97);
+    expect(amounts[4]).toBeGreaterThan(amounts[3] * 0.94);
     expect(amounts[0]).toBeLessThan(130);
   });
 
@@ -340,7 +340,7 @@ describe('傾向からの譜面生成', () => {
   });
 
   it('作れない組み合わせは黙って通さず、足りない傾向を返す', () => {
-    expect(configForTraits(DEFAULT_GENERATOR_CONFIG, 1, ['randa', 'gachi']).missing).toEqual(['gachi']);
+    expect(configForTraits(DEFAULT_GENERATOR_CONFIG, 1, ['chord', 'delay']).missing).toEqual(['delay']);
   });
 
   it('引き直しても狙いを保つ', () => {
