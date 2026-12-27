@@ -478,6 +478,7 @@ export function HomeView({
                   { key: 'whiteKey', label: '白鍵 (1,3,5,7・白CN)' },
                   { key: 'blueKey', label: '黒鍵 (2,4,6・青CN)' },
                   { key: 'scratch', label: 'スクラッチ (皿)' },
+                  { key: 'cnBody', label: 'CN を押している間の光' },
                   { key: 'judgeLine', label: '判定ライン' },
                 ] as { key: keyof NoteColors; label: string }[]
               ).map((item) => (
@@ -495,7 +496,7 @@ export function HomeView({
               ))}
             </div>
             <div className="info-hint" style={{ marginTop: 8 }}>
-              ※ チャージノーツ（CN）は本家準拠で各鍵盤の色（白鍵＝白／黒鍵＝青／皿＝赤）に自動連動し、途中離し・始点失敗時は暗色化して残ります。
+              ※ チャージノーツ（CN）は本家準拠で各鍵盤の色（白鍵＝白／黒鍵＝青／皿＝赤）に自動連動します。押している間は上の「光」の色になり、途中離し・始点失敗時は暗色化して残ります。
             </div>
           </div>
         </div>

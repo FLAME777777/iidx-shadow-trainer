@@ -1,0 +1,61 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { JudgeEngine } from '../judge';
+import { judgeText, judgeTone } from '../playfieldSkin';
+import { DEFAULT_NOTE_COLORS, loadPlaySettings, savePlaySettings, DEFAULT_PLAY_SETTINGS } from '../share';
+import type { ChartNote } from '../types';
+
+describe('判定文字', () => {
+  it('PGREAT は GREAT と出し、コンボはつながった判定にだけ付ける', () => {
+    expect(judgeText('PGREAT', 1078)).toEqual({ label: 'GREAT', combo: '1078' });
+    expect(judgeText('GOOD', 3)).toEqual({ label: 'GOOD', combo: '3' });
+    expect(judgeText('BAD', 0)).toEqual({ label: 'BAD', combo: '' });
+    // 空POOR ではコンボが切れないが、数は出さない
+    expect(judgeText('POOR', 50)).toEqual({ label: 'POOR', combo: '' });
+  });
+
+  it('点滅するのは、標準点滅を選んだときの PGREAT だけ', () => {
+    const tones = (judge: 'PGREAT' | 'GREAT', style: 'arcade-flash' | 'fixed-color') =>
+      new Set([0, 40, 80, 120].map((t) => judgeTone(judge, style, t).join())).size;
+    expect(tones('PGREAT', 'arcade-flash')).toBe(4);
+    expect(tones('GREAT', 'arcade-flash')).toBe(1);
+    expect(tones('PGREAT', 'fixed-color')).toBe(1);
+  });
+});
+
+describe('ボムを出すレーン', () => {
+  it('GOOD 以上で取ったレーンだけに残し、最初からやり直すと消える', () => {
+    const notes: ChartNote[] = [1, 2, 3].map((l, id) => ({ id, l, t: 4, timeMs: 1000, type: 0 }));
+    const judge = new JudgeEngine();
+    judge.reset(notes, 'normal');
+    judge.handleInput(1, 'press', 1000, 50);
+    judge.handleInput(2, 'press', 1130, 60);
+    judge.handleInput(5, 'press', 1130, 70);
+    const { laneHits } = judge.getSnapshot();
+    expect(laneHits[1]).toEqual({ judge: 'PGREAT', atPerfMs: 50 });
+    expect(laneHits.filter(Boolean)).toHaveLength(1);
+    judge.reset(notes, 'normal');
+    expect(judge.getSnapshot().laneHits.every((h) => h === null)).toBe(true);
+  });
+});
+
+describe('保存した配色', () => {
+  const store = new Map<string, string>();
+  beforeEach(() => {
+    store.clear();
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+      },
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('プリセットのままなら新しい色になり、自分で選んだ色は残る', () => {
+    const old = { ...DEFAULT_NOTE_COLORS, blueKey: '#3b82f6' };
+    savePlaySettings({ ...DEFAULT_PLAY_SETTINGS, colorPreset: 'default', colors: old });
+    expect(loadPlaySettings().colors).toEqual(DEFAULT_NOTE_COLORS);
+    savePlaySettings({ ...DEFAULT_PLAY_SETTINGS, colorPreset: 'custom', colors: old });
+    expect(loadPlaySettings().colors.blueKey).toBe('#3b82f6');
+  });
+});
