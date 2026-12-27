@@ -24,9 +24,14 @@ export function buildDigest(judge: JudgeEngine): RunDigest {
   };
 }
 
-/** 保存した記録から、画面も音も使わずに判定を最初からやり直す。 */
+/** 離れた空打ちも空POORになっていた版 */
+const EMPTY_POOR_ANYWHERE_VERSIONS: ReadonlySet<string> = new Set(['1.0.0', '1.1.0']);
+
+/** 保存した記録から、画面も音も使わずに判定を最初からやり直す。空打ちの扱いは記録したときの版に合わせる。 */
 export function replayRun({ record, chart, inputs }: RunBundle): JudgeEngine {
-  const judge = new JudgeEngine();
+  const judge = new JudgeEngine({
+    emptyPoorAnywhere: EMPTY_POOR_ANYWHERE_VERSIONS.has(record.versions.judge),
+  });
   judge.reset(chart.notes.slice(0, record.initialNoteCount), record.initialGaugeType);
   if (record.start.kind !== 'start') judge.resetFromTime(record.start.chartMs);
 

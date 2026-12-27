@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { appendInfiniteMeasures, createPlacementProcessor, generateChart } from '../generator';
 import { PlaySession } from '../playSession';
 import { createRng } from '../prng';
-import { verifyReplay } from '../replay';
+import { buildDigest, replayRun, verifyReplay } from '../replay';
 import type { InputSample, RunBundle } from '../runTypes';
 import { DEFAULT_GENERATOR_CONFIG, DEFAULT_PLAY_SETTINGS } from '../share';
 import type { ChartData, GaugeType, GeneratorConfig } from '../types';
@@ -92,6 +92,16 @@ describe('PlaySession と再生', () => {
   it('フレームが大きく乱れて到着順が前後しても、記録からの再生は一致する', () => {
     const chart = generateChart(cfg({ mode: 'mix', level: 9 }));
     expect(verifyReplay(play(chart, 'hard', 7, 120)).matches).toBe(true);
+  });
+
+  it('空打ちの扱いが変わる前の記録は、当時の扱いで再生する', () => {
+    const chart = generateChart(cfg({}));
+    const { record, chart: stored, inputs } = play(chart, 'normal', 60);
+    const old = { ...record, versions: { ...record.versions, judge: '1.1.0' } };
+    const emptyPoors = (r: typeof record) =>
+      buildDigest(replayRun({ record: r, chart: stored, inputs })).counts.emptyPoor;
+    expect(emptyPoors(record)).toBe(record.digest.counts.emptyPoor);
+    expect(emptyPoors(old)).toBeGreaterThan(emptyPoors(record));
   });
 
   it('一時停止・倍率変更・ゲージ変更・判定OFF・無限モードの追記を挟んでも再生が一致する', () => {

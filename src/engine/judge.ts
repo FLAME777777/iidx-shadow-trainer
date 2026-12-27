@@ -59,9 +59,22 @@ export function computeDjLevel(
 
 const GAUGE_SAMPLE_STEP_MS = 500;
 
+/**
+ * 空打ちを空POORとする範囲。同じレーンのノーツの、この時間だけ前から後まで。離れた空打ちは何も起きない。
+ * 値は beatoraja の7鍵の設定と同じ。
+ */
+export const EMPTY_POOR_MS = { before: 500, after: 150 } as const;
+
 type NoteState = 'pending' | 'holding' | 'hit' | 'missed' | 'skipped';
 
 export class JudgeEngine {
+  private readonly emptyPoorAnywhere: boolean;
+
+  /** emptyPoorAnywhere は、どこで空打ちしても空POORになっていた 1.1.0 以前の記録を再生するためのもの */
+  public constructor({ emptyPoorAnywhere = false } = {}) {
+    this.emptyPoorAnywhere = emptyPoorAnywhere;
+  }
+
   private notes: ChartNote[] = [];
   private states: NoteState[] = [];
   private holdingByLane = new Map<number, number>(); // lane -> note index
@@ -190,6 +203,7 @@ export class JudgeEngine {
     }
 
     if (targetIdx === -1) {
+      if (!this.emptyPoorAnywhere && !this.isNearNote(lane, chartTimeMs)) return null;
       return this.applyEmptyPoor(lane, chartTimeMs, perfNowMs);
     }
 
@@ -216,6 +230,22 @@ export class JudgeEngine {
     this.states[targetIdx] = judge === 'BAD' ? 'missed' : 'hit';
     this.consumedNoteIds.add(note.id);
     return this.applyJudge(note.id, lane, 'tap', judge, deltaMs, note.timeMs, perfNowMs, false);
+  }
+
+  private isNearNote(lane: number, timeMs: number): boolean {
+    const from = timeMs - EMPTY_POOR_MS.after;
+    let lo = 0;
+    let hi = this.notes.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.notes[mid].timeMs < from) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < this.notes.length; i++) {
+      if (this.notes[i].timeMs > timeMs + EMPTY_POOR_MS.before) return false;
+      if (this.notes[i].l === lane) return true;
+    }
+    return false;
   }
 
   private handleRelease(

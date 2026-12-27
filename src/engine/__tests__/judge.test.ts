@@ -53,13 +53,36 @@ describe('judge.ts (PGREAT〜POOR / CN / FAST-SLOW / Virtual Gauge) & jackMode',
     engine.reset([makeTapNote(1, 1000, 1), makeTapNote(2, 2000, 2)], 'normal');
 
     engine.handleInput(1, 'press', 1000, 100); // PGREAT -> combo 1
-    engine.handleInput(5, 'press', 1200, 150); // 空POOR -> combo 維持
+    engine.handleInput(1, 'press', 1100, 150); // 空POOR -> combo 維持
     expect(engine.getSnapshot().combo).toBe(1);
     expect(engine.getSnapshot().counts.emptyPoor).toBe(1);
 
     engine.update(2200, 300); // 2000ms のノーツ見逃し -> combo 0
     expect(engine.getSnapshot().combo).toBe(0);
     expect(engine.getSnapshot().counts.POOR).toBe(2);
+  });
+
+  it('空POORになるのは、同じレーンのノーツの500ms前から150ms後までだけ', () => {
+    const countAt = (lane: number, timeMs: number, options?: { emptyPoorAnywhere: boolean }) => {
+      const engine = new JudgeEngine(options);
+      engine.reset([makeTapNote(1, 2000, 1), makeTapNote(2, 5000, 3)], 'normal');
+      if (timeMs > 2000) engine.handleInput(1, 'press', 2000, 0);
+      engine.update(timeMs, 0); // 見逃しによるゲージの減りを先に済ませる
+      const before = engine.getSnapshot().gauge;
+      const rec = engine.handleInput(lane, 'press', timeMs, 0);
+      const { counts, gauge } = engine.getSnapshot();
+      expect(rec === null).toBe(counts.emptyPoor === 0);
+      expect(gauge < before).toBe(counts.emptyPoor === 1);
+      return counts.emptyPoor;
+    };
+    expect(countAt(1, 1499)).toBe(0);
+    expect(countAt(1, 1500)).toBe(1);
+    expect(countAt(1, 1800)).toBe(1);
+    expect(countAt(1, 2150)).toBe(1);
+    expect(countAt(1, 2151)).toBe(0);
+    expect(countAt(2, 1900)).toBe(0);
+    expect(countAt(3, 9000)).toBe(0);
+    expect(countAt(3, 9000, { emptyPoorAnywhere: true })).toBe(1);
   });
 
   it('CN の始点ホールド〜終点離し（completedCnIds）、途中離し・超過（failedCnIds）を正確に分離する', () => {
