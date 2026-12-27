@@ -9,6 +9,7 @@ import type {
   JudgeLiveSnapshot,
   JudgeRecord,
   JudgeTiming,
+  LaneHit,
 } from './types';
 
 /** 判定幅（ms、前後それぞれ） */
@@ -135,6 +136,7 @@ export class JudgeEngine {
   private totalJudgements = 0;
   private judgedCount = 0;
   private lastFeedback: JudgeFeedback | null = null;
+  private laneHits: (LaneHit | null)[] = new Array<LaneHit | null>(8).fill(null);
   private records: JudgeRecord[] = [];
   private scanStartIdx = 0;
   /** 見逃し処理をどの譜面時刻まで確定させたか。後戻りしない。 */
@@ -428,6 +430,7 @@ export class JudgeEngine {
       holdingNoteIds: this.holdingNoteIds,
       failedCnIds: this.failedCnIds,
       completedCnIds: this.completedCnIds,
+      laneHits: this.laneHits,
     };
   }
 
@@ -446,6 +449,7 @@ export class JudgeEngine {
     this.exScore = 0;
     this.judgedCount = 0;
     this.lastFeedback = null;
+    this.laneHits = new Array<LaneHit | null>(8).fill(null);
     this.records = [];
   }
 
@@ -515,6 +519,7 @@ export class JudgeEngine {
     } else {
       this.combo = 0;
     }
+    if (judge !== 'BAD' && judge !== 'POOR') this.laneHits[lane] = { judge, atPerfMs: perfNowMs };
     if (this.combo > this.maxCombo) {
       this.maxCombo = this.combo;
     }

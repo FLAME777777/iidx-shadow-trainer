@@ -1,11 +1,27 @@
 import { timeMsToBeatAndBpm } from './generator';
+import {
+  BOMB_MS,
+  LANE_SKIN,
+  drawBomb,
+  drawCnBody,
+  drawHoldGlow,
+  drawJudgeLine,
+  drawJudgeText,
+  drawNoteCap,
+  hexToRgba,
+  judgeText,
+  judgeTone,
+  layoutJudgeText,
+  noteColor,
+  noteThickness,
+} from './playfieldSkin';
+import type { NoteKind } from './playfieldSkin';
 import type {
   ChartData,
   CoverMediaAsset,
   JudgeKind,
   JudgeLiveSnapshot,
   JudgeSkinAsset,
-  JudgeStyle,
   PlaySettings,
 } from './types';
 
@@ -26,14 +42,6 @@ export function computeGreenFromHiSpeed(
 ): number {
   const denom = Math.max(0.01, bpm * hiSpeed);
   return Math.max(1, Math.round((174.75 * (1000 - effectiveWhite)) / denom));
-}
-
-function hexToRgba(hex: string, alpha: number): string {
-  const clean = hex.replace('#', '');
-  const r = parseInt(clean.slice(0, 2), 16) || 255;
-  const g = parseInt(clean.slice(2, 4), 16) || 255;
-  const b = parseInt(clean.slice(4, 6), 16) || 255;
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 function drawCoverMedia(
@@ -77,32 +85,11 @@ function drawCoverMedia(
   return true;
 }
 
-/**
- * 本家 IIDX 準拠の低刺激な判定文字カラー：
- * - PGREAT: ピカグレ点滅（#bceaff / #fff4c4 / #f0e8ff）のRGB平均 #e3eceb（固定色時）
- * - GREAT / GOOD / BAD / POOR: 視界の邪魔にならない暖色系のなだらかなトーン差
- */
-function resolveJudgeTextColor(
-  judge: JudgeKind,
-  style: JudgeStyle,
-  nowPerfMs: number
-): string {
-  if (style === 'monochrome') {
-    if (judge === 'PGREAT') return '#eef2f6';
-    if (judge === 'GREAT') return '#cbd5e1';
-    if (judge === 'GOOD') return '#b0bccb';
-    return '#94a3b8';
-  }
-  if (style === 'arcade-flash' && judge === 'PGREAT') {
-    const phase = Math.floor(nowPerfMs / 34) % 3;
-    return phase === 0 ? '#bceaff' : phase === 1 ? '#fff4c4' : '#f0e8ff';
-  }
-  if (judge === 'PGREAT') return '#e3eceb';
-  if (judge === 'GREAT') return '#e0bd5a';
-  if (judge === 'GOOD') return '#d8a04c';
-  if (judge === 'BAD') return '#cf8346';
-  return '#c46a4a';
-}
+/** 判定文字は、次の判定が来なければこの時間で消える（終わりの部分で薄くなる） */
+const JUDGE_TEXT_MS = 450;
+const JUDGE_TEXT_HOLD_MS = 320;
+const FAST_COLOR = '#30b8ff';
+const SLOW_COLOR = '#ff3030';
 
 export function renderPlayfield(
   ctx: CanvasRenderingContext2D,
@@ -123,7 +110,7 @@ export function renderPlayfield(
 ): { currentBeat: number; currentBpm: number; effectiveGreen: number } {
   const colors = settings.colors;
 
-  ctx.fillStyle = '#090b10';
+  ctx.fillStyle = LANE_SKIN.outside;
   ctx.fillRect(0, 0, width, height);
 
   const is2P = settings.side === '2P';
@@ -150,22 +137,20 @@ export function renderPlayfield(
   for (const lane of laneOrder) {
     const rect = laneRects.get(lane)!;
     if (lane === 0) {
-      ctx.fillStyle = settings.scratchVisualMode === 'dim' ? '#0b0a0d' : '#130b0e';
-    } else if (lane % 2 === 0) {
-      ctx.fillStyle = '#0d111a';
+      ctx.fillStyle = settings.scratchVisualMode === 'dim' ? LANE_SKIN.scratchDim : LANE_SKIN.scratch;
     } else {
-      ctx.fillStyle = '#101319';
+      ctx.fillStyle = lane % 2 === 0 ? LANE_SKIN.blue : LANE_SKIN.white;
     }
     ctx.fillRect(rect.x, 0, rect.w, height);
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.strokeStyle = LANE_SKIN.separator;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(rect.x + 0.5, 0);
     ctx.lineTo(rect.x + 0.5, height);
     ctx.stroke();
   }
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.strokeStyle = LANE_SKIN.edge;
   ctx.strokeRect(gutterLeft + 0.5, 0, playWidth - 1, height);
 
   const { beat: currentBeat, bpm: rawBpm } = timeMsToBeatAndBpm(
@@ -201,8 +186,9 @@ export function renderPlayfield(
           ? 0.18
           : lane !== 0 && settings.scratchVisualMode === 'scratch-only'
             ? 0.12
-            : 0.44;
+            : 0.5;
       grad.addColorStop(0, hexToRgba(baseHex, 0));
+      grad.addColorStop(0.55, hexToRgba(baseHex, alpha * 0.4));
       grad.addColorStop(1, hexToRgba(baseHex, alpha));
       ctx.fillStyle = grad;
       ctx.fillRect(rect.x + 1, judgeY - beamH, rect.w - 2, beamH);
@@ -227,7 +213,7 @@ export function renderPlayfield(
     const mBeat = chart.leadInBeats + m * 4;
     const y = beatToY(mBeat);
     if (y >= suddenPx - 20 && y <= judgeY + 20) {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+      ctx.strokeStyle = LANE_SKIN.measure;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(gutterLeft, y);
@@ -241,7 +227,7 @@ export function renderPlayfield(
     }
 
     if (m < chart.totalMeasures) {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+      ctx.strokeStyle = LANE_SKIN.beat;
       for (let b = 1; b <= 3; b++) {
         const by = beatToY(mBeat + b);
         if (by >= suddenPx && by <= judgeY) {
@@ -274,15 +260,10 @@ export function renderPlayfield(
     }
   }
 
-  const glowH = 26;
-  const glowGrad = ctx.createLinearGradient(0, judgeY - glowH, 0, judgeY);
-  glowGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
-  glowGrad.addColorStop(1, 'rgba(255, 255, 255, 0.16)');
-  ctx.fillStyle = glowGrad;
-  ctx.fillRect(gutterLeft, judgeY - glowH, playWidth, glowH);
-
-  const noteH = 8;
-  const padX = 2;
+  const noteH = noteThickness(height);
+  drawJudgeLine(ctx, colors.judgeLine, gutterLeft, judgeY, playWidth, noteH);
+  const padX = 1;
+  const holdingLanes = new Set<number>();
 
   for (const note of chart.notes) {
     const endBeat = note.end ?? note.t;
@@ -309,11 +290,7 @@ export function renderPlayfield(
     const x = rect.x + padX;
     const w = Math.max(4, rect.w - padX * 2);
     const yStart = beatToY(note.t);
-    const fillColor = isScratch
-      ? colors.scratch
-      : isBlueKey
-        ? colors.blueKey
-        : colors.whiteKey;
+    const kind: NoteKind = isScratch ? 'scratch' : isBlueKey ? 'blue' : 'white';
 
     ctx.save();
     if (noteAlpha < 1) ctx.globalAlpha = noteAlpha;
@@ -321,6 +298,7 @@ export function renderPlayfield(
     if (note.type === 1 && note.end !== undefined) {
       // CN は鍵盤の色（白鍵＝白 / 黒鍵＝青 / 皿＝赤）で描画。途中離し・始点失敗時は暗色化して残す。
       const isHolding = Boolean(settings.judgeEnabled && judgeState?.holdingNoteIds.has(note.id));
+      if (isHolding) holdingLanes.add(note.l);
       const isFailed = Boolean(settings.judgeEnabled && judgeState?.failedCnIds.has(note.id));
       const yEnd = beatToY(note.end);
       const clampedBottom = isHolding ? judgeY : Math.min(yStart, judgeY);
@@ -338,6 +316,12 @@ export function renderPlayfield(
           : 'rgba(125, 134, 148, 0.46)';
       const failedCapColor = isScratch ? '#5e2c34' : isBlueKey ? '#2d4368' : '#535b68';
 
+      const drawCap = (y: number) => {
+        if (!isFailed) return drawNoteCap(ctx, kind, colors, x, y, w, noteH);
+        ctx.fillStyle = failedCapColor;
+        ctx.fillRect(x, y - noteH, w, noteH);
+      };
+
       if (clampedBottom > clampedTop) {
         if (isFailed) {
           ctx.fillStyle = failedBodyFill;
@@ -346,129 +330,80 @@ export function renderPlayfield(
           ctx.lineWidth = 1.2;
           ctx.strokeRect(x + 3.5, clampedTop, Math.max(2, w - 7), clampedBottom - clampedTop);
         } else {
-          ctx.fillStyle = hexToRgba(fillColor, isHolding ? 0.64 : 0.36);
-          ctx.fillRect(x + 3, clampedTop, Math.max(2, w - 6), clampedBottom - clampedTop);
-          ctx.strokeStyle = hexToRgba(fillColor, isHolding ? 1.0 : 0.88);
-          ctx.lineWidth = isHolding ? 2 : 1.5;
-          ctx.strokeRect(x + 3.5, clampedTop, Math.max(2, w - 7), clampedBottom - clampedTop);
+          drawCnBody(ctx, noteColor(kind, colors), isHolding ? colors.cnBody : null, x, clampedTop, w, clampedBottom);
         }
       }
 
       if (!isHolding && yStart <= judgeY + 4) {
-        ctx.fillStyle = isFailed ? failedCapColor : fillColor;
-        ctx.fillRect(x, yStart - noteH, w, noteH);
-        if (!isFailed) {
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-          ctx.fillRect(x, yStart - noteH, w, 2);
-        }
+        drawCap(yStart);
       }
       if (yEnd <= judgeY + 4) {
-        ctx.fillStyle = isFailed ? failedCapColor : fillColor;
-        ctx.fillRect(x, yEnd - noteH, w, noteH);
-        if (!isFailed) {
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
-          ctx.fillRect(x, yEnd - noteH, w, 2);
-        }
+        drawCap(yEnd);
       }
     } else {
       if (yStart >= -noteH && yStart <= judgeY + 6) {
-        ctx.fillStyle = fillColor;
-        ctx.fillRect(x, yStart - noteH, w, noteH);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
-        ctx.fillRect(x, yStart - noteH, w, 2);
+        drawNoteCap(ctx, kind, colors, x, yStart, w, noteH);
       }
     }
     ctx.restore();
   }
 
-  ctx.fillStyle = colors.judgeLine;
-  ctx.fillRect(gutterLeft, judgeY - 2, playWidth, 3);
+  // 判定文字・コンボ・FAST/SLOW。定位置に出し、跳ねさせない
+  const fb = settings.judgeEnabled && countdownMs <= 0 ? judgeState?.lastFeedback : null;
+  const ageMs = fb ? Math.max(0, nowPerfMs - fb.shownAtPerfMs) : Infinity;
+  if (fb && ageMs < JUDGE_TEXT_MS) {
+    const centerX = gutterLeft + playWidth / 2;
+    const playSpan = Math.max(60, judgeY - suddenPx);
+    const judgeTextY = judgeY - playSpan * (settings.judgePositionPct / 100);
+    const { label, combo } = judgeText(fb.judge, fb.combo);
+    const text = combo ? `${label} ${combo}` : label;
+    const tone = judgeTone(fb.judge, settings.judgeStyle, nowPerfMs);
 
-  // 判定文字・コンボ・FAST/SLOW（本家準拠の控えめな発色と不透明度でノーツ視認性を優先）
-  if (settings.judgeEnabled && judgeState?.lastFeedback && countdownMs <= 0) {
-    const fb = judgeState.lastFeedback;
-    const ageMs = Math.max(0, nowPerfMs - fb.shownAtPerfMs);
-    const lifetimeMs = 520;
-    if (ageMs < lifetimeMs) {
-      const fadeRatio = ageMs > 340 ? Math.max(0, 1 - (ageMs - 340) / (lifetimeMs - 340)) : 1;
-      const alpha = fadeRatio * 0.86;
-      const centerX = gutterLeft + playWidth / 2;
-      const playSpan = Math.max(60, judgeY - suddenPx);
-      const judgeTextY = judgeY - playSpan * (settings.judgePositionPct / 100);
-      const popScale = ageMs < 55 ? 1 + (1 - ageMs / 55) * 0.08 : 1;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, (JUDGE_TEXT_MS - ageMs) / (JUDGE_TEXT_MS - JUDGE_TEXT_HOLD_MS)) * 0.94;
+    ctx.textAlign = 'center';
+    const layout = layoutJudgeText(ctx, text, playWidth, noteH);
 
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-
-      if (settings.showFastSlow && (fb.isFast || fb.isSlow)) {
-        const fsColor = fb.isFast ? '#7cc4e8' : '#e08b88';
-        const fsTag = fb.isFast ? 'FAST' : 'SLOW';
-        const msStr =
-          settings.showEarlyLateMs && Number.isFinite(fb.deltaMs)
-            ? ` ${fb.deltaMs >= 0 ? '+' : ''}${fb.deltaMs.toFixed(0)}ms`
-            : '';
-        ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-        ctx.lineWidth = 2.5;
-        ctx.strokeStyle = 'rgba(9, 11, 16, 0.72)';
-        ctx.strokeText(`${fsTag}${msStr}`, centerX, judgeTextY - 21);
-        ctx.fillStyle = fsColor;
-        ctx.fillText(`${fsTag}${msStr}`, centerX, judgeTextY - 21);
-      } else if (
-        settings.showFastSlow &&
-        settings.showEarlyLateMs &&
-        fb.judge === 'PGREAT' &&
-        Number.isFinite(fb.deltaMs)
-      ) {
-        const msStr = `${fb.deltaMs >= 0 ? '+' : ''}${fb.deltaMs.toFixed(0)}ms`;
-        ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-        ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
-        ctx.fillText(msStr, centerX, judgeTextY - 20);
+    const skin = settings.judgeStyle === 'custom-image' ? judgeSkins?.[fb.judge]?.image : undefined;
+    if (skin && skin.complete && skin.naturalWidth > 0 && skin.naturalHeight > 0) {
+      const scale = Math.min(
+        (playWidth * 0.6) / skin.naturalWidth,
+        (layout.capHeight * 1.3) / skin.naturalHeight
+      );
+      const w = skin.naturalWidth * scale;
+      const h = skin.naturalHeight * scale;
+      ctx.font = layout.font;
+      const gap = combo ? 10 : 0;
+      const left = centerX - (w + gap + (combo ? ctx.measureText(combo).width : 0)) / 2;
+      ctx.drawImage(skin, left, judgeTextY - h / 2, w, h);
+      if (combo) {
+        ctx.textAlign = 'left';
+        drawJudgeText(ctx, combo, tone, layout, left + w + gap, judgeTextY);
       }
-
-      const skin = settings.judgeStyle === 'custom-image' ? judgeSkins?.[fb.judge] : undefined;
-      const canDrawSkin =
-        skin && skin.image.complete && skin.image.naturalWidth > 0 && skin.image.naturalHeight > 0;
-
-      if (canDrawSkin && skin) {
-        const maxW = Math.min(playWidth * 0.62, 180) * popScale;
-        const maxH = 34 * popScale;
-        const scale = Math.min(maxW / skin.image.naturalWidth, maxH / skin.image.naturalHeight);
-        const drawW = skin.image.naturalWidth * scale;
-        const drawH = skin.image.naturalHeight * scale;
-        const comboText = fb.combo >= 1 ? ` ${fb.combo}` : '';
-        const imgX = comboText ? centerX - drawW * 0.65 : centerX - drawW / 2;
-        ctx.drawImage(skin.image, imgX, judgeTextY - drawH / 2, drawW, drawH);
-
-        if (comboText) {
-          ctx.font = `800 ${Math.round(19 * popScale)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-          ctx.textAlign = 'left';
-          ctx.lineWidth = 3.5;
-          ctx.strokeStyle = 'rgba(9, 11, 16, 0.78)';
-          ctx.strokeText(String(fb.combo), imgX + drawW + 6, judgeTextY + 1);
-          ctx.fillStyle = resolveJudgeTextColor(fb.judge, 'fixed-color', nowPerfMs);
-          ctx.fillText(String(fb.combo), imgX + drawW + 6, judgeTextY + 1);
-        }
-      } else {
-        const label = fb.judge === 'PGREAT' ? 'GREAT' : fb.judge;
-        const comboStr =
-          fb.judge === 'PGREAT' || fb.judge === 'GREAT' || fb.judge === 'GOOD'
-            ? fb.combo > 0
-              ? ` ${fb.combo}`
-              : ''
-            : '';
-        const text = `${label}${comboStr}`;
-        ctx.font = `800 ${Math.round(21 * popScale)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-        ctx.lineWidth = 3.5;
-        ctx.strokeStyle = 'rgba(9, 11, 16, 0.78)';
-        ctx.strokeText(text, centerX, judgeTextY);
-        ctx.fillStyle = resolveJudgeTextColor(fb.judge, settings.judgeStyle, nowPerfMs);
-        ctx.fillText(text, centerX, judgeTextY);
-      }
-
-      ctx.restore();
+    } else {
+      drawJudgeText(ctx, text, tone, layout, centerX, judgeTextY);
     }
+
+    const msText =
+      settings.showEarlyLateMs && Number.isFinite(fb.deltaMs)
+        ? `${fb.deltaMs >= 0 ? '+' : ''}${fb.deltaMs.toFixed(0)}ms`
+        : '';
+    const sideText = fb.isFast ? 'FAST' : fb.isSlow ? 'SLOW' : '';
+    if (settings.showFastSlow && (sideText || (msText && fb.judge === 'PGREAT'))) {
+      const size = Math.round(Math.max(12, Math.min(18, playWidth * 0.05)));
+      ctx.font = `900 ${size}px "Segoe UI", "Hiragino Sans", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'alphabetic';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+      const line = [sideText, msText].filter(Boolean).join(' ');
+      const y = judgeTextY - layout.capHeight / 2 - 8;
+      ctx.strokeText(line, centerX, y);
+      ctx.fillStyle = fb.isFast ? FAST_COLOR : fb.isSlow ? SLOW_COLOR : 'rgba(203, 213, 225, 0.8)';
+      ctx.fillText(line, centerX, y);
+    }
+    ctx.restore();
   }
 
   if (settings.suddenEnabled && suddenPx > 0) {
@@ -530,6 +465,28 @@ export function renderPlayfield(
       ctx.fillStyle = '#4ade80';
       ctx.fillText(String(effectiveGreen), centerX + 10, textY);
     }
+  }
+
+  if (settings.judgeEnabled && judgeState && countdownMs <= 0 && settings.bombLevel !== 'off') {
+    const bombY = judgeY - noteH / 2;
+    const visible = (lane: number) =>
+      lane === 0 ? settings.scratchVisualMode !== 'dim' : settings.scratchVisualMode !== 'scratch-only';
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(gutterLeft, 0, playWidth, height);
+    ctx.clip();
+    for (const lane of laneOrder) {
+      const rect = laneRects.get(lane)!;
+      const hit = judgeState.laneHits[lane];
+      if (!visible(lane)) continue;
+      if (holdingLanes.has(lane)) {
+        drawHoldGlow(ctx, settings.bombLevel, colors.cnBody, rect.x + rect.w / 2, bombY, rect.w);
+      }
+      if (!hit) continue;
+      const age = Math.max(0, nowPerfMs - hit.atPerfMs) / BOMB_MS;
+      drawBomb(ctx, settings.bombLevel, age, rect.x + rect.w / 2, bombY, rect.w, hit.judge === 'GOOD' ? 0.5 : 1);
+    }
+    ctx.restore();
   }
 
   if (countdownMs > 0) {

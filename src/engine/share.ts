@@ -18,6 +18,7 @@ import { DEFAULT_SCRATCH_OVERLAP } from './scratchKeys';
 import type {
   ChartMode,
   CnStyle,
+  BombLevel,
   ColorPalettePreset,
   DifficultyLevel,
   DrillPatternId,
@@ -45,11 +46,11 @@ const SETTINGS_KEY = storageKey('play-settings-v1');
 const SAVED_CHARTS_KEY = storageKey('saved-charts-v1');
 
 export const DEFAULT_NOTE_COLORS: NoteColors = {
-  whiteKey: '#f8fafc',
-  blueKey: '#3b82f6',
-  scratch: '#ff3b4e',
-  cnBody: '#38bdf8',
-  judgeLine: '#ef4444',
+  whiteKey: '#ffffff',
+  blueKey: '#30a8ff',
+  scratch: '#ff2040',
+  cnBody: '#ffc83c',
+  judgeLine: '#ff1828',
 };
 
 export const COLOR_PALETTES: Record<Exclude<ColorPalettePreset, 'custom'>, NoteColors> = {
@@ -74,7 +75,7 @@ export const COLOR_PALETTES: Record<Exclude<ColorPalettePreset, 'custom'>, NoteC
 export const DEFAULT_PLAY_SETTINGS: PlaySettings = {
   side: '1P',
   laneWidth: 360,
-  keyBeamLength: 45,
+  keyBeamLength: 25,
   startDelaySec: 1.5,
   greenNumber: 280,
   suddenPlus: 250,
@@ -106,7 +107,8 @@ export const DEFAULT_PLAY_SETTINGS: PlaySettings = {
   judgeTiming: 'normal',
   gaugeType: 'normal',
   judgePositionPct: 38,
-  judgeStyle: 'fixed-color',
+  judgeStyle: 'arcade-flash',
+  bombLevel: 'strong',
   showFastSlow: true,
   showEarlyLateMs: true,
   scratchVisualMode: 'normal',
@@ -394,7 +396,10 @@ export function loadPlaySettings(): PlaySettings {
     if (!raw) return { ...DEFAULT_PLAY_SETTINGS, colors: { ...DEFAULT_NOTE_COLORS } };
     const obj = JSON.parse(raw) as Partial<PlaySettings>;
     const d = DEFAULT_PLAY_SETTINGS;
-    const rawColors = (obj.colors ?? {}) as Partial<NoteColors>;
+    // 自分で色を選んでいなければ、保存した色ではなく今のプリセットの色を使う
+    const savedPreset =
+      obj.colorPreset !== 'custom' && obj.colorPreset ? COLOR_PALETTES[obj.colorPreset] : undefined;
+    const rawColors = (savedPreset ?? obj.colors ?? {}) as Partial<NoteColors>;
     const safeKeyPreset = VALID_KEY_PRESETS.includes(obj.keySoundPreset as KeySoundPreset)
       ? (obj.keySoundPreset as KeySoundPreset)
       : d.keySoundPreset;
@@ -467,6 +472,10 @@ export function loadPlaySettings(): PlaySettings {
         obj.judgeStyle === 'custom-image'
           ? (obj.judgeStyle as JudgeStyle)
           : d.judgeStyle,
+      bombLevel:
+        obj.bombLevel === 'off' || obj.bombLevel === 'weak' || obj.bombLevel === 'strong'
+          ? (obj.bombLevel as BombLevel)
+          : d.bombLevel,
       showFastSlow: obj.showFastSlow === undefined ? d.showFastSlow : Boolean(obj.showFastSlow),
       showEarlyLateMs:
         obj.showEarlyLateMs === undefined ? d.showEarlyLateMs : Boolean(obj.showEarlyLateMs),

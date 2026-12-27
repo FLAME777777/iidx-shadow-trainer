@@ -108,6 +108,7 @@ import type {
   JudgeKind,
   JudgeLiveSnapshot,
   JudgeSkinAsset,
+  BombLevel,
   JudgeStyle,
   KeySoundPreset,
   MixableMode,
@@ -2854,6 +2855,27 @@ export default function App() {
                         onClick={() => setSettings((s) => ({ ...s, judgeStyle: st.id }))}
                       >
                         {st.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="inline-row" style={{ marginBottom: 10 }}>
+                    <span className="panel-sub">ボム（叩いた所の光）:</span>
+                    {(
+                      [
+                        { id: 'off', label: 'なし' },
+                        { id: 'weak', label: '弱め' },
+                        { id: 'strong', label: '標準' },
+                      ] as { id: BombLevel; label: string }[]
+                    ).map((b) => (
+                      <button
+                        key={b.id}
+                        className={`pill ${settings.bombLevel === b.id ? 'active' : ''}`}
+                        style={{ padding: '3px 9px', fontSize: 12 }}
+                        disabled={!settings.judgeEnabled}
+                        onClick={() => setSettings((s) => ({ ...s, bombLevel: b.id }))}
+                      >
+                        {b.label}
                       </button>
                     ))}
                   </div>

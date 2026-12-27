@@ -78,6 +78,8 @@ export type GaugeType = 'normal' | 'hard' | 'ex-hard';
 /** 判定幅の設定。normal は IIDX、easy は LR2 の EASY、hard は LR2 の HARD に合わせる */
 export type JudgeTiming = 'easy' | 'normal' | 'hard';
 export type JudgeStyle = 'arcade-flash' | 'fixed-color' | 'monochrome' | 'custom-image';
+/** 叩いた所の光（ボム）の強さ */
+export type BombLevel = 'off' | 'weak' | 'strong';
 export type ScratchVisualMode = 'normal' | 'dim' | 'scratch-only';
 export type ColorPalettePreset = 'default' | 'colorblind-okabe' | 'high-contrast' | 'custom';
 
@@ -148,6 +150,13 @@ export interface JudgeLiveSnapshot {
   holdingNoteIds: ReadonlySet<number>;
   failedCnIds: ReadonlySet<number>;
   completedCnIds: ReadonlySet<number>;
+  /** レーンごとの、最後に GOOD 以上で取った判定と時刻（performance.now 基準） */
+  laneHits: readonly (LaneHit | null)[];
+}
+
+export interface LaneHit {
+  judge: JudgeKind;
+  atPerfMs: number;
 }
 
 export interface JudgeSkinAsset {
@@ -161,6 +170,7 @@ export interface NoteColors {
   whiteKey: string;
   blueKey: string;
   scratch: string;
+  /** CN を押している間の光 */
   cnBody: string;
   judgeLine: string;
 }
@@ -312,6 +322,7 @@ export interface PlaySettings {
   gaugeType: GaugeType;
   judgePositionPct: number;
   judgeStyle: JudgeStyle;
+  bombLevel: BombLevel;
   showFastSlow: boolean;
   showEarlyLateMs: boolean;
   scratchVisualMode: ScratchVisualMode;
