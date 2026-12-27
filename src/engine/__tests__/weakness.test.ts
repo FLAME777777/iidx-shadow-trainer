@@ -79,7 +79,7 @@ describe('ミスが多い配置', () => {
     const chart = generateChart(configForTraits(DEFAULT_GENERATOR_CONFIG, 9, ['jack']).config);
     let omitted = 0;
     const bundle = play(chart, (n, units) => {
-      const omit = n.id % 10 === 0 && units.includes('jack');
+      const omit = n.id % 4 === 0 && units.includes('jack');
       if (omit) omitted++;
       return omit ? 1 : 0;
     }, 1);

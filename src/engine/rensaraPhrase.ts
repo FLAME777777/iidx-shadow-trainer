@@ -51,7 +51,7 @@ const STYLES: Record<RensaraStyle, StyleSpec> = {
     label: '体力型',
     desc: '規則的な16分が長く続く。レベルが上がるほど長くなる',
     maxNotes: [8, 60], occupancy: [0.05, 0.4], even: [0.15, 0.15], skip: [0.15, 0.15],
-    fast: [0, 0], shift: [0, 0], keys: 0.95, fastKeys: 0.95, density: [7, 14], bpm: [128, 172],
+    fast: [0, 0], shift: [0, 0], keys: 0.95, fastKeys: 0.95, density: [8, 14], bpm: [128, 172],
   },
   tricky: {
     label: '技巧型',
@@ -162,7 +162,7 @@ const fastChance = ([, to]: LevelSpan, level: DifficultyLevel): number =>
 /**
  * 連皿が続く間の鍵盤の割合。実譜面では、難しい譜面ほど連皿中の鍵盤が減らない。
  */
-const KEY_SHARE: LevelSpan = [0.2, 0.85];
+const KEY_SHARE: LevelSpan = [0.35, 0.85];
 const RELIEF_KEYS: Record<ReliefLevel, number> = { standard: 1, hard: 1.2, none: 1.4 };
 /** 技巧型の濃いまとまりだけ、皿のない所より鍵盤が濃くなるレベルと割合 */
 const FULL_KEYS_FROM_LEVEL = 15;
