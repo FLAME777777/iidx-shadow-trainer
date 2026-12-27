@@ -20,6 +20,7 @@ import { analyzeGenerated } from '../engine/traitGenerator';
 import { AnalyticsView } from './AnalyticsView';
 import { TraitTagList } from './ChartTraits';
 import { NoteColorPanel } from './NoteColorPanel';
+import { NoteDesignPanel } from './NoteDesignPanel';
 
 export type HomeTab = 'hub' | 'analytics' | 'saved' | 'config';
 
@@ -430,8 +431,12 @@ export function HomeView({
 
           <div className="panel">
             <div className="panel-header">
-              <h2 className="panel-title">ノーツ配色 ＆ 色覚多様性プリセット（自動保存）</h2>
+              <h2 className="panel-title">ノーツのデザイン・配色 ＆ 色覚多様性プリセット（自動保存）</h2>
             </div>
+            <NoteDesignPanel
+              settings={settings}
+              onChange={(patch) => onUpdateSettings((prev) => ({ ...prev, ...patch }))}
+            />
             <NoteColorPanel
               settings={settings}
               onChange={(patch) => onUpdateSettings((prev) => ({ ...prev, ...patch }))}

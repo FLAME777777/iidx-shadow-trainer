@@ -151,6 +151,7 @@ export class JudgeEngine {
   private judgedCount = 0;
   private lastFeedback: JudgeFeedback | null = null;
   private laneHits: (LaneHit | null)[] = new Array<LaneHit | null>(8).fill(null);
+  private fullComboAtPerfMs: number | null = null;
   private records: JudgeRecord[] = [];
   private scanStartIdx = 0;
   private hells: HellNote[] = [];
@@ -588,6 +589,7 @@ export class JudgeEngine {
       failedCnIds: this.failedCnIds,
       completedCnIds: this.completedCnIds,
       laneHits: this.laneHits,
+      fullComboAtPerfMs: this.fullComboAtPerfMs,
     };
   }
 
@@ -607,6 +609,7 @@ export class JudgeEngine {
     this.judgedCount = 0;
     this.lastFeedback = null;
     this.laneHits = new Array<LaneHit | null>(8).fill(null);
+    this.fullComboAtPerfMs = null;
     this.records = [];
   }
 
@@ -679,6 +682,10 @@ export class JudgeEngine {
     if (judge === 'PGREAT' || judge === 'GREAT') this.laneHits[lane] = { judge, atPerfMs: perfNowMs };
     if (this.combo > this.maxCombo) {
       this.maxCombo = this.combo;
+    }
+    // 途中から始めたプレイは、最後までつないでもフルコンボとしない
+    if (this.combo === this.totalJudgements && this.coversAllNotes()) {
+      this.fullComboAtPerfMs = perfNowMs;
     }
 
     const hasNumericDelta = Number.isFinite(deltaMs);

@@ -12,11 +12,13 @@ import { ArrangePanel } from './components/ArrangePanel';
 import { KeyLanePicker } from './components/KeyLanePicker';
 import { LongNotePicker } from './components/LongNotePicker';
 import { NoteColorPanel } from './components/NoteColorPanel';
+import { NoteDesignPanel } from './components/NoteDesignPanel';
 import { RensaraGapField } from './components/RensaraGapField';
 import { RensaraStylePicker } from './components/RensaraStylePicker';
 import { ResultView } from './components/ResultView';
 import type { ScratchKeysSetting } from './components/ScratchKeysPicker';
 import { HandclapEngine } from './engine/audio';
+import { showingFullCombo } from './engine/fullCombo';
 import type { TraitTag } from './engine/chartTraits';
 import {
   ClockMap,
@@ -1168,7 +1170,8 @@ export default function App() {
           } else if (
             !currentChart.config.infinite &&
             engine.isPlaying() &&
-            nowPlayMs >= currentChart.totalDurationMs
+            nowPlayMs >= currentChart.totalDurationMs &&
+            !showingFullCombo(session.judge.getSnapshot(), settingsRef.current, perfNow)
           ) {
             if (settingsRef.current.judgeEnabled) {
               const outcome = session.finish('end', currentChart.totalDurationMs, perfNow);
@@ -1207,7 +1210,8 @@ export default function App() {
             liftMediaRef.current,
             judgeSnapshot,
             judgeSkinsRef.current,
-            perfNow
+            perfNow,
+            judgeSnapshot?.fullComboAtPerfMs ?? null
           );
 
           liveBpmRef.current = hud.currentBpm;
@@ -3080,8 +3084,12 @@ export default function App() {
 
                 <div className="panel">
                   <div className="panel-header">
-                    <h2 className="panel-title">ノーツ・CN・BSS・HCN の色</h2>
+                    <h2 className="panel-title">ノーツのデザインと色</h2>
                   </div>
+                  <NoteDesignPanel
+                    settings={settings}
+                    onChange={(patch) => setSettings((s) => ({ ...s, ...patch }))}
+                  />
                   <NoteColorPanel
                     settings={settings}
                     onChange={(patch) => setSettings((s) => ({ ...s, ...patch }))}

@@ -42,6 +42,14 @@ const GROUPS: { title: string; items: [keyof NoteColors, string][] }[] = [
       ['hcnScratch', 'HBSS（皿）'],
     ],
   },
+  {
+    title: 'キービーム',
+    items: [
+      ['beamScratch', '皿'],
+      ['beamWhite', '白鍵'],
+      ['beamBlue', '黒鍵'],
+    ],
+  },
 ];
 
 export function NoteColorPanel({

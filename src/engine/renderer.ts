@@ -1,3 +1,6 @@
+import { RAIL_W, drawFrame, drawFramePressed, frameBaseHeight } from './frameSkin';
+import { drawFullCombo, showingFullCombo } from './fullCombo';
+import { drawNoteCap, thicknessScale } from './noteDesign';
 import { timeMsToBeatAndBpm } from './generator';
 import {
   BOMB_MS,
@@ -9,7 +12,6 @@ import {
   drawJudgeLine,
   drawJudgeText,
   drawMssMark,
-  drawNoteCap,
   hexToRgba,
   judgeText,
   judgeTone,
@@ -97,7 +99,7 @@ const SLOW_COLOR = '#ff3030';
 export function renderPlayfield(
   ctx: CanvasRenderingContext2D,
   width: number,
-  height: number,
+  fullHeight: number,
   chart: ChartData,
   settings: PlaySettings,
   currentHiSpeed: number,
@@ -109,12 +111,15 @@ export function renderPlayfield(
   liftMedia: CoverMediaAsset | null = null,
   judgeState: JudgeLiveSnapshot | null = null,
   judgeSkins: Partial<Record<JudgeKind, JudgeSkinAsset>> | null = null,
-  nowPerfMs = 0
+  nowPerfMs = 0,
+  fullComboAtPerfMs: number | null = null
 ): { currentBeat: number; currentBpm: number; effectiveGreen: number } {
   const colors = settings.colors;
 
   ctx.fillStyle = LANE_SKIN.outside;
-  ctx.fillRect(0, 0, width, height);
+  ctx.fillRect(0, 0, width, fullHeight);
+  // 台座の分だけレーンを短くする。流れる速さは割合で決まるので、緑数字は変わらない
+  const height = fullHeight - (settings.frameEnabled ? frameBaseHeight(fullHeight) : 0);
 
   const is2P = settings.side === '2P';
   const gutterLeft = is2P ? 12 : 40;
@@ -175,6 +180,8 @@ export function renderPlayfield(
   const beatToY = (targetBeat: number): number =>
     judgeY - ((targetBeat - currentBeat) / visibleBeats) * visibleHeight;
 
+  const beamColor = (lane: number) =>
+    lane === 0 ? colors.beamScratch : lane % 2 === 0 ? colors.beamBlue : colors.beamWhite;
   if (activeLanes && settings.keyBeamLength > 0) {
     const beamH = Math.max(12, (judgeY - suddenPx) * (settings.keyBeamLength / 100));
     for (const lane of laneOrder) {
@@ -182,17 +189,18 @@ export function renderPlayfield(
       const rect = laneRects.get(lane);
       if (!rect) continue;
       const grad = ctx.createLinearGradient(0, judgeY - beamH, 0, judgeY);
-      const baseHex =
-        lane === 0 ? colors.scratch : lane % 2 === 0 ? colors.blueKey : colors.whiteKey;
+      const baseHex = beamColor(lane);
       const alpha =
         lane === 0 && settings.scratchVisualMode === 'dim'
           ? 0.18
           : lane !== 0 && settings.scratchVisualMode === 'scratch-only'
             ? 0.12
-            : 0.5;
+            : 0.85;
       grad.addColorStop(0, hexToRgba(baseHex, 0));
-      grad.addColorStop(0.55, hexToRgba(baseHex, alpha * 0.4));
-      grad.addColorStop(1, hexToRgba(baseHex, alpha));
+      grad.addColorStop(0.3, hexToRgba(baseHex, alpha * 0.22));
+      grad.addColorStop(0.62, hexToRgba(baseHex, alpha * 0.62));
+      grad.addColorStop(0.88, hexToRgba(baseHex, alpha));
+      grad.addColorStop(1, `rgba(214, 250, 255, ${alpha})`);
       ctx.fillStyle = grad;
       ctx.fillRect(rect.x + 1, judgeY - beamH, rect.w - 2, beamH);
     }
@@ -210,7 +218,7 @@ export function renderPlayfield(
   ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
   ctx.textAlign = is2P ? 'left' : 'right';
   ctx.textBaseline = 'middle';
-  const measureNumX = is2P ? gutterLeft + playWidth + 8 : gutterLeft - 8;
+  const measureNumX = is2P ? gutterLeft + playWidth + RAIL_W + 4 : gutterLeft - RAIL_W - 4;
 
   for (let m = firstMeasure; m <= lastMeasure; m++) {
     const mBeat = chart.leadInBeats + m * 4;
@@ -263,8 +271,10 @@ export function renderPlayfield(
     }
   }
 
-  const noteH = noteThickness(height, unitW * LANE_WEIGHTS.white);
-  drawJudgeLine(ctx, colors.judgeLine, gutterLeft, judgeY, playWidth, noteH);
+  /** 判定ラインと判定文字は、ノーツの太さの設定によらない */
+  const baseNoteH = noteThickness(fullHeight, unitW * LANE_WEIGHTS.white);
+  const noteH = Math.max(3, Math.round(baseNoteH * thicknessScale(settings.noteThickness)));
+  drawJudgeLine(ctx, colors.judgeLine, gutterLeft, judgeY, playWidth, baseNoteH);
   const padX = 0.5;
   /** 長押し中のレーンと、その光の色 */
   const holdingLanes = new Map<number, string>();
@@ -327,9 +337,9 @@ export function renderPlayfield(
           ctx.fillStyle = failedCapColor;
           ctx.fillRect(x, y - noteH, w, noteH);
         } else {
-          drawNoteCap(ctx, isMulti ? 'white' : kind, base, x, y, w, noteH);
+          drawNoteCap(ctx, settings.cnDesign, base, x, y, w, noteH);
         }
-        if (marked) drawMssMark(ctx, x + w / 2, y, noteH);
+        if (marked) drawMssMark(ctx, x + w / 2, y - noteH / 2 + baseNoteH / 2, baseNoteH);
       };
 
       if (clampedBottom > clampedTop) {
@@ -352,14 +362,16 @@ export function renderPlayfield(
       }
     } else {
       if (yStart >= -noteH && yStart <= judgeY + 6) {
-        drawNoteCap(ctx, kind, noteColor(kind, colors), x, yStart, w, noteH);
+        drawNoteCap(ctx, settings.noteDesign, noteColor(kind, colors), x, yStart, w, noteH);
       }
     }
     ctx.restore();
   }
 
   // 判定文字・コンボ・FAST/SLOW。定位置に出し、跳ねさせない
-  const fb = settings.judgeEnabled && countdownMs <= 0 ? judgeState?.lastFeedback : null;
+  const inFullCombo = showingFullCombo({ fullComboAtPerfMs }, settings, nowPerfMs);
+  // 演出の文字と重なるので、その間は判定文字を出さない
+  const fb = settings.judgeEnabled && countdownMs <= 0 && !inFullCombo ? judgeState?.lastFeedback : null;
   const ageMs = fb ? Math.max(0, nowPerfMs - fb.shownAtPerfMs) : Infinity;
   if (fb && ageMs < JUDGE_TEXT_MS) {
     const centerX = gutterLeft + playWidth / 2;
@@ -372,7 +384,7 @@ export function renderPlayfield(
     ctx.save();
     ctx.globalAlpha = Math.min(1, (JUDGE_TEXT_MS - ageMs) / (JUDGE_TEXT_MS - JUDGE_TEXT_HOLD_MS)) * 0.94;
     ctx.textAlign = 'center';
-    const layout = layoutJudgeText(ctx, text, playWidth, noteH);
+    const layout = layoutJudgeText(ctx, text, playWidth, baseNoteH);
 
     const skin = settings.judgeStyle === 'custom-image' ? judgeSkins?.[fb.judge]?.image : undefined;
     if (skin && skin.complete && skin.naturalWidth > 0 && skin.naturalHeight > 0) {
@@ -496,6 +508,18 @@ export function renderPlayfield(
       drawBomb(ctx, settings.bombLevel, age, rect.x + rect.w / 2, bombY, rect.w);
     }
     ctx.restore();
+  }
+
+  if (settings.frameEnabled) {
+    const frame = {
+      width, height: fullHeight, baseTop: height, left: gutterLeft, right: gutterLeft + playWidth, lanes: laneRects,
+    };
+    drawFrame(ctx, frame);
+    if (activeLanes) drawFramePressed(ctx, frame, activeLanes, beamColor);
+  }
+
+  if (inFullCombo && fullComboAtPerfMs !== null) {
+    drawFullCombo(ctx, nowPerfMs - fullComboAtPerfMs, gutterLeft, playWidth, suddenPx, judgeY);
   }
 
   if (countdownMs > 0) {

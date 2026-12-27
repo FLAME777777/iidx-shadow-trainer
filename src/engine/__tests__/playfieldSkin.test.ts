@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FULL_COMBO_MS, showingFullCombo } from '../fullCombo';
 import { JudgeEngine } from '../judge';
 import { judgeText, judgeTone } from '../playfieldSkin';
 import { DEFAULT_NOTE_COLORS, loadPlaySettings, savePlaySettings, DEFAULT_PLAY_SETTINGS } from '../share';
@@ -35,6 +36,52 @@ describe('ボムを出すレーン', () => {
     expect(laneHits.filter(Boolean)).toHaveLength(1);
     judge.reset(notes, 'normal');
     expect(judge.getSnapshot().laneHits.every((h) => h === null)).toBe(true);
+  });
+});
+
+describe('フルコンボ', () => {
+  const notes: ChartNote[] = [1, 2, 3].map((l, id) => ({ id, l, t: 4 + id, timeMs: 1000 + id * 500, type: 0 }));
+  const play = (startMs: number, deltas: number[]) => {
+    const judge = new JudgeEngine();
+    judge.reset(notes, 'normal');
+    if (startMs > 0) judge.resetFromTime(startMs);
+    deltas.forEach((d, i) => {
+      const n = notes[notes.length - deltas.length + i];
+      judge.handleInput(n.l, 'press', n.timeMs + d, 100 + i);
+    });
+    return judge.getSnapshot().fullComboAtPerfMs;
+  };
+
+  it('最後までつないだ瞬間に成立する', () => {
+    expect(play(0, [0, 30, 0])).toBe(102);
+    expect(play(0, [0, 0])).toBeNull();
+    expect(play(0, [0, 200, 0])).toBeNull();
+  });
+
+  it('途中から始めたプレイでは成立しない', () => {
+    expect(play(1300, [0, 0])).toBeNull();
+  });
+
+  it('演出の間だけリザルトを待たせる', () => {
+    const on = { judgeEnabled: true, fullComboEffect: true };
+    expect(showingFullCombo({ fullComboAtPerfMs: 100 }, on, 100 + FULL_COMBO_MS - 1)).toBe(true);
+    expect(showingFullCombo({ fullComboAtPerfMs: 100 }, on, 100 + FULL_COMBO_MS)).toBe(false);
+    expect(showingFullCombo({ fullComboAtPerfMs: null }, on, 100)).toBe(false);
+    expect(showingFullCombo({ fullComboAtPerfMs: 100 }, { ...on, fullComboEffect: false }, 100)).toBe(false);
+  });
+});
+
+describe('ノーツのデザイン設定', () => {
+  it('知らない値は初めの設定に戻す', () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('window', {
+      localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) },
+    });
+    savePlaySettings({ ...DEFAULT_PLAY_SETTINGS, noteDesign: 'x' as never, cnDesign: 'photon', noteThickness: 'thick', frameEnabled: false });
+    expect(loadPlaySettings()).toMatchObject({
+      noteDesign: 'default', cnDesign: 'photon', noteThickness: 'thick', frameEnabled: false, fullComboEffect: true,
+    });
+    vi.unstubAllGlobals();
   });
 });
 

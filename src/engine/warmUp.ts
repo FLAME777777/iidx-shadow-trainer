@@ -1,5 +1,7 @@
 import { DEFAULT_GENERATOR_CONFIG } from './share';
 import { JudgeEngine } from './judge';
+import { FULL_COMBO_MS } from './fullCombo';
+import { NOTE_DESIGNS } from './noteDesign';
 import { renderPlayfield } from './renderer';
 import type {
   ChartData,
@@ -93,9 +95,13 @@ export function createWarmUpSteps(
         failedCnIds: new Set(broken ? held : []),
         laneHits: lanes.map(() => ({ judge: feedback.judge, atPerfMs: 0 })),
       };
+      const design = NOTE_DESIGNS[scene % NOTE_DESIGNS.length].id;
+      const look = { ...settings, judgeEnabled: true, noteDesign: design, cnDesign: design, frameEnabled: true, fullComboEffect: true };
       renderPlayfield(
-        ctx, width, height, chart, { ...settings, judgeEnabled: true }, 3, NOW_MS, 1, scene === 1 ? 900 : 0,
-        lanes, null, null, snapshot, judgeSkins, age
+        ctx, width, height, chart, look, 3, NOW_MS, 1, scene === 1 ? 900 : 0,
+        lanes, null, null, snapshot, judgeSkins, age,
+        // 演出のないコマも、描いておく
+        scene % 2 ? null : age - (scene / 16) * FULL_COMBO_MS
       );
     }
     // 写しを取ると、ためた描画が GPU で実行される

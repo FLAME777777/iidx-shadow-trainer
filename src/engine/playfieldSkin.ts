@@ -58,39 +58,6 @@ export function longNoteColors(
   };
 }
 
-/** y はノーツの下端。kind は光沢の付け方だけを決める */
-export function drawNoteCap(
-  ctx: CanvasRenderingContext2D,
-  kind: NoteKind,
-  color: string,
-  x: number,
-  y: number,
-  w: number,
-  h: number
-): void {
-  const top = y - h;
-  ctx.fillStyle = color;
-  ctx.fillRect(x, top, w, h);
-  if (kind === 'white') {
-    // 上下に灰色の縁、中ほどから下を少し沈ませて厚みを出す
-    ctx.fillStyle = 'rgba(70, 80, 98, 0.16)';
-    ctx.fillRect(x, top + h * 0.55, w, h * 0.45);
-    ctx.fillStyle = '#a3abb8';
-    ctx.fillRect(x, top, w, 1);
-    ctx.fillStyle = '#858e9d';
-    ctx.fillRect(x, y - 1.5, w, 1.5);
-    return;
-  }
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-  ctx.fillRect(x, top, w, 1);
-  ctx.fillRect(x, y - 1.5, w, 1.5);
-  // 中央を横に走る光の帯
-  ctx.fillStyle = kind === 'blue' ? 'rgba(232, 248, 255, 0.4)' : 'rgba(255, 226, 234, 0.34)';
-  ctx.fillRect(x, top + h * 0.28, w, h * 0.44);
-  ctx.fillStyle = kind === 'blue' ? 'rgba(240, 251, 255, 0.85)' : 'rgba(255, 236, 242, 0.8)';
-  ctx.fillRect(x, top + h * 0.4, w, Math.max(1, h * 0.2));
-}
-
 /** MSS の始点と中間点に重ねる「m」の印。フォントの読み込みを避けるため、線で描く */
 export function drawMssMark(ctx: CanvasRenderingContext2D, cx: number, y: number, h: number): void {
   const w = h * 0.95;
@@ -267,20 +234,20 @@ export function drawHoldGlow(
 type Tone = readonly [string, string, string];
 
 const PGREAT_FLASH: readonly Tone[] = [
-  ['#e2fcff', '#40e8ff', '#1596c4'],
-  ['#f2ffe8', '#90ff60', '#3fa82c'],
-  ['#ffe6ee', '#ff6098', '#c22a63'],
-  ['#ffffff', '#f4f8ff', '#a9b6c8'],
+  ['#ffe0ee', '#ee7fae', '#a8396c'],
+  ['#dcf6fa', '#6fcfe0', '#2f8198'],
+  ['#e8f8dc', '#94d67c', '#46874a'],
+  ['#fff0d6', '#ecb066', '#a8682c'],
 ];
 const FLASH_STEP_MS = 34;
 
 const TONES: Record<JudgeKind, Tone> = {
   // 点滅させないときの PGREAT
-  PGREAT: ['#ffffff', '#a6f2ff', '#48b8d8'],
-  GREAT: ['#fff6b8', '#ffe030', '#ffa000'],
-  GOOD: ['#ffdca6', '#ffb040', '#ff9020'],
-  BAD: ['#f0929e', '#d84050', '#a02838'],
-  POOR: ['#ea7a7a', '#c82020', '#8c1010'],
+  PGREAT: ['#ffffff', '#b4e2ea', '#5c9fb0'],
+  GREAT: ['#fbf3cf', '#e6cf6c', '#a8842e'],
+  GOOD: ['#f6dfba', '#d9a45a', '#a06c30'],
+  BAD: ['#dfa3aa', '#b4505e', '#74303a'],
+  POOR: ['#d99a98', '#a83a3a', '#6a2020'],
 };
 const MONO_TONES: Record<JudgeKind, Tone> = {
   PGREAT: ['#ffffff', '#eef2f6', '#b9c4d2'],
