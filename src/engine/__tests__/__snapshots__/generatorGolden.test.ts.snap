@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`生成結果の固定 (generator 1.5.0) > 12系統 × 代表レベル × 縦連制御 1`] = `
+exports[`生成結果の固定 (generator 1.6.0) > 12系統 × 代表レベル × 縦連制御 1`] = `
 {
   "axis/Lv1/standard": "0e192d025204a29d",
   "axis/Lv1/strict": "0e192d025204a29d",
@@ -26,18 +26,18 @@ exports[`生成結果の固定 (generator 1.5.0) > 12系統 × 代表レベル �
   "chord/Lv5/standard": "99d07cc18eb52d11",
   "chord/Lv5/strict": "99d07cc18eb52d11",
   "chord/Lv5/wild": "99d07cc18eb52d11",
-  "cn/Lv1/standard": "49aef6718496fa48",
-  "cn/Lv1/strict": "49aef6718496fa48",
-  "cn/Lv1/wild": "49aef6718496fa48",
-  "cn/Lv10/standard": "5e740940bf3b15b4",
-  "cn/Lv10/strict": "5e740940bf3b15b4",
-  "cn/Lv10/wild": "5e740940bf3b15b4",
-  "cn/Lv16/standard": "f963e769bab519b4",
-  "cn/Lv16/strict": "f963e769bab519b4",
-  "cn/Lv16/wild": "f963e769bab519b4",
-  "cn/Lv5/standard": "30ebb5e39373e5ae",
-  "cn/Lv5/strict": "30ebb5e39373e5ae",
-  "cn/Lv5/wild": "30ebb5e39373e5ae",
+  "cn/Lv1/standard": "0bfa9e2ad45fd6f1",
+  "cn/Lv1/strict": "0bfa9e2ad45fd6f1",
+  "cn/Lv1/wild": "0bfa9e2ad45fd6f1",
+  "cn/Lv10/standard": "bec0294a3738457f",
+  "cn/Lv10/strict": "bec0294a3738457f",
+  "cn/Lv10/wild": "bec0294a3738457f",
+  "cn/Lv16/standard": "36dd69d6bb235c90",
+  "cn/Lv16/strict": "36dd69d6bb235c90",
+  "cn/Lv16/wild": "36dd69d6bb235c90",
+  "cn/Lv5/standard": "c29e7c17621dab80",
+  "cn/Lv5/strict": "c29e7c17621dab80",
+  "cn/Lv5/wild": "c29e7c17621dab80",
   "drill/Lv1/standard": "525824a45747fbe7",
   "drill/Lv1/strict": "525824a45747fbe7",
   "drill/Lv1/wild": "525824a45747fbe7",
@@ -86,18 +86,18 @@ exports[`生成結果の固定 (generator 1.5.0) > 12系統 × 代表レベル �
   "randa/Lv5/standard": "8ba2b7b2d3301040",
   "randa/Lv5/strict": "8ba2b7b2d3301040",
   "randa/Lv5/wild": "cf14ab894fc3a57c",
-  "scratch/Lv1/standard": "6e3a958f146bfb93",
-  "scratch/Lv1/strict": "6e3a958f146bfb93",
-  "scratch/Lv1/wild": "6e3a958f146bfb93",
-  "scratch/Lv10/standard": "adc104f812424dce",
-  "scratch/Lv10/strict": "adc104f812424dce",
-  "scratch/Lv10/wild": "adc104f812424dce",
-  "scratch/Lv16/standard": "573203a9df2bbda6",
-  "scratch/Lv16/strict": "573203a9df2bbda6",
-  "scratch/Lv16/wild": "573203a9df2bbda6",
-  "scratch/Lv5/standard": "72fc65a1125818e4",
-  "scratch/Lv5/strict": "72fc65a1125818e4",
-  "scratch/Lv5/wild": "72fc65a1125818e4",
+  "scratch/Lv1/standard": "20aa4dd02e5be584",
+  "scratch/Lv1/strict": "20aa4dd02e5be584",
+  "scratch/Lv1/wild": "20aa4dd02e5be584",
+  "scratch/Lv10/standard": "32c1549450a79fb7",
+  "scratch/Lv10/strict": "32c1549450a79fb7",
+  "scratch/Lv10/wild": "32c1549450a79fb7",
+  "scratch/Lv16/standard": "64d11fc5b28a209d",
+  "scratch/Lv16/strict": "64d11fc5b28a209d",
+  "scratch/Lv16/wild": "64d11fc5b28a209d",
+  "scratch/Lv5/standard": "631759cb4d6a37cd",
+  "scratch/Lv5/strict": "631759cb4d6a37cd",
+  "scratch/Lv5/wild": "631759cb4d6a37cd",
   "soflan/Lv1/standard": "ce6f04c6f004499d",
   "soflan/Lv1/strict": "ce6f04c6f004499d",
   "soflan/Lv1/wild": "58a164a39cbecece",
@@ -149,13 +149,13 @@ exports[`生成結果の固定 (generator 1.5.0) > 12系統 × 代表レベル �
 }
 `;
 
-exports[`生成結果の固定 (generator 1.5.0) > 17プリセットと8種ドリル 1`] = `
+exports[`生成結果の固定 (generator 1.6.0) > 17プリセットと8種ドリル 1`] = `
 {
   "all-mix": "aae169457faf44fd",
   "axis-trill": "4cd7011ea0377199",
   "chord-recognition": "232c4b5b929aedcb",
-  "cn-complex-mixed": "03b4f0cc32bd66ad",
-  "cn-hold-tap": "690bc748e8d9ba23",
+  "cn-complex-mixed": "f796cf1d0c0cdf77",
+  "cn-hold-tap": "d7010f47b818d703",
   "drill-technique": "d67e3832ae6ae15d",
   "drill:adjacent": "ec5f6eb4b2a2fe5c",
   "drill:cn-stairs": "a25417186c73d74d",
@@ -169,8 +169,8 @@ exports[`生成結果の固定 (generator 1.5.0) > 17プリセットと8種ド�
   "gachi-16th-st": "f745cd599d9a2d5b",
   "gachi-physical": "155bb852721ee7c9",
   "heavy-randa": "99424fff346311af",
-  "scratch-complex": "1c613f64da6f1030",
-  "scratch-rensara-mix": "c6e4cd9e319f7287",
+  "scratch-complex": "5519d0d381ea0f6e",
+  "scratch-rensara-mix": "0dedce4fd71149d6",
   "soflan-step": "5ce04e039eb8069f",
   "sran-tateren": "b5336c3940a72b2c",
   "stairs-24": "41d1acda36d2d7a3",
@@ -179,17 +179,17 @@ exports[`生成結果の固定 (generator 1.5.0) > 17プリセットと8種ド�
 }
 `;
 
-exports[`生成結果の固定 (generator 1.5.0) > 配置10種（無限モードの追記込み） 1`] = `
+exports[`生成結果の固定 (generator 1.6.0) > 配置10種（無限モードの追記込み） 1`] = `
 {
-  "all-scratch": "c7f8c7123315a81c",
-  "alt-mirror": "65c03bd659bfddd7",
-  "h-random": "11d90da09fe424fb",
-  "mirror": "f2fd6608e3fed5c0",
-  "no-scratch": "ba54bc7fc21baf37",
-  "r-random": "a66ebbfb6650c019",
-  "random": "203e0cf909e9e7c8",
-  "regular": "d82875a17fa57956",
-  "s-random": "bcbf8113461da931",
-  "s-random-pure": "231d00d42e59b508",
+  "all-scratch": "80ac4c3a76693e52",
+  "alt-mirror": "90eab14577012b16",
+  "h-random": "58b1593e5c59a0e5",
+  "mirror": "9bbf620bc3cc6a9c",
+  "no-scratch": "3c985a4ab6f19c40",
+  "r-random": "8505f7f13ed406c2",
+  "random": "542b42cf7a311d18",
+  "regular": "a9f59e741c3281c0",
+  "s-random": "a0c7b5dfe086e71f",
+  "s-random-pure": "ee93a817cbeb0e41",
 }
 `;

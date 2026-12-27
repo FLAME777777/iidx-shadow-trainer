@@ -3,6 +3,7 @@ import { ALL_KEYS, laneDensityScale, usedKeys } from './keyLanes';
 import { atLevel, contrastAt, getLevelMeta, modeDensity } from './levels';
 import type { LevelSpan } from './levels';
 import { createRng } from './prng';
+import { applyLongNotes } from './longNotes';
 import { overlayRensara } from './rensaraOverlay';
 import { PHRASE_MEASURES, buildRensaraMeasure, rensaraPace, runBeats } from './rensaraPhrase';
 import { applyScratchKeys } from './scratchKeys';
@@ -455,7 +456,8 @@ export function createPlacementProcessor(
         const timeMs = group[0].timeMs;
         const hasScratch = group.some((n) => n.l === 0);
         if (hasScratch) {
-          lastScratchMs = timeMs;
+          // BSS・MSS を回している間は、ほかの皿を重ねない
+          lastScratchMs = Math.max(...group.filter((n) => n.l === 0).map((n) => n.endTimeMs ?? timeMs));
           for (const n of group) out.push({ ...n });
           continue;
         }
@@ -1800,6 +1802,14 @@ function generateChunkMeasures(
       nextId: () => _state.nextId++,
     });
   }
+  newSlice = applyLongNotes(newSlice, config, {
+    leadInBeats,
+    startMeasure: startMeasureIdx,
+    modes: plan.map((p) => p.mode),
+    timeAt: (beat) => beatToTimeMs(bpmTimeline, beat),
+    scratchEndMs: laneEndBefore[0],
+    nextId: () => _state.nextId++,
+  });
   newSlice = capDensity(newSlice, config);
   if (config.scratchKeys) {
     newSlice = applyScratchKeys(newSlice, config, {

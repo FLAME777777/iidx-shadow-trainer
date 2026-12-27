@@ -10,6 +10,8 @@ import type { HomeTab } from './components/HomeView';
 import { InlineNumberInput } from './components/InlineNumberInput';
 import { ArrangePanel } from './components/ArrangePanel';
 import { KeyLanePicker } from './components/KeyLanePicker';
+import { LongNotePicker } from './components/LongNotePicker';
+import { NoteColorPanel } from './components/NoteColorPanel';
 import { RensaraGapField } from './components/RensaraGapField';
 import { RensaraStylePicker } from './components/RensaraStylePicker';
 import { ResultView } from './components/ResultView';
@@ -2187,6 +2189,14 @@ export default function App() {
                   }
                 />
 
+                {(genConfig.cnEnabled ||
+                  genConfig.rensaraOverlay ||
+                  [genConfig.mode, ...(genConfig.mode === 'mix' ? genConfig.mixModes : [])].some(
+                    (m) => m === 'cn' || m === 'scratch'
+                  )) && (
+                  <LongNotePicker config={genConfig} onChange={setGenConfig} />
+                )}
+
                 <div className="info-hint" style={{ marginBottom: 6, color: '#cbd5e1' }}>
                   選択中: <strong>{currentLevelMeta.shortLabel}（{currentBand} 前後の実譜面を参考にした独自の強度）</strong>
                 </div>
@@ -3064,6 +3074,16 @@ export default function App() {
                       </button>
                     )}</Live>
                   </div>
+                </div>
+
+                <div className="panel">
+                  <div className="panel-header">
+                    <h2 className="panel-title">ノーツ・CN・BSS・HCN の色</h2>
+                  </div>
+                  <NoteColorPanel
+                    settings={settings}
+                    onChange={(patch) => setSettings((s) => ({ ...s, ...patch }))}
+                  />
                 </div>
 
                 <div className="panel">

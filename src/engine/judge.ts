@@ -95,6 +95,20 @@ export const EMPTY_POOR_MS = { before: 500, after: 150 } as const;
 
 type NoteState = 'pending' | 'holding' | 'hit' | 'missed' | 'skipped';
 
+/** HCN の、16分ごとの増減の進み具合 */
+interface HellNote {
+  idx: number;
+  tickMs: number;
+  tickCount: number;
+  nextTick: number;
+  /** 一度でも離したか、始点を逃した。以後コンボとスコアは付かない */
+  broken: boolean;
+  /** broken になったあとに、押し直しているか */
+  held: boolean;
+}
+
+const HELL_TICK_BEATS = 0.25;
+
 export class JudgeEngine {
   private readonly emptyPoorAnywhere: boolean;
 
@@ -139,6 +153,8 @@ export class JudgeEngine {
   private laneHits: (LaneHit | null)[] = new Array<LaneHit | null>(8).fill(null);
   private records: JudgeRecord[] = [];
   private scanStartIdx = 0;
+  private hells: HellNote[] = [];
+  private hellStart = 0;
   /** 見逃し処理をどの譜面時刻まで確定させたか。後戻りしない。 */
   private watermarkMs = Number.NEGATIVE_INFINITY;
 
@@ -162,6 +178,7 @@ export class JudgeEngine {
     this.totalJudgements = this.countTotalJudgements(notes, 0);
     this.scanStartIdx = 0;
     this.watermarkMs = Number.NEGATIVE_INFINITY;
+    this.resetHells();
   }
 
   public resetFromTime(startTimeMs: number): void {
@@ -186,6 +203,7 @@ export class JudgeEngine {
     }
 
     this.scanStartIdx = firstPendingIdx;
+    this.resetHells();
     this.watermarkMs = Number.NEGATIVE_INFINITY;
     this.resetMetricsOnly(startTimeMs);
     this.totalJudgements = this.countTotalJudgements(this.notes, firstPendingIdx);
@@ -197,7 +215,64 @@ export class JudgeEngine {
       const idx = this.states.length;
       this.states.push('pending');
       this.totalJudgements += notes[idx].type === 1 ? 2 : 1;
+      this.addHell(idx);
     }
+  }
+
+  private resetHells(): void {
+    this.hells = [];
+    this.hellStart = 0;
+    for (let i = 0; i < this.notes.length; i++) if (this.states[i] === 'pending') this.addHell(i);
+  }
+
+  private addHell(idx: number): void {
+    const n = this.notes[idx];
+    if (!n.hell || n.end === undefined || n.endTimeMs === undefined) return;
+    const steps = (n.end - n.t) / HELL_TICK_BEATS;
+    this.hells.push({
+      idx,
+      tickMs: (n.endTimeMs - n.timeMs) / steps,
+      tickCount: Math.ceil(steps - 1e-6) - 1,
+      nextTick: 1,
+      broken: false,
+      held: false,
+    });
+  }
+
+  private hellOf(idx: number): HellNote | undefined {
+    for (let i = this.hellStart; i < this.hells.length && this.hells[i].idx <= idx; i++) {
+      if (this.hells[i].idx === idx) return this.hells[i];
+    }
+    return undefined;
+  }
+
+  /** 途中で離されて、まだ続いている HCN */
+  private brokenHellAt(lane: number, timeMs: number): HellNote | undefined {
+    for (let i = this.hellStart; i < this.hells.length; i++) {
+      const n = this.notes[this.hells[i].idx];
+      if (n.timeMs > timeMs + this.windows.tap.BAD) return undefined;
+      if (n.l === lane && this.hells[i].broken && timeMs < n.endTimeMs!) return this.hells[i];
+    }
+    return undefined;
+  }
+
+  private setHellHeld(hell: HellNote, held: boolean): void {
+    const { id } = this.notes[hell.idx];
+    hell.held = held;
+    if (held) {
+      this.holdingNoteIds.add(id);
+      this.failedCnIds.delete(id);
+    } else {
+      this.holdingNoteIds.delete(id);
+      this.failedCnIds.add(id);
+    }
+  }
+
+  private breakHell(idx: number, held: boolean): void {
+    const hell = this.hellOf(idx);
+    if (!hell) return;
+    hell.broken = true;
+    this.setHellHeld(hell, held);
   }
 
   public setGaugeType(gaugeType: GaugeType): void {
@@ -227,6 +302,9 @@ export class JudgeEngine {
       return this.handleRelease(lane, chartTimeMs, perfNowMs);
     }
 
+    const heldIdx = this.holdingByLane.get(lane);
+    if (lane === 0 && heldIdx !== undefined) return this.turnScratch(heldIdx, chartTimeMs, perfNowMs);
+
     let targetIdx = -1;
     for (let i = this.scanStartIdx; i < this.notes.length; i++) {
       const n = this.notes[i];
@@ -239,12 +317,48 @@ export class JudgeEngine {
       }
     }
 
+    const broken = this.brokenHellAt(lane, chartTimeMs);
+    if (
+      broken &&
+      (targetIdx === -1 || Math.abs(chartTimeMs - this.notes[targetIdx].timeMs) > this.windows.tap.GOOD)
+    ) {
+      // HCN は途中から押し直せる。ゲージだけが戻り、コンボはつながらない
+      this.setHellHeld(broken, true);
+      return null;
+    }
+
     if (targetIdx === -1) {
       if (!this.emptyPoorAnywhere && !this.isNearNote(lane, chartTimeMs)) return null;
       return this.applyEmptyPoor(lane, chartTimeMs, perfNowMs);
     }
 
+    return this.hitNote(targetIdx, chartTimeMs, perfNowMs);
+  }
+
+  /**
+   * 回している皿が逆向きになった。BSS はそこで終わり、MSS は同じ操作で次の区間が始まる。
+   * HBSS を早く返しすぎたときは、回し続けているものとして扱う。
+   */
+  private turnScratch(idx: number, chartTimeMs: number, perfNowMs: number): JudgeRecord | null {
+    const note = this.notes[idx];
+    const tail = this.handleRelease(0, chartTimeMs, perfNowMs);
+    const hell = this.brokenHellAt(0, chartTimeMs);
+    if (hell) this.setHellHeld(hell, true);
+    if (note.mss === undefined) return tail;
+    for (let i = idx + 1; i < this.notes.length; i++) {
+      const n = this.notes[i];
+      if (n.timeMs > chartTimeMs + this.windows.tap.BAD) break;
+      if (n.l !== 0 || this.states[i] !== 'pending') continue;
+      return n.mss === note.mss + 1 && Math.abs(chartTimeMs - n.timeMs) <= this.windows.tap.BAD
+        ? this.hitNote(i, chartTimeMs, perfNowMs)
+        : tail;
+    }
+    return tail;
+  }
+
+  private hitNote(targetIdx: number, chartTimeMs: number, perfNowMs: number): JudgeRecord {
     const note = this.notes[targetIdx];
+    const { l: lane } = note;
     const deltaMs = chartTimeMs - note.timeMs;
     const judge = classifyDelta(deltaMs, this.windows.tap) ?? 'BAD';
 
@@ -254,6 +368,7 @@ export class JudgeEngine {
         this.states[targetIdx] = 'missed';
         this.consumedNoteIds.add(note.id);
         this.failedCnIds.add(note.id);
+        this.breakHell(targetIdx, true);
         this.judgedCount += 1;
         return this.applyJudge(note.id, lane, 'cn-head', 'BAD', deltaMs, note.timeMs, perfNowMs, false);
       }
@@ -291,7 +406,11 @@ export class JudgeEngine {
     perfNowMs: number
   ): JudgeRecord | null {
     const idx = this.holdingByLane.get(lane);
-    if (idx === undefined) return null;
+    if (idx === undefined) {
+      const hell = this.brokenHellAt(lane, chartTimeMs);
+      if (hell?.held) this.setHellHeld(hell, false);
+      return null;
+    }
 
     const note = this.notes[idx];
     const endTimeMs = note.endTimeMs ?? note.timeMs;
@@ -305,6 +424,7 @@ export class JudgeEngine {
       // CN 途中離し → 消えずに暗い色へ変化して終点まで流れ続ける
       this.states[idx] = 'missed';
       this.failedCnIds.add(note.id);
+      this.breakHell(idx, false);
       return this.applyJudge(note.id, lane, 'cn-tail', 'POOR', deltaMs, endTimeMs, perfNowMs, false);
     }
 
@@ -331,7 +451,8 @@ export class JudgeEngine {
 
     // 期限切れを集め、ノーツ順ではなく「期限の早い順」に適用する。
     // こうすると、1回でまとめて進めても細かく刻んで進めても結果が一致する。
-    const due: { idx: number; deadlineMs: number }[] = [];
+    const due: { idx: number; deadlineMs: number; hell?: HellNote }[] = [];
+    this.collectHellTicks(currentChartTimeMs, due);
     for (let i = this.scanStartIdx; i < this.notes.length; i++) {
       const n = this.notes[i];
       if (currentChartTimeMs - n.timeMs <= this.windows.tap.BAD) break;
@@ -345,14 +466,49 @@ export class JudgeEngine {
         }
       }
     }
-    due.sort((a, b) => a.deadlineMs - b.deadlineMs || a.idx - b.idx);
+    due.sort(
+      (a, b) => a.deadlineMs - b.deadlineMs || a.idx - b.idx || Number(!a.hell) - Number(!b.hell)
+    );
 
-    for (const { idx, deadlineMs } of due) {
+    for (const { idx, deadlineMs, hell } of due) {
       this.sampleGaugeUntil(deadlineMs);
-      this.applyExpiry(idx, perfNowMs);
+      if (hell) this.applyHellTick(hell, deadlineMs, perfNowMs);
+      else this.applyExpiry(idx, perfNowMs);
     }
     this.sampleGaugeUntil(currentChartTimeMs);
     if (currentChartTimeMs > this.watermarkMs) this.watermarkMs = currentChartTimeMs;
+  }
+
+  private collectHellTicks(
+    untilMs: number,
+    due: { idx: number; deadlineMs: number; hell?: HellNote }[]
+  ): void {
+    while (this.hellStart < this.hells.length) {
+      const hell = this.hells[this.hellStart];
+      const n = this.notes[hell.idx];
+      const state = this.states[hell.idx];
+      const settled = state !== 'pending' && state !== 'holding';
+      if (!settled || hell.nextTick <= hell.tickCount || untilMs <= n.endTimeMs!) break;
+      if (hell.held) this.setHellHeld(hell, false);
+      this.hellStart++;
+    }
+    for (let i = this.hellStart; i < this.hells.length; i++) {
+      const hell = this.hells[i];
+      const n = this.notes[hell.idx];
+      if (n.timeMs >= untilMs) break;
+      for (; hell.nextTick <= hell.tickCount; hell.nextTick++) {
+        const deadlineMs = n.timeMs + hell.nextTick * hell.tickMs;
+        if (deadlineMs >= untilMs) break;
+        due.push({ idx: hell.idx, deadlineMs, hell });
+      }
+    }
+  }
+
+  /** 押していればゲージが増え、離していれば空POORと同じだけ減る */
+  private applyHellTick(hell: HellNote, atMs: number, perfNowMs: number): void {
+    const state = this.states[hell.idx];
+    if (state === 'holding' || (hell.broken && hell.held)) this.updateGauge('GREAT', false, atMs);
+    else if (hell.broken) this.applyEmptyPoor(this.notes[hell.idx].l, atMs, perfNowMs);
   }
 
   private applyExpiry(idx: number, perfNowMs: number): void {
@@ -370,6 +526,7 @@ export class JudgeEngine {
     }
     if (n.type === 1) {
       this.failedCnIds.add(n.id);
+      this.breakHell(idx, false);
       this.judgedCount += 1;
     }
     const phase = n.type === 1 ? 'cn-head' : 'tap';
@@ -519,7 +676,7 @@ export class JudgeEngine {
     } else {
       this.combo = 0;
     }
-    if (judge !== 'BAD' && judge !== 'POOR') this.laneHits[lane] = { judge, atPerfMs: perfNowMs };
+    if (judge === 'PGREAT' || judge === 'GREAT') this.laneHits[lane] = { judge, atPerfMs: perfNowMs };
     if (this.combo > this.maxCombo) {
       this.maxCombo = this.combo;
     }

@@ -150,7 +150,7 @@ export interface JudgeLiveSnapshot {
   holdingNoteIds: ReadonlySet<number>;
   failedCnIds: ReadonlySet<number>;
   completedCnIds: ReadonlySet<number>;
-  /** レーンごとの、最後に GOOD 以上で取った判定と時刻（performance.now 基準） */
+  /** レーンごとの、最後に GREAT 以上で取った判定と時刻（performance.now 基準） */
   laneHits: readonly (LaneHit | null)[];
 }
 
@@ -170,9 +170,20 @@ export interface NoteColors {
   whiteKey: string;
   blueKey: string;
   scratch: string;
-  /** CN を押している間の光 */
-  cnBody: string;
   judgeLine: string;
+  /** CN の始点・終点と帯。cnScratch は BSS */
+  cnWhite: string;
+  cnBlue: string;
+  cnScratch: string;
+  /** 押している間の光。cnBody は白鍵の CN */
+  cnBody: string;
+  cnBlueLit: string;
+  cnScratchLit: string;
+  /** HCN。hcnScratch は HBSS */
+  hcnWhite: string;
+  hcnBlue: string;
+  hcnScratch: string;
+  mss: string;
 }
 
 export interface BpmSegment {
@@ -189,6 +200,13 @@ export interface ChartNote {
   type: NoteType;
   end?: number;
   endTimeMs?: number;
+  /** HCN（皿なら HBSS）。それ以外の CN は持たない */
+  hell?: true;
+  /**
+   * MSS の何番目の区間か（0から）。皿の CN を、終点と次の始点が同じ時刻になるようにつないで表す。
+   * 中間点は、前の区間の終わりと次の区間の始まりの2回、判定される。
+   */
+  mss?: number;
 }
 
 export interface MeasureStat {
@@ -230,6 +248,10 @@ export interface GeneratorConfig {
   rensaraStyles?: RensaraStyle[];
   /** 鍵盤の譜面（mix）に連皿を重ねる。alternate は4小節ごとに、散らした皿と切り替える */
   rensaraOverlay?: 'all' | 'alternate';
+  /** CN のうち HCN にする範囲。なしなら持たない。Lv.9 から効く */
+  hcn?: 'some' | 'all';
+  /** BSS・MSS を入れないとき */
+  longScratch?: 'off';
   cnStyle: CnStyle;
   cnMaxHolds: 1 | 2 | 3;
   zureDivision: 24 | 32 | 48;
