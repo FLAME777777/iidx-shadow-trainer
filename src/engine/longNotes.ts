@@ -1,4 +1,4 @@
-import { cnKeysWhileSpinning } from './cnDesign';
+import { cnKeysWhileSpinning, spinEvery } from './cnDesign';
 import { createRng } from './prng';
 import type { ChartMode, ChartNote, GeneratorConfig } from './types';
 
@@ -59,12 +59,15 @@ export function applyLongNotes(
   const firstMss = config.seed % 2;
 
   // 皿の譜面は8小節に1つずつ。連皿では、16小節に1度の皿の休みに置く。
-  // CN の譜面では鍵盤の CN に重なる拘束になるので、実譜面の量に合わせて16小節に1つ
+  // CN の譜面では、鍵盤の CN に加わる拘束になるので、レベルごとに間隔を変える
+  const hasCn = config.mode === 'cn' || (config.mode === 'mix' && config.mixModes.includes('cn'));
   const every = (mode: string) =>
-    config.rensaraOverlay || (mode === 'scratch' && config.scratchStyle === 'rensara')
+    hasCn && config.level <= 10
+      ? spinEvery(config.level)
+      : config.rensaraOverlay || (mode === 'scratch' && config.scratchStyle === 'rensara')
       ? 16
       : mode === 'cn'
-        ? 16
+        ? spinEvery(config.level)
         : 8;
   const scratches = new Array<number>(ctx.modes.length).fill(0);
   for (const n of notes) {
@@ -81,7 +84,8 @@ export function applyLongNotes(
     const block = Math.floor(measure / size);
     if (block === doneBlock) return;
     const rng = rngAt(config, 104_729, block);
-    const wanted = Math.floor(rng() * size);
+    // 周期より短い譜面でも、譜面の中のどこかに置く
+    const wanted = Math.floor(rng() * (config.infinite ? size : Math.min(size, Math.max(16, ctx.modes.length))));
     // 皿のある小節をなるべく崩さず、同じくらいなら狙った小節に近い所を選ぶ
     const wantsMss = config.bss === 'off' || (config.mss !== 'off' && block % 2 === firstMss);
     // MSS は2つ以上の区間がいるので、範囲の最後の小節には置かない
@@ -91,6 +95,9 @@ export function applyLongNotes(
       (k) => k >= 0 && k + room <= ctx.modes.length && ctx.modes[k] === mode && ctx.timeAt(startOf(k)) - endMs >= SCRATCH_REST_MS
     );
     if (usable.length === 0) return;
+    // 無限の譜面は少しずつ作るので、狙った小節が今回の範囲にあるときだけ置く
+    const isAhead = block * size + wanted >= ctx.startMeasure + ctx.modes.length;
+    if (config.infinite && size > 16 && (isAhead || block * size + wanted < ctx.startMeasure)) return;
     const at = block * size + wanted - ctx.startMeasure;
     const cost = (k: number) => (mode === 'cn' ? 0 : scratches[k] * 16) + Math.abs(k - at);
     const target = usable.reduce((best, k) => (cost(k) < cost(best) ? k : best), usable[0]);

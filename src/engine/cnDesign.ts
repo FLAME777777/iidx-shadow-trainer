@@ -1,4 +1,4 @@
-import type { CnStyle, DifficultyLevel } from './types';
+import type { CnLength, CnStyle, DifficultyLevel } from './types';
 
 /**
  * CN の譜面の難しさ。物量（密度）とは別に、拘束と読み取りにくさをレベルごとに決める。
@@ -30,24 +30,33 @@ export interface CnLoad {
   holdScratch: number;
   /** 押さえていない間の量。目標密度に対する割合 */
   freeTaps: number;
+  /** 押さえていない間、山以外で16分の裏を空ける確率。16分を流し続けると、CN の合間が休みにならない */
+  freeRest: number;
+  /** 重ねた CN の片方だけが先に終わってよい確率。だめなら終わりをそろえる */
+  splitEnd: number;
+  /** 押さえていない間の皿の量。設定の皿の割合に対する倍率 */
+  freeScratch: number;
 }
 
 const ANCHOR_LEVELS = [1, 6, 11, 16] as const;
 
 /** 上の4つのレベルでの値。間は直線でつなぐ */
 const ANCHORS: Record<keyof CnLoad, readonly [number, number, number, number]> = {
-  start: [0.45, 0.6, 0.68, 0.58],
+  start: [0.46, 0.6, 0.68, 0.53],
   double: [0, 0.05, 0.16, 0.22],
   overlap: [0, 0.03, 0.08, 0.12],
-  relay: [0.25, 0.35, 0.48, 0.64],
+  relay: [0.25, 0.35, 0.48, 0.61],
   restBeats: [1.5, 1, 0.5, 0.5],
-  holdTaps: [0.12, 0.38, 0.45, 0.5],
+  holdTaps: [0.12, 0.48, 0.38, 0.43],
   tight: [0, 0.12, 0.42, 0.6],
   holdChord: [0, 0.08, 0.2, 0.18],
-  startTap: [0.05, 0.15, 0.32, 0.5],
+  startTap: [0.05, 0.2, 0.36, 0.5],
   endTap: [0.1, 0.45, 0.4, 0.5],
   holdScratch: [0, 0, 0.1, 0.05],
-  freeTaps: [1.3, 1.46, 1.46, 1.6],
+  freeTaps: [1.22, 1.38, 1.4, 1.45],
+  freeRest: [0, 0.4, 0.36, 0.14],
+  splitEnd: [0, 0.1, 1, 1],
+  freeScratch: [1, 2, 3, 5],
 };
 
 /** 16小節の前半は CN を軽く、後半は重くする。Lv.6 から広げる */
@@ -63,10 +72,25 @@ const between = (values: readonly number[], level: number): number => {
 const isSwapMeasure = (style: CnStyle, measureIdx: number): boolean =>
   style === 'complex-swap' || (style === 'mixed' && Math.floor(measureIdx / 2) % 2 === 1);
 
-export function cnLoadAt(level: DifficultyLevel, style: CnStyle, measureIdx: number): CnLoad {
+/** 長さを選んだときの調整。長くすると押さえる量が、短くすると始点・終点の数と CN の合間が増えるので、それぞれ抑える */
+const LENGTH_TUNING: Record<CnLength, Pick<CnLoad, 'start' | 'overlap' | 'relay' | 'restBeats' | 'holdTaps' | 'freeTaps'>> = {
+  long: { start: 0.75, overlap: 0.4, relay: 1.1, restBeats: 1, holdTaps: 0.9, freeTaps: 1.05 },
+  short: { start: 0.95, overlap: 1, relay: 0.55, restBeats: 1, holdTaps: 1.3, freeTaps: 0.8 },
+};
+
+export function cnLoadAt(
+  level: DifficultyLevel,
+  style: CnStyle,
+  measureIdx: number,
+  length?: CnLength
+): CnLoad {
   const base = Object.fromEntries(
     Object.entries(ANCHORS).map(([key, values]) => [key, between(values, level)])
   ) as unknown as CnLoad;
+  if (length) {
+    const tuning = LENGTH_TUNING[length];
+    for (const key of Object.keys(tuning) as (keyof typeof tuning)[]) base[key] *= tuning[key];
+  }
   const depth = SWELL_MAX * Math.min(1, Math.max(0, (level - 5) / 5));
   const swell = Math.floor(measureIdx / SWELL_MEASURES) % 2 === 0 ? 1 - depth : 1 + depth;
   const load: CnLoad = {
@@ -75,7 +99,7 @@ export function cnLoadAt(level: DifficultyLevel, style: CnStyle, measureIdx: num
     relay: Math.min(0.9, base.relay * swell),
     double: base.double * swell,
     overlap: base.overlap * swell,
-    holdTaps: base.holdTaps * swell ** 1.3,
+    holdTaps: base.holdTaps * swell ** 1.6,
   };
   if (!isSwapMeasure(style, measureIdx)) return load;
   return {
@@ -87,8 +111,12 @@ export function cnLoadAt(level: DifficultyLevel, style: CnStyle, measureIdx: num
 }
 
 /** CN の長さ（拍）。低いレベルは、押さえて離すまでを落ち着いて行える長さだけにする */
-export const cnLengths = (level: DifficultyLevel): readonly number[] =>
-  level <= 5 ? [1, 1.5, 2, 2] : level <= 10 ? [1, 1, 1.5, 2, 3] : [0.75, 0.75, 1, 1.5, 2, 3];
+export const cnLengths = (level: DifficultyLevel, length?: CnLength): readonly number[] =>
+  length === 'long'
+    ? level <= 5 ? [2, 3, 4] : [1, 2, 3, 4, 6]
+    : length === 'short'
+      ? level <= 5 ? [0.5, 1] : [0.5, 0.5, 0.75]
+      : level <= 5 ? [1, 1.5, 2, 2] : level <= 10 ? [1, 1, 1.5, 2, 3] : [0.75, 0.75, 1, 1.5, 2, 3];
 
 /** 打鍵の刻み（16分いくつごとか）。低いレベルは8分まで */
 export const cnTapStep = (level: DifficultyLevel): 1 | 2 => (level <= 4 ? 2 : 1);
@@ -115,3 +143,9 @@ const CN_ZONE = [true, true, true, false, true, true, false, false];
 
 export const startsCnAt = (level: DifficultyLevel, measureIdx: number): boolean =>
   level <= 3 ? measureIdx % 4 !== 3 : CN_ZONE[measureIdx % CN_ZONE.length];
+
+/**
+ * CN の譜面で、皿の長押しを置く間隔（小節）。CN と組み合わさると難しくなるので、低いレベルほど減らす。
+ * それより短い譜面でも、1つは出る。
+ */
+export const spinEvery = (level: DifficultyLevel): number => (level <= 5 ? 64 : level <= 10 ? 32 : 16);

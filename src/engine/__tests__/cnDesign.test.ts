@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { generateChart } from '../generator';
 import type { TraitTag } from '../chartTraits';
-import { DEFAULT_GENERATOR_CONFIG } from '../share';
+import { countLongNotes } from '../longNotes';
+import { DEFAULT_GENERATOR_CONFIG, sanitizeGeneratorConfig } from '../share';
 import { configForTraits } from '../traitGenerator';
-import type { ChartNote, DifficultyLevel } from '../types';
+import type { ChartNote, DifficultyLevel, GeneratorConfig } from '../types';
 
 const SEEDS = [1, 2, 3, 4];
 
@@ -61,5 +62,53 @@ describe('CN の拘束', () => {
 
   it('ほかの傾向と組み合わせても、Lv.1 の拘束は軽い', () => {
     for (const tag of ['randa', 'stairs', 'jack'] as const) expect(average(1, [tag, 'cn']).taps, tag).toBeLessThan(0.45);
+  });
+});
+
+const chartOf = (level: DifficultyLevel, seed: number, patch: Partial<GeneratorConfig> = {}) =>
+  generateChart(configForTraits({ ...DEFAULT_GENERATOR_CONFIG, measures: 64, seed, ...patch }, level, ['cn']).config);
+
+describe('CN の長さ・終わり方・皿の長押し', () => {
+  it('長め・短めで CN の長さが変わり、おまかせは設定を持たない', () => {
+    expect(DEFAULT_GENERATOR_CONFIG.cnLength).toBeUndefined();
+    const median = (level: DifficultyLevel, cnLength?: 'long' | 'short') => {
+      const lengths = SEEDS.flatMap((seed) =>
+        chartOf(level, seed, cnLength && { cnLength }).notes.filter((n) => n.l > 0 && n.type === 1).map((n) => n.end! - n.t)
+      ).sort((a, b) => a - b);
+      return lengths[Math.floor(lengths.length / 2)];
+    };
+    for (const level of [1, 6, 11, 16] as const) {
+      expect(median(level, 'long')).toBeGreaterThan(median(level) * 1.4);
+      expect(median(level, 'short')).toBeLessThan(median(level) * 0.7);
+    }
+  });
+
+  it('長さの設定は共有コードで往復し、知らない値は捨てる', () => {
+    const config = { ...DEFAULT_GENERATOR_CONFIG, cnLength: 'long' as const };
+    expect(sanitizeGeneratorConfig(config).cnLength).toBe('long');
+    expect('cnLength' in sanitizeGeneratorConfig({ ...config, cnLength: 'huge' })).toBe(false);
+  });
+
+  it('低いレベルでは、重ねた CN の片方だけが先に終わる形がほとんどない', () => {
+    const perMinute = (level: DifficultyLevel) =>
+      SEEDS.reduce((sum, seed) => {
+        const { notes } = chartOf(level, seed);
+        const holds = notes.filter((n) => n.type === 1 && n.l > 0);
+        const split = holds.filter((x) =>
+          holds.some((y) => y !== x && y.timeMs < x.endTimeMs! - 1 && y.endTimeMs! > x.endTimeMs! + 30)
+        );
+        return sum + (split.length * 60_000) / notes.at(-1)!.timeMs;
+      }, 0) / SEEDS.length;
+    for (const level of [1, 3, 5] as const) expect(perMinute(level), `Lv${level}`).toBeLessThan(0.3);
+    expect(perMinute(7)).toBeLessThan(1.2);
+  });
+
+  it('皿の長押しは、低いレベルほど少ない', () => {
+    const count = (level: DifficultyLevel) =>
+      SEEDS.reduce((sum, seed) => {
+        const { bss, mss } = countLongNotes(chartOf(level, seed).notes);
+        return sum + bss + mss;
+      }, 0) / SEEDS.length;
+    expect([1, 5, 6, 10, 11, 16].map((level) => count(level as DifficultyLevel))).toEqual([1, 1, 2, 2, 4, 4]);
   });
 });

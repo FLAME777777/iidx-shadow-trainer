@@ -393,6 +393,7 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
     scratchRhythm,
     cnStyle,
     cnMaxHolds,
+    ...(obj.cnLength === 'long' || obj.cnLength === 'short' ? { cnLength: obj.cnLength } : {}),
     ...(obj.hcn === 'some' || obj.hcn === 'all' ? { hcn: obj.hcn } : {}),
     // longScratch は、BSS と MSS をまとめて切っていたころの項目
     ...(obj.bss === 'off' || obj.longScratch === 'off' ? { bss: 'off' as const } : {}),

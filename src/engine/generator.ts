@@ -886,7 +886,9 @@ function generateChunkMeasures(
       rng() < config.cnRate;
 
     if (shouldBeCn) {
-      const lenCandidates = [0.5, 1.0, 1.5, 2.0].filter((l) => l <= remainingBeats);
+      const lenCandidates = (
+        config.cnLength === 'long' ? [2, 3, 4] : config.cnLength === 'short' ? [0.5, 0.75] : [0.5, 1.0, 1.5, 2.0]
+      ).filter((l) => l <= remainingBeats);
       const cnBeats = lenCandidates[Math.floor(rng() * lenCandidates.length)] ?? 0.5;
       return tryPlaceExplicitCn(beat, lane, cnBeats, guardMs);
     }
@@ -1291,11 +1293,11 @@ function generateChunkMeasures(
       const cnMeasure = isMixed
         ? Math.floor(measureIdx / (blockSize * activeMixPool.length)) * blockSize + (measureIdx % blockSize)
         : measureIdx;
-      const load = cnLoadAt(config.level, config.cnStyle, cnMeasure);
+      const load = cnLoadAt(config.level, config.cnStyle, cnMeasure, config.cnLength);
       const cnDensity = isMixed
         ? (density * modeDensity('cn', config.level)) / modeDensity('mix', config.level)
         : density;
-      const lengths = cnLengths(config.level);
+      const lengths = cnLengths(config.level, config.cnLength);
       const tapEvery = cnTapStep(config.level);
       const stepMs = 15_000 / bpm;
       const cnGuardMs = Math.max(config.sranGuardMs, stepMs * 1.1);
@@ -1322,8 +1324,13 @@ function generateChunkMeasures(
                 ? 1
                 : s % 4 === 0 && timeMs - releasedMs >= restMs ? load.start : 0;
           if (rng() < chance) {
-            const length =
+            let length =
               lengths[Math.floor(rng() * lengths.length)] - (rng() < load.relay ? RELAY_GAP_BEATS : 0);
+            if (heldBefore.length > 0 && rng() >= load.splitEnd) {
+              // 片方だけ先に離す形を避け、押さえている CN と同時に終える
+              const heldEndMs = Math.max(...heldBefore.map((k) => _state.activeCnEndMs[k]));
+              length = ((heldEndMs - timeMs) * bpm) / 60_000;
+            }
             const room = config.cnMaxHolds - heldBefore.length;
             const wanted = room >= 2 && rng() < load.double ? 2 : 1;
             for (const lane of orderKeys(keys.filter((k) => canPlaceLane(k, timeMs, cnGuardMs)))) {
@@ -1341,8 +1348,12 @@ function generateChunkMeasures(
           timeMs + 1 - releasedMs < CN_EDGE_MS ? load.endTap : 1,
           startsCn && s % 4 === 3 ? load.startTap * 2 : 1
         );
-        if (s % 4 === 0 && (held.length === 0 || rng() < load.holdScratch)) tryPlaceScratch(beat);
-        if (s % tapEvery !== 0 || rng() >= tapChance) {
+        // 1本だけ先に離した所。低いレベルでは、ほかのノーツを重ねない
+        const isSplitEnd = heldBefore.length > 0 && timeMs + 1 - releasedMs < CN_EDGE_MS;
+        const scratchRate = config.scratchRate * (held.length === 0 && !isMixed ? load.freeScratch : 1);
+        if (s % 4 === 0 && (held.length === 0 || rng() < load.holdScratch)) tryPlaceScratch(beat, scratchRate);
+        const rests = held.length === 0 && !isPeak && s % 2 === 1 && rng() < load.freeRest;
+        if (s % tapEvery !== 0 || rests || (isSplitEnd && rng() >= load.splitEnd) || rng() >= tapChance) {
           prevLanes = new Set(starts);
           continue;
         }
