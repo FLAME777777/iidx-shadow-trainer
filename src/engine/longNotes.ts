@@ -1,0 +1,159 @@
+import { createRng } from './prng';
+import type { ChartMode, ChartNote, GeneratorConfig } from './types';
+
+/**
+ * できた譜面に、皿の長押し（BSS・MSS）と HCN を入れる。
+ * 乱数を分けているので、入れない譜面の中身は変わらない。
+ */
+
+/** HCN を選べるのは、このレベルから */
+export const HCN_MIN_LEVEL = 9;
+const MSS_MIN_LEVEL = 7;
+/** 「一部」のときに HCN になる割合 */
+const HCN_SOME = 0.35;
+/** 前後の皿・MSS の折り返しどうしの最小間隔 */
+const SCRATCH_REST_MS = 200;
+const MIN_SPAN_MS = 330;
+/** 片手が皿でふさがる間の、鍵盤の同時押し（押さえている CN を含む） */
+const KEYS_WHILE_HOLDING = 3;
+const BEATS_PER_MEASURE = 4;
+
+export interface LongNoteContext {
+  leadInBeats: number;
+  startMeasure: number;
+  /** この範囲の小節ごとの系統 */
+  modes: readonly Exclude<ChartMode, 'mix'>[];
+  timeAt: (beat: number) => number;
+  /** この範囲より前に、最後に皿を使った時刻 */
+  scratchEndMs: number;
+  nextId: () => number;
+}
+
+export const hcnActive = (config: Pick<GeneratorConfig, 'hcn' | 'level'>): boolean =>
+  config.hcn !== undefined && config.level >= HCN_MIN_LEVEL;
+
+const rngAt = (config: GeneratorConfig, salt: number, value: number) =>
+  createRng((config.seed ^ Math.imul(salt + Math.round(value * 96), 0x9e3779b1)) >>> 0);
+
+export function applyLongNotes(
+  notes: readonly ChartNote[],
+  config: GeneratorConfig,
+  ctx: LongNoteContext
+): ChartNote[] {
+  const toHell = (note: ChartNote): ChartNote =>
+    hcnActive(config) &&
+    (config.hcn === 'all' || rngAt(config, 7919 + note.l * 131, note.t)() < HCN_SOME)
+      ? { ...note, hell: true }
+      : note;
+
+  let next = notes.map((n) => (n.type === 1 ? toHell(n) : { ...n }));
+  if (config.longScratch === 'off') return next;
+
+  // 4小節（低いレベルと皿の譜面は8小節）に1つずつ。連皿では、16小節に1度の皿の休みに置く
+  const every = (mode: string) =>
+    config.rensaraOverlay || (mode === 'scratch' && config.scratchStyle === 'rensara')
+      ? 16
+      : mode === 'cn' && config.level >= 5
+        ? 4
+        : 8;
+  const scratches = new Array<number>(ctx.modes.length).fill(0);
+  for (const n of notes) {
+    const i = Math.floor((n.t - ctx.leadInBeats) / BEATS_PER_MEASURE + 1e-6) - ctx.startMeasure;
+    if (n.l === 0 && i >= 0 && i < scratches.length) scratches[i]++;
+  }
+  let endMs = ctx.scratchEndMs;
+  let nextFrom = 0;
+  ctx.modes.forEach((mode, i) => {
+    if (i < nextFrom) return;
+    if (mode !== 'cn' && mode !== 'scratch' && !config.rensaraOverlay) return;
+    const measure = ctx.startMeasure + i;
+    const size = every(mode);
+    const block = Math.floor(measure / size);
+    const rng = rngAt(config, 104_729, block);
+    const wanted = Math.floor(rng() * size);
+    // 皿のある小節をなるべく崩さず、同じくらいなら狙った小節に近い所を選ぶ
+    const usable = Array.from({ length: size }, (_, k) => block * size + k - ctx.startMeasure).filter(
+      (k) => k >= 0 && k < ctx.modes.length && ctx.modes[k] === mode
+    );
+    const at = block * size + wanted - ctx.startMeasure;
+    const cost = (k: number) => (mode === 'cn' ? 0 : scratches[k] * 16) + Math.abs(k - at);
+    const target = usable.reduce((best, k) => (cost(k) < cost(best) ? k : best), usable[0]);
+    if (target !== i) return;
+
+    const start = ctx.leadInBeats + measure * BEATS_PER_MEASURE;
+    const limit = ctx.leadInBeats + (ctx.startMeasure + ctx.modes.length) * BEATS_PER_MEASURE;
+    const spans = pickSpans(config, rng, (60_000 * 4) / (ctx.timeAt(start + 4) - ctx.timeAt(start)));
+    const beats = [start];
+    for (const span of spans) if (beats.at(-1)! + span <= limit) beats.push(beats.at(-1)! + span);
+    if (beats.length < 2 || ctx.timeAt(start) - endMs < SCRATCH_REST_MS) return;
+
+    const from = ctx.timeAt(start);
+    endMs = ctx.timeAt(beats.at(-1)!);
+    next = next.filter(
+      (n) => n.l !== 0 || n.timeMs < from - SCRATCH_REST_MS || n.timeMs > endMs + SCRATCH_REST_MS
+    );
+    next = leaveOneHand(next, from, endMs);
+    const isMulti = beats.length > 2;
+    for (let k = 0; k + 1 < beats.length; k++) {
+      const note: ChartNote = {
+        id: ctx.nextId(),
+        t: beats[k],
+        timeMs: ctx.timeAt(beats[k]),
+        l: 0,
+        type: 1,
+        end: beats[k + 1],
+        endTimeMs: ctx.timeAt(beats[k + 1]),
+      };
+      next.push(isMulti ? { ...note, mss: k } : toHell(note));
+    }
+    nextFrom = i + Math.ceil((beats.at(-1)! - start) / BEATS_PER_MEASURE);
+  });
+  return next.sort((a, b) => a.timeMs - b.timeMs || a.l - b.l);
+}
+
+/** 1つなら BSS、2つ以上なら MSS の区間の長さ（拍） */
+function pickSpans(config: GeneratorConfig, rng: () => number, bpm: number): number[] {
+  const { level } = config;
+  const pick = (from: readonly number[]) => from[Math.floor(rng() * from.length)];
+  if (level < MSS_MIN_LEVEL || rng() > (level >= 12 ? 0.55 : 0.4)) return [pick([2, 3, 4])];
+  const count = level >= 12 ? pick([2, 3, 4]) : pick([2, 3]);
+  const spans = [1, 1.5, 2].filter((b) => (b * 60_000) / bpm >= MIN_SPAN_MS);
+  return Array.from({ length: count }, () => pick(spans));
+}
+
+/** 皿を回している間は片手なので、CN は1本まで、同時に押す鍵盤は3つまでにする */
+function leaveOneHand(notes: readonly ChartNote[], fromMs: number, toMs: number): ChartNote[] {
+  const out: ChartNote[] = [];
+  let heldUntil = -Infinity;
+  let stepMs = -Infinity;
+  let used = 0;
+  for (const n of [...notes].sort((a, b) => a.timeMs - b.timeMs || b.type - a.type || a.l - b.l)) {
+    const endMs = n.endTimeMs ?? n.timeMs;
+    if (n.l === 0 || n.timeMs > toMs || endMs < fromMs - 1) {
+      out.push(n);
+      continue;
+    }
+    const overlapping = heldUntil > n.timeMs + 1;
+    if (n.timeMs < fromMs - 1) {
+      // 皿の前から押さえている CN。1本だけ残し、ほかは皿の前で離せる普通のノーツにする
+      if (n.type === 0 || !overlapping) out.push(n);
+      else out.push(toTap(n));
+      if (n.type === 1 && !overlapping) heldUntil = endMs;
+      continue;
+    }
+    if (n.timeMs - stepMs > 0.5) {
+      stepMs = n.timeMs;
+      used = overlapping ? 1 : 0;
+    }
+    if (used >= KEYS_WHILE_HOLDING) continue;
+    used++;
+    if (n.type === 1 && overlapping) out.push(toTap(n));
+    else {
+      if (n.type === 1) heldUntil = endMs;
+      out.push(n);
+    }
+  }
+  return out;
+}
+
+const toTap = (n: ChartNote): ChartNote => ({ id: n.id, t: n.t, timeMs: n.timeMs, l: n.l, type: 0 });

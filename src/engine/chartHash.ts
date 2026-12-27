@@ -21,7 +21,9 @@ export function computeChartHash(chart: HashableChart): string {
   const parts: string[] = [`L${chart.leadInBeats}`];
   for (const s of chart.bpmTimeline) parts.push(`B${s.beat},${s.bpm},${s.timeMs}`);
   for (const n of chart.notes) {
-    parts.push(`${n.id},${n.t},${n.timeMs},${n.l},${n.type},${n.end ?? ''},${n.endTimeMs ?? ''}`);
+    // HCN・MSS のない譜面では、これまでと同じ値になる
+    const extra = `${n.hell ? ',H' : ''}${n.mss === undefined ? '' : `,M${n.mss}`}`;
+    parts.push(`${n.id},${n.t},${n.timeMs},${n.l},${n.type},${n.end ?? ''},${n.endTimeMs ?? ''}${extra}`);
   }
   return hash64Hex(parts.join(';'));
 }

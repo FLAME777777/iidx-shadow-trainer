@@ -94,6 +94,7 @@ export class ControllerManager {
   private prevScratchValue: number | null = null;
   private scratchAccum = 0;
   private scratchActiveUntil = 0;
+  private lastScratchMovePerfMs = 0;
   private scratchWasActive = false;
   private prevScratchSign = 0;
   private lastScratchEmitMs = -1e9;
@@ -232,6 +233,7 @@ export class ControllerManager {
         if (Math.abs(diff) > 0.004) {
           scratchDelta = this.mapping.scratchInvert ? -diff : diff;
           this.scratchActiveUntil = nowMs + 95;
+          this.lastScratchMovePerfMs = pollPerfMs;
         }
       }
       this.prevScratchValue = curAxis;
@@ -271,7 +273,8 @@ export class ControllerManager {
           this.lastScratchEmitMs = pollPerfMs;
           actions.onLaneInput?.(0, 'press', pollPerfMs, frameDeltaMs, gp.timestamp);
         } else if (this.scratchWasActive && !scratchActive) {
-          actions.onLaneInput?.(0, 'release', pollPerfMs, frameDeltaMs, gp.timestamp);
+          // 止まったと分かるのは 95ms 後なので、最後に動いた時刻で伝える（BSS の終点がずれないように）
+          actions.onLaneInput?.(0, 'release', this.lastScratchMovePerfMs, frameDeltaMs, gp.timestamp);
         }
         if (curSign !== 0) this.prevScratchSign = curSign;
         if (!scratchActive) this.prevScratchSign = 0;

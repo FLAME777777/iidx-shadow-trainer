@@ -49,8 +49,17 @@ export const DEFAULT_NOTE_COLORS: NoteColors = {
   whiteKey: '#ffffff',
   blueKey: '#30a8ff',
   scratch: '#ff2040',
-  cnBody: '#ffc83c',
   judgeLine: '#ff1828',
+  cnWhite: '#ffffff',
+  cnBlue: '#30a8ff',
+  cnScratch: '#ff2040',
+  cnBody: '#ffc21e',
+  cnBlueLit: '#48c4ff',
+  cnScratchLit: '#ff8a1e',
+  hcnWhite: '#ff6a10',
+  hcnBlue: '#a044ff',
+  hcnScratch: '#f038d0',
+  mss: '#eef2f8',
 };
 
 export const COLOR_PALETTES: Record<Exclude<ColorPalettePreset, 'custom'>, NoteColors> = {
@@ -60,15 +69,33 @@ export const COLOR_PALETTES: Record<Exclude<ColorPalettePreset, 'custom'>, NoteC
     whiteKey: '#f8fafc',
     blueKey: '#0072b2',
     scratch: '#e69f00',
-    cnBody: '#56b4e9',
     judgeLine: '#d55e00',
+    cnWhite: '#f8fafc',
+    cnBlue: '#0072b2',
+    cnScratch: '#e69f00',
+    cnBody: '#f0e442',
+    cnBlueLit: '#56b4e9',
+    cnScratchLit: '#ffd070',
+    hcnWhite: '#d55e00',
+    hcnBlue: '#cc79a7',
+    hcnScratch: '#009e73',
+    mss: '#eef2f8',
   },
   'high-contrast': {
     whiteKey: '#ffffff',
     blueKey: '#00e5ff',
     scratch: '#ff2a55',
-    cnBody: '#ffe600',
     judgeLine: '#ff0040',
+    cnWhite: '#ffffff',
+    cnBlue: '#00e5ff',
+    cnScratch: '#ff2a55',
+    cnBody: '#ffe600',
+    cnBlueLit: '#66f2ff',
+    cnScratchLit: '#ff9100',
+    hcnWhite: '#ff6d00',
+    hcnBlue: '#b14dff',
+    hcnScratch: '#ff4de1',
+    mss: '#ffffff',
   },
 };
 
@@ -350,6 +377,8 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
     scratchRhythm,
     cnStyle,
     cnMaxHolds,
+    ...(obj.hcn === 'some' || obj.hcn === 'all' ? { hcn: obj.hcn } : {}),
+    ...(obj.longScratch === 'off' ? { longScratch: 'off' as const } : {}),
     zureDivision,
     zureRate: Number(clampNum(obj.zureRate, 0.05, 0.5, d.zureRate).toFixed(2)),
     soflanType,
@@ -388,6 +417,22 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
         }
       : {}),
   };
+}
+
+/** 足りない色は既定の色で補う。CN だけの色ができる前の設定では、CN は通常ノーツの色を引き継ぐ */
+function sanitizeColors(raw: Partial<NoteColors>): NoteColors {
+  const base: NoteColors = {
+    ...DEFAULT_NOTE_COLORS,
+    ...(raw.whiteKey ? { cnWhite: raw.whiteKey } : {}),
+    ...(raw.blueKey ? { cnBlue: raw.blueKey } : {}),
+    ...(raw.scratch ? { cnScratch: raw.scratch } : {}),
+  };
+  return Object.fromEntries(
+    (Object.keys(DEFAULT_NOTE_COLORS) as (keyof NoteColors)[]).map((key) => [
+      key,
+      safeHex(raw[key], safeHex(base[key], DEFAULT_NOTE_COLORS[key])),
+    ])
+  ) as unknown as NoteColors;
 }
 
 export function loadPlaySettings(): PlaySettings {
@@ -497,13 +542,7 @@ export function loadPlaySettings(): PlaySettings {
         clampNum(obj.breakReminderMinutes, 0, 120, d.breakReminderMinutes)
       ),
       
-      colors: {
-        whiteKey: safeHex(rawColors.whiteKey, DEFAULT_NOTE_COLORS.whiteKey),
-        blueKey: safeHex(rawColors.blueKey, DEFAULT_NOTE_COLORS.blueKey),
-        scratch: safeHex(rawColors.scratch, DEFAULT_NOTE_COLORS.scratch),
-        cnBody: safeHex(rawColors.cnBody, DEFAULT_NOTE_COLORS.cnBody),
-        judgeLine: safeHex(rawColors.judgeLine, DEFAULT_NOTE_COLORS.judgeLine),
-      },
+      colors: sanitizeColors(rawColors),
     };
   } catch {
     return { ...DEFAULT_PLAY_SETTINGS, colors: { ...DEFAULT_NOTE_COLORS } };

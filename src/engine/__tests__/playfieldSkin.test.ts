@@ -23,7 +23,7 @@ describe('判定文字', () => {
 });
 
 describe('ボムを出すレーン', () => {
-  it('GOOD 以上で取ったレーンだけに残し、最初からやり直すと消える', () => {
+  it('GREAT 以上で取ったレーンだけに残し、最初からやり直すと消える', () => {
     const notes: ChartNote[] = [1, 2, 3].map((l, id) => ({ id, l, t: 4, timeMs: 1000, type: 0 }));
     const judge = new JudgeEngine();
     judge.reset(notes, 'normal');
@@ -57,5 +57,14 @@ describe('保存した配色', () => {
     expect(loadPlaySettings().colors).toEqual(DEFAULT_NOTE_COLORS);
     savePlaySettings({ ...DEFAULT_PLAY_SETTINGS, colorPreset: 'custom', colors: old });
     expect(loadPlaySettings().colors.blueKey).toBe('#3b82f6');
+  });
+
+  it('CN の色とボムができる前の設定では、ボムは標準になり、CN は選んだノーツの色を引き継ぐ', () => {
+    const { bombLevel: _bomb, ...rest } = DEFAULT_PLAY_SETTINGS;
+    const colors = { whiteKey: '#f8fafc', blueKey: '#3b82f6', scratch: '#ef4444', cnBody: '#38bdf8', judgeLine: '#ef4444' };
+    savePlaySettings({ ...rest, colorPreset: 'custom', colors } as unknown as typeof DEFAULT_PLAY_SETTINGS);
+    const loaded = loadPlaySettings();
+    expect(loaded.bombLevel).toBe('strong');
+    expect(loaded.colors).toMatchObject({ cnBlue: '#3b82f6', cnBody: '#38bdf8', cnBlueLit: DEFAULT_NOTE_COLORS.cnBlueLit });
   });
 });

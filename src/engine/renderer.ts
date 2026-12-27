@@ -2,16 +2,19 @@ import { timeMsToBeatAndBpm } from './generator';
 import {
   BOMB_MS,
   LANE_SKIN,
+  LANE_WEIGHTS,
   drawBomb,
   drawCnBody,
   drawHoldGlow,
   drawJudgeLine,
   drawJudgeText,
+  drawMssMark,
   drawNoteCap,
   hexToRgba,
   judgeText,
   judgeTone,
   layoutJudgeText,
+  longNoteColors,
   noteColor,
   noteThickness,
 } from './playfieldSkin';
@@ -120,8 +123,8 @@ export function renderPlayfield(
 
   const laneOrder = is2P ? [1, 2, 3, 4, 5, 6, 7, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
   const laneUnitWeight = (lane: number): number => {
-    if (lane === 0) return 2.0;
-    return lane % 2 === 1 ? 1.22 : 1.0;
+    if (lane === 0) return LANE_WEIGHTS.scratch;
+    return lane % 2 === 1 ? LANE_WEIGHTS.white : LANE_WEIGHTS.blue;
   };
   const totalUnits = laneOrder.reduce((sum, l) => sum + laneUnitWeight(l), 0);
   const unitW = playWidth / totalUnits;
@@ -260,10 +263,11 @@ export function renderPlayfield(
     }
   }
 
-  const noteH = noteThickness(height);
+  const noteH = noteThickness(height, unitW * LANE_WEIGHTS.white);
   drawJudgeLine(ctx, colors.judgeLine, gutterLeft, judgeY, playWidth, noteH);
-  const padX = 1;
-  const holdingLanes = new Set<number>();
+  const padX = 0.5;
+  /** 長押し中のレーンと、その光の色 */
+  const holdingLanes = new Map<number, string>();
 
   for (const note of chart.notes) {
     const endBeat = note.end ?? note.t;
@@ -296,9 +300,11 @@ export function renderPlayfield(
     if (noteAlpha < 1) ctx.globalAlpha = noteAlpha;
 
     if (note.type === 1 && note.end !== undefined) {
-      // CN は鍵盤の色（白鍵＝白 / 黒鍵＝青 / 皿＝赤）で描画。途中離し・始点失敗時は暗色化して残す。
+      // 途中離し・始点失敗のときは、暗くして残す
+      const { base, lit } = longNoteColors(note, kind, colors);
+      const isMulti = note.mss !== undefined;
       const isHolding = Boolean(settings.judgeEnabled && judgeState?.holdingNoteIds.has(note.id));
-      if (isHolding) holdingLanes.add(note.l);
+      if (isHolding) holdingLanes.set(note.l, lit);
       const isFailed = Boolean(settings.judgeEnabled && judgeState?.failedCnIds.has(note.id));
       const yEnd = beatToY(note.end);
       const clampedBottom = isHolding ? judgeY : Math.min(yStart, judgeY);
@@ -316,10 +322,14 @@ export function renderPlayfield(
           : 'rgba(125, 134, 148, 0.46)';
       const failedCapColor = isScratch ? '#5e2c34' : isBlueKey ? '#2d4368' : '#535b68';
 
-      const drawCap = (y: number) => {
-        if (!isFailed) return drawNoteCap(ctx, kind, colors, x, y, w, noteH);
-        ctx.fillStyle = failedCapColor;
-        ctx.fillRect(x, y - noteH, w, noteH);
+      const drawCap = (y: number, marked: boolean) => {
+        if (isFailed) {
+          ctx.fillStyle = failedCapColor;
+          ctx.fillRect(x, y - noteH, w, noteH);
+        } else {
+          drawNoteCap(ctx, isMulti ? 'white' : kind, base, x, y, w, noteH);
+        }
+        if (marked) drawMssMark(ctx, x + w / 2, y, noteH);
       };
 
       if (clampedBottom > clampedTop) {
@@ -330,19 +340,19 @@ export function renderPlayfield(
           ctx.lineWidth = 1.2;
           ctx.strokeRect(x + 3.5, clampedTop, Math.max(2, w - 7), clampedBottom - clampedTop);
         } else {
-          drawCnBody(ctx, noteColor(kind, colors), isHolding ? colors.cnBody : null, x, clampedTop, w, clampedBottom);
+          drawCnBody(ctx, base, isHolding ? lit : null, x, clampedTop, w, clampedBottom);
         }
       }
 
       if (!isHolding && yStart <= judgeY + 4) {
-        drawCap(yStart);
+        drawCap(yStart, isMulti);
       }
       if (yEnd <= judgeY + 4) {
-        drawCap(yEnd);
+        drawCap(yEnd, false);
       }
     } else {
       if (yStart >= -noteH && yStart <= judgeY + 6) {
-        drawNoteCap(ctx, kind, colors, x, yStart, w, noteH);
+        drawNoteCap(ctx, kind, noteColor(kind, colors), x, yStart, w, noteH);
       }
     }
     ctx.restore();
@@ -479,12 +489,11 @@ export function renderPlayfield(
       const rect = laneRects.get(lane)!;
       const hit = judgeState.laneHits[lane];
       if (!visible(lane)) continue;
-      if (holdingLanes.has(lane)) {
-        drawHoldGlow(ctx, settings.bombLevel, colors.cnBody, rect.x + rect.w / 2, bombY, rect.w);
-      }
+      const lit = holdingLanes.get(lane);
+      if (lit) drawHoldGlow(ctx, settings.bombLevel, lit, rect.x + rect.w / 2, bombY, rect.w, nowPerfMs);
       if (!hit) continue;
       const age = Math.max(0, nowPerfMs - hit.atPerfMs) / BOMB_MS;
-      drawBomb(ctx, settings.bombLevel, age, rect.x + rect.w / 2, bombY, rect.w, hit.judge === 'GOOD' ? 0.5 : 1);
+      drawBomb(ctx, settings.bombLevel, age, rect.x + rect.w / 2, bombY, rect.w);
     }
     ctx.restore();
   }

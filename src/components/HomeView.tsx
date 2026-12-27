@@ -3,17 +3,15 @@ import type { ChangeEvent } from 'react';
 import { generateChart } from '../engine/generator';
 import { APP_NAME, SHARE_PREFIX } from '../engine/identity';
 import { ALL_JUDGE_KINDS } from '../engine/mediaStore';
-import { COLOR_PALETTES, decodeShareCode, encodeShareCode } from '../engine/share';
+import { decodeShareCode, encodeShareCode } from '../engine/share';
 import type { DecodedShareResult } from '../engine/share';
 import type {
-  ColorPalettePreset,
   CountermeasureLaunchSpec,
   CoverMediaAsset,
   DifficultyLevel,
   GeneratorConfig,
   JudgeKind,
   JudgeSkinAsset,
-  NoteColors,
   PlaySettings,
   SavedChartItem,
 } from '../engine/types';
@@ -21,6 +19,7 @@ import type { RunHistory } from '../useRunHistory';
 import { analyzeGenerated } from '../engine/traitGenerator';
 import { AnalyticsView } from './AnalyticsView';
 import { TraitTagList } from './ChartTraits';
+import { NoteColorPanel } from './NoteColorPanel';
 
 export type HomeTab = 'hub' | 'analytics' | 'saved' | 'config';
 
@@ -103,22 +102,6 @@ export function HomeView({
     } catch {
       window.prompt('共有コードをコピーしてください:', code);
     }
-  };
-
-  const updateColor = (key: keyof NoteColors, value: string) => {
-    onUpdateSettings((prev) => ({
-      ...prev,
-      colorPreset: 'custom',
-      colors: { ...prev.colors, [key]: value },
-    }));
-  };
-
-  const applyColorPreset = (preset: Exclude<ColorPalettePreset, 'custom'>) => {
-    onUpdateSettings((prev) => ({
-      ...prev,
-      colorPreset: preset,
-      colors: { ...COLOR_PALETTES[preset] },
-    }));
   };
 
   return (
@@ -448,55 +431,13 @@ export function HomeView({
           <div className="panel">
             <div className="panel-header">
               <h2 className="panel-title">ノーツ配色 ＆ 色覚多様性プリセット（自動保存）</h2>
-              <div className="inline-row">
-                <button
-                  className={`pill ${settings.colorPreset === 'default' ? 'active' : ''}`}
-                  style={{ padding: '4px 10px', fontSize: 12 }}
-                  onClick={() => applyColorPreset('default')}
-                >
-                  本家デフォルト
-                </button>
-                <button
-                  className={`pill ${settings.colorPreset === 'colorblind-okabe' ? 'active' : ''}`}
-                  style={{ padding: '4px 10px', fontSize: 12 }}
-                  onClick={() => applyColorPreset('colorblind-okabe')}
-                >
-                  色覚配慮 (Okabe-Ito)
-                </button>
-                <button
-                  className={`pill ${settings.colorPreset === 'high-contrast' ? 'active' : ''}`}
-                  style={{ padding: '4px 10px', fontSize: 12 }}
-                  onClick={() => applyColorPreset('high-contrast')}
-                >
-                  高コントラスト
-                </button>
-              </div>
             </div>
-            <div className="color-grid">
-              {(
-                [
-                  { key: 'whiteKey', label: '白鍵 (1,3,5,7・白CN)' },
-                  { key: 'blueKey', label: '黒鍵 (2,4,6・青CN)' },
-                  { key: 'scratch', label: 'スクラッチ (皿)' },
-                  { key: 'cnBody', label: 'CN を押している間の光' },
-                  { key: 'judgeLine', label: '判定ライン' },
-                ] as { key: keyof NoteColors; label: string }[]
-              ).map((item) => (
-                <label key={item.key} className="color-item">
-                  <span>{item.label}</span>
-                  <div className="inline-row">
-                    <input
-                      type="color"
-                      value={settings.colors[item.key]}
-                      onChange={(e) => updateColor(item.key, e.target.value)}
-                    />
-                    <span className="bind-code">{settings.colors[item.key]}</span>
-                  </div>
-                </label>
-              ))}
-            </div>
+            <NoteColorPanel
+              settings={settings}
+              onChange={(patch) => onUpdateSettings((prev) => ({ ...prev, ...patch }))}
+            />
             <div className="info-hint" style={{ marginTop: 8 }}>
-              ※ チャージノーツ（CN）は本家準拠で各鍵盤の色（白鍵＝白／黒鍵＝青／皿＝赤）に自動連動します。押している間は上の「光」の色になり、途中離し・始点失敗時は暗色化して残ります。
+              ※ 押している間は「光」の色になり、途中で離したり始点を逃したりすると、暗い色で残ります。同じ設定は、トレーニング画面の「2. 判定・表示・詳細」にもあります。
             </div>
           </div>
         </div>
