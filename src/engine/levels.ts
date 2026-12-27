@@ -77,14 +77,14 @@ const S9_TO_SPLUS: LevelSpan = [0, 9];
 const MODE_RANGES: Record<ChartMode, ModeRange> = {
   randa: { bands: S9_TO_SPLUS, density: [8.5, 20], top: 20 },
   stairs: { bands: S9_TO_SPLUS, density: [8.5, 18.5], top: 16.2 },
-  axis: { bands: S9_TO_SPLUS, density: [7.5, 16], top: 13.6 },
+  axis: { bands: S9_TO_SPLUS, density: [6, 15], top: 13.6 },
   chord: { bands: S9_TO_SPLUS, density: [8.5, 18], top: 16.3 },
-  gachi: { bands: [1, 8], density: [13.3, 17.6], top: 17.4 },
+  gachi: { bands: [1, 8], density: [9.8, 15.3], top: 15 },
   sran: { bands: [1, 9], density: [9, 20], top: 17.2 },
   zure: { bands: [1, 8], density: [7.4, 15.4], top: 15.9 },
   cn: { bands: [LOWEST_BAND, 8], density: [4, 15], top: 16 },
   soflan: { bands: [1, 9], density: [8.5, 19], top: 16.4 },
-  scratch: { bands: S9_TO_SPLUS, density: [7.5, 15.5], top: 15 },
+  scratch: { bands: S9_TO_SPLUS, density: [7.2, 12], top: 11 },
   drill: { bands: S9_TO_SPLUS, density: [8.5, 18], top: 17 },
   mix: { bands: S9_TO_SPLUS, density: [8.5, 19], top: 17.2 },
 };

@@ -51,25 +51,25 @@ const STYLES: Record<RensaraStyle, StyleSpec> = {
     label: '体力型',
     desc: '規則的な16分が長く続く。レベルが上がるほど長くなる',
     maxNotes: [8, 60], occupancy: [0.05, 0.4], even: [0.15, 0.15], skip: [0.15, 0.15],
-    fast: [0, 0], shift: [0, 0], keys: 0.95, fastKeys: 0.95, density: [8, 14], bpm: [128, 172],
+    fast: [0, 0], shift: [0, 0], keys: 0.95, fastKeys: 0.95, density: [7.8, 11.6], bpm: [128, 172],
   },
   tricky: {
     label: '技巧型',
     desc: '偶数枚で止まる・1枚抜ける・途中で速くなる',
     maxNotes: [5, 17], occupancy: [0.05, 0.2], even: [0.2, 0.45], skip: [0.2, 0.3],
-    fast: [0, 0.12], shift: [0, 0.25], keys: 0.85, fastKeys: 0.85, density: [7, 14], bpm: [128, 160],
+    fast: [0, 0.12], shift: [0, 0.25], keys: 0.85, fastKeys: 0.85, density: [6.8, 11.6], bpm: [128, 160],
   },
   burst: {
     label: '高速バースト型',
     desc: '24分の短い連皿が続けて来る',
     maxNotes: [4, 17], occupancy: [0.05, 0.24], even: [0.2, 0.35], skip: [0.2, 0.2],
-    fast: [0, 0.6], shift: [0, 0.35], keys: 1, fastKeys: 0.7, density: [7, 14], bpm: [128, 152],
+    fast: [0, 0.6], shift: [0, 0.35], keys: 1, fastKeys: 0.7, density: [6.8, 11.6], bpm: [128, 152],
   },
   combat: {
     label: '実戦型',
     desc: '短めの連皿と、しっかりした鍵盤を同時にさばく',
     maxNotes: [4, 13], occupancy: [0.05, 0.17], even: [0.1, 0.1], skip: [0.15, 0.15],
-    fast: [0, 0], shift: [0, 0], keys: 1.2, fastKeys: 1.2, density: [7.5, 16.5], bpm: [128, 168],
+    fast: [0, 0], shift: [0, 0], keys: 1.2, fastKeys: 1.2, density: [7.3, 13.4], bpm: [128, 168],
   },
 };
 
