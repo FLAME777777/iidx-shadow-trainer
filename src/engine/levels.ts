@@ -43,7 +43,7 @@ function buildMeta(level: DifficultyLevel): DifficultyLevelMeta {
     gachiMaxSimul: level <= 6 ? 3 : 4,
     sranGuardMs: Math.round(atLevel([82, 64], level)),
     relief: level <= 6 ? 'standard' : level <= 12 ? 'hard' : 'none',
-    cnMaxHolds: level <= 3 ? 1 : level <= 11 ? 2 : 3,
+    cnMaxHolds: level <= 4 ? 1 : level <= 13 ? 2 : 3,
   };
 }
 
@@ -55,8 +55,10 @@ export function getLevelMeta(level: DifficultyLevel): DifficultyLevelMeta {
   return DIFFICULTY_LEVELS[Math.max(0, Math.min(15, level - 1))];
 }
 
-/** 参考にした帯。番号は BAND_LABELS の位置 */
+/** 参考にした帯。番号は ☆9 を 0 とする。☆8 以下（負の番号）は CN だけが使う */
+const LOWEST_BAND = -4;
 const BAND_LABELS = [
+  '☆5', '☆6', '☆7', '☆8',
   '☆9', '☆10', '☆11下', '☆11中', '☆11上',
   '☆12 F〜D', '☆12 C〜B', '☆12 B+〜A', '☆12 A+〜S', '☆12 S+',
 ] as const;
@@ -80,7 +82,7 @@ const MODE_RANGES: Record<ChartMode, ModeRange> = {
   gachi: { bands: [1, 8], density: [13.3, 17.6], top: 17.4 },
   sran: { bands: [1, 9], density: [9, 20], top: 17.2 },
   zure: { bands: [1, 8], density: [7.4, 15.4], top: 15.9 },
-  cn: { bands: [1, 9], density: [12, 14.5], top: 13.5 },
+  cn: { bands: [LOWEST_BAND, 8], density: [4, 15], top: 16 },
   soflan: { bands: [1, 9], density: [8.5, 19], top: 16.4 },
   scratch: { bands: S9_TO_SPLUS, density: [7.5, 15.5], top: 15 },
   drill: { bands: S9_TO_SPLUS, density: [8.5, 18], top: 17 },
@@ -101,9 +103,9 @@ export const modeDensity = (mode: ChartMode, level: DifficultyLevel): number => 
   return base + ((top - base) * (level - CONTRAST_FROM)) / (16 - CONTRAST_FROM);
 };
 
-/** そのレベルが参考にした帯の番号（0 = ☆9 〜 9 = ☆12 S+） */
+/** そのレベルが参考にした帯の番号（0 = ☆9 〜 9 = ☆12 S+。負は ☆8 以下） */
 export const levelBandIndex = (mode: ChartMode, level: DifficultyLevel): number =>
   Math.round(atLevel(MODE_RANGES[mode].bands, level));
 
 export const levelBandLabel = (mode: ChartMode, level: DifficultyLevel): string =>
-  BAND_LABELS[levelBandIndex(mode, level)];
+  BAND_LABELS[levelBandIndex(mode, level) - LOWEST_BAND];

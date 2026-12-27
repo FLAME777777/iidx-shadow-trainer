@@ -3,6 +3,7 @@ import { ALL_KEYS, laneDensityScale, usedKeys } from './keyLanes';
 import { atLevel, contrastAt, getLevelMeta, modeDensity } from './levels';
 import type { LevelSpan } from './levels';
 import { createRng } from './prng';
+import { RELAY_GAP_BEATS, cnLengths, cnLoadAt, cnTapStep, startsCnAt } from './cnDesign';
 import { applyLongNotes } from './longNotes';
 import { overlayRensara } from './rensaraOverlay';
 import { PHRASE_MEASURES, buildRensaraMeasure, rensaraPace, runBeats } from './rensaraPhrase';
@@ -113,7 +114,7 @@ export const TRAINING_PRESETS: TrainingPreset[] = [
   {
     id: 'cn-hold-tap',
     name: 'CN拘束＋鍵盤処理',
-    description: '1本・左右分離から3本同時まで段階練習',
+    description: '1本だけの長押しから、押さえながらの打鍵と持ち替えまで段階練習',
     bpm: [140, 175],
     patch: { mode: 'cn', cnStyle: 'hold-and-tap', scratchRate: 0.08 },
   },
@@ -680,6 +681,8 @@ const ENDURANCE_WAVE = [
   1.15, 1.2, 1.1, 1.25, 1.15, 1.25, 1.35, 1.1, 1.15, 1.2, 1.25, 1.15, 1.2, 1.1, 1.25, 1.2, 1.25, 1.35, 1.4, 1.3,
   0.6, 0.6, 0.65, 0.6, 0.65, 0.7, 0.75, 0.8,
 ];
+/** CN の始点・終点のすぐ後とみなす時間 */
+const CN_EDGE_MS = 110;
 /** 山とみなす起伏の高さ */
 const PEAK_WAVE = 1.35;
 
@@ -939,7 +942,6 @@ function generateChunkMeasures(
   let stairsIdx = 0;
   let stairsDir = 1;
   let currentAxisLanes: number[] = [keys[0]];
-  let lastCnLane = keys[0];
 
   /**
    * 連皿の1小節。皿が続く間は、鍵盤を皿と同じ刻みにそろえて減らし、8分の位置に多めに置く。
@@ -1284,164 +1286,98 @@ function generateChunkMeasures(
         }
       }
     } else if (mode === 'cn') {
-      const lv = config.level;
-      const stepBeats = 0.25;
-      const stepSec = (stepBeats * 60) / bpm;
+      // 混合では、CN の番が来た小節だけを数える。ほかの系統の小節が休みになるので、CN はどの小節でも始める
+      const isMixed = config.mode === 'mix' && activeMixPool.length > 1;
+      const cnMeasure = isMixed
+        ? Math.floor(measureIdx / (blockSize * activeMixPool.length)) * blockSize + (measureIdx % blockSize)
+        : measureIdx;
+      const load = cnLoadAt(config.level, config.cnStyle, cnMeasure);
+      const cnDensity = isMixed
+        ? (density * modeDensity('cn', config.level)) / modeDensity('mix', config.level)
+        : density;
+      const lengths = cnLengths(config.level);
+      const tapEvery = cnTapStep(config.level);
+      const stepMs = 15_000 / bpm;
+      const cnGuardMs = Math.max(config.sranGuardMs, stepMs * 1.1);
+      const tapGuardMs = Math.min(config.sranGuardMs, stepMs * 0.9);
+      let lastStartMs = -Infinity;
+      const startsCn = isMixed || startsCnAt(config.level, cnMeasure);
 
-      const fullHolds = lv <= 3 ? 1 : Math.min(config.cnMaxHolds, lv <= 11 ? 2 : 3);
-      // 何本も押さえ続けないように、1小節おきに1本減らす
-      const maxHolds = Math.max(1, fullHolds - (measureIdx % 2));
-      const restGapBeats = lv <= 2 ? 1.0 : lv <= 4 ? 0.5 : lv <= 7 ? 0.25 : 0;
-      const restGapMs = (restGapBeats * 60_000) / bpm;
-      // 4小節ごとに、CN を始めない1小節を置く。実譜面で押さえている時間は、CN の多い譜面でも2〜4割
-      const startsCn = measureIdx % 4 !== 3;
+      for (let s = 0; s < 16; s++) {
+        const beat = measureStartBeat + s * 0.25;
+        const timeMs = beatToTimeMs(bpmTimeline, beat);
+        const heldBefore = getActiveCnLanes(timeMs + 1);
+        const releasedMs = Math.max(..._state.activeCnEndMs.slice(1).filter((t) => t <= timeMs + 1));
+        // 早めに終えた CN の直後は、持ち替えの始点
+        const relayMs = (RELAY_GAP_BEATS * 60_000) / bpm;
+        const isRelay = Math.abs(timeMs - releasedMs - relayMs) < 2;
 
-      const effectiveStyle =
-        lv <= 2
-          ? 'hold-and-tap'
-          : config.cnStyle === 'mixed'
-            ? Math.floor(measureIdx / 2) % 2 === 0
-              ? 'hold-and-tap'
-              : 'complex-swap'
-            : config.cnStyle;
-
-      if (effectiveStyle === 'hold-and-tap') {
-        const refillStepMod = lv <= 3 ? 4 : 2;
-        for (let s = 0; s < 16; s++) {
-          const beat = measureStartBeat + s * stepBeats;
-          const timeMs = beatToTimeMs(bpmTimeline, beat);
-          const cnGuardMs = Math.max(config.sranGuardMs, stepSec * 1000 * 1.1, restGapMs);
-
-          if (startsCn && s % refillStepMod === 0) {
-            let active = countActiveCn(timeMs);
-            if (active < maxHolds) {
-              const pool =
-                lv <= 3
-                  ? [1, 7, 2, 6, 3, 5, 4].filter((k) => keys.includes(k) && canPlaceLane(k, timeMs, cnGuardMs))
-                  : orderKeys(
-                      keys.filter((k) => canPlaceLane(k, timeMs, cnGuardMs)));
-              const candidates = lv <= 3 ? shuffleInPlace(pool.slice(0, 4), rng) : pool;
-              for (const lane of candidates) {
-                if (active >= maxHolds) break;
-                const lengths =
-                  lv <= 4 ? [1.0, 1.5, 2.0] : [1.0, 1.5, 2.0, 2.5];
-                const len = lengths[Math.floor(rng() * lengths.length)];
-                if (tryPlaceExplicitCn(beat, lane, len, cnGuardMs)) {
-                  active++;
-                  lastCnLane = lane;
-                }
-              }
+        const starts: number[] = [];
+        if (startsCn && heldBefore.length < config.cnMaxHolds) {
+          const restMs = (load.restBeats * 60_000) / bpm - 1;
+          const chance =
+            heldBefore.length > 0
+              ? s % 2 === 0 ? load.overlap : 0
+              : isRelay
+                ? 1
+                : s % 4 === 0 && timeMs - releasedMs >= restMs ? load.start : 0;
+          if (rng() < chance) {
+            const length =
+              lengths[Math.floor(rng() * lengths.length)] - (rng() < load.relay ? RELAY_GAP_BEATS : 0);
+            const room = config.cnMaxHolds - heldBefore.length;
+            const wanted = room >= 2 && rng() < load.double ? 2 : 1;
+            for (const lane of orderKeys(keys.filter((k) => canPlaceLane(k, timeMs, cnGuardMs)))) {
+              if (starts.length >= wanted) break;
+              if (tryPlaceExplicitCn(beat, lane, length, cnGuardMs)) starts.push(lane);
             }
           }
-
-          if (lv <= 2 && s % 2 === 1 && rng() > 0.6) continue;
-
-          const activeCnLanes = getActiveCnLanes(timeMs);
-          let freeKeys = keys.filter(
-            (k) => _state.activeCnEndMs[k] <= timeMs && canPlaceLane(k, timeMs, config.sranGuardMs)
-          );
-
-          if (activeCnLanes.length === 1 && (lv <= 2 || (lv === 3 && rng() < 0.7))) {
-            const holdLane = activeCnLanes[0];
-            const separated = freeKeys.filter((k) => (holdLane <= 3 ? k >= 4 : k <= 4));
-            if (separated.length > 0) freeKeys = separated;
-          }
-
-          if (freeKeys.length > 0) {
-            const holdReliefBase =
-              lv <= 3 ? 0.65 : maxHolds === 1 ? 0.78 : maxHolds === 2 ? 0.62 : 0.48;
-            const mult = blendRelief(holdReliefBase);
-            const expected = density * barWave * mult * stepSec;
-            const base = Math.floor(expected);
-            const maxTaps =
-              lv <= 2
-                ? 2
-                : config.reliefLevel === 'none'
-                  ? Math.min(4, freeKeys.length)
-                  : Math.min(freeKeys.length, Math.max(2, 4 - maxHolds));
-            const tapCount = Math.min(maxTaps, base + (rng() < expected - base ? 1 : 0));
-
-            const orderedFree = [
-              ...orderKeys(freeKeys.filter((k) => !prevLanes.has(k))),
-              ...(limited ? orderKeys(freeKeys.filter((k) => prevLanes.has(k))) : []),
-            ];
-            const chosen = new Set<number>();
-            for (const lane of orderedFree) {
-              if (chosen.size >= tapCount) break;
-              if (
-                tryPlaceKeyNote(
-                  beat,
-                  lane,
-                  Math.min(config.sranGuardMs, stepSec * 1000 * 0.9),
-                  false
-                )
-              ) {
-                chosen.add(lane);
-              }
-            }
-            prevLanes = chosen;
-          }
-          if (s % 4 === 0) tryPlaceScratch(beat);
         }
-      } else {
-        const swapMod = lv <= 5 ? 4 : 2;
-        for (let s = 0; s < 16; s++) {
-          const beat = measureStartBeat + s * stepBeats;
-          const timeMs = beatToTimeMs(bpmTimeline, beat);
-          const cnGuardMs = Math.max(config.sranGuardMs, stepSec * 1000 * 0.95, restGapMs);
 
-          const shouldTrySwap =
-            startsCn && (s % swapMod === 0 || (lv >= 12 && rng() < 0.28));
-          if (shouldTrySwap) {
-            let active = countActiveCn(timeMs);
-            const swapTarget = Math.min(3, Math.max(1, maxHolds));
-            if (active < swapTarget) {
-              const available = keys.filter((k) => canPlaceLane(k, timeMs, cnGuardMs));
-              const otherHand = orderKeys(
-                available.filter((k) => (lastCnLane <= 3 ? k >= 4 : k <= 3)));
-              const sameHand = orderKeys(
-                available.filter((k) => (lastCnLane <= 3 ? k <= 3 : k >= 4)));
-              const candidates = [...otherHand, ...sameHand];
-
-              for (const lane of candidates) {
-                if (active >= swapTarget) break;
-                const lengths =
-                  lv <= 5 ? [1.0, 1.5, 2.0] : [0.5, 0.75, 1.0, 1.25];
-                const len = lengths[Math.floor(rng() * lengths.length)];
-                if (tryPlaceExplicitCn(beat, lane, len, cnGuardMs)) {
-                  active++;
-                  lastCnLane = lane;
-                  if (rng() < 0.72) break;
-                }
-              }
-            }
-          }
-
-          const freeKeys = keys.filter(
-            (k) => _state.activeCnEndMs[k] <= timeMs && canPlaceLane(k, timeMs, config.sranGuardMs)
-          );
-          if (freeKeys.length > 0 && !(lv <= 3 && s % 2 === 1)) {
-            const swapTapMult = blendRelief(lv <= 5 ? 0.35 : 0.5);
-            const expected = density * barWave * swapTapMult * stepSec;
-            const maxTaps =
-              config.reliefLevel === 'none' ? Math.min(4, freeKeys.length) : lv <= 5 ? 1 : 2;
-            const tapCount = Math.min(
-              maxTaps,
-              freeKeys.length,
-              Math.floor(expected) + (rng() < expected % 1 ? 1 : 0)
-            );
-            const candidates = orderKeys(freeKeys);
-            const chosen = new Set<number>();
-            for (const lane of candidates) {
-              if (chosen.size >= tapCount) break;
-              if (tryPlaceKeyNote(beat, lane, cnGuardMs, false)) {
-                chosen.add(lane);
-              }
-            }
-            prevLanes = chosen;
-          }
-          if (s % 4 === 0) tryPlaceScratch(beat);
+        const held = [...heldBefore, ...starts];
+        if (starts.length > 0) lastStartMs = timeMs;
+        // 始点・終点のまわりを空けて、読む余裕を作る
+        const tapChance = Math.min(
+          timeMs - lastStartMs < CN_EDGE_MS ? load.startTap : 1,
+          timeMs + 1 - releasedMs < CN_EDGE_MS ? load.endTap : 1,
+          startsCn && s % 4 === 3 ? load.startTap * 2 : 1
+        );
+        if (s % 4 === 0 && (held.length === 0 || rng() < load.holdScratch)) tryPlaceScratch(beat);
+        if (s % tapEvery !== 0 || rng() >= tapChance) {
+          prevLanes = new Set(starts);
+          continue;
         }
+
+        const stepSec = (stepMs * tapEvery) / 1000;
+        const freeKeys = keys.filter((k) => !held.includes(k) && canPlaceLane(k, timeMs, tapGuardMs));
+        let candidates = freeKeys;
+        let count: number;
+        if (held.length > 0) {
+          const chord = rng() < load.holdChord ? 2 : 1;
+          count = rng() < (cnDensity * barWave * load.holdTaps * stepSec) / (1 + load.holdChord) ? chord : 0;
+          if (rng() >= load.tight) {
+            // 押さえている鍵の隣を空け、押さえている鍵の片側だけを叩く
+            const side = freeKeys.filter((k) => held.every((h) => Math.abs(h - k) > 1));
+            const right = side.filter((k) => k > Math.max(...held));
+            const left = side.filter((k) => k < Math.min(...held));
+            candidates = left.length >= right.length ? left : right;
+          }
+        } else {
+          const expected = Math.max(
+            0,
+            cnDensity * barWave * load.freeTaps * stepSec + (tapEvery === 1 ? chordShape(s, chordAmount) : 0)
+          );
+          count = Math.min(randaMaxSimul, Math.floor(expected) + (rng() < expected % 1 ? 1 : 0));
+        }
+
+        const chosen = new Set<number>();
+        for (const lane of [
+          ...orderKeys(candidates.filter((k) => !prevLanes.has(k))),
+          ...(limited ? orderKeys(candidates.filter((k) => prevLanes.has(k))) : []),
+        ]) {
+          if (chosen.size >= count) break;
+          if (tryPlaceKeyNote(beat, lane, tapGuardMs, false)) chosen.add(lane);
+        }
+        prevLanes = new Set([...chosen, ...starts]);
       }
     } else if (mode === 'drill') {
       const isMirroredBar = config.drillMirrorAlternate && Math.floor(measureIdx / 2) % 2 === 1;

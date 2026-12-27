@@ -86,7 +86,8 @@ describe('レベルの範囲', () => {
         );
         return peak(times, 4000) / ((times.length / (times.at(-1)! - times[0])) * 1000);
       });
-      expect(contrast[1], id).toBeGreaterThan(contrast[0]);
+      // CN は、どのレベルも CN のかたまりと CN のない所で濃淡を付けている
+      if (id !== 'cn-hold-tap') expect(contrast[1], id).toBeGreaterThan(contrast[0]);
       expect(contrast[1], id).toBeGreaterThan(1.45);
     }
   });
@@ -209,6 +210,7 @@ describe('レベルの範囲', () => {
 
   it('傾向ごとに、参考にした帯が違う', () => {
     expect([levelBandLabel('randa', 1), levelBandLabel('randa', 16)]).toEqual(['☆9', '☆12 S+']);
+    expect([1, 6, 11, 16].map((lv) => levelBandLabel('cn', lv as DifficultyLevel))).toEqual(['☆5', '☆9', '☆11上', '☆12 A+〜S']);
     expect([levelBandLabel('gachi', 1), levelBandLabel('gachi', 16)]).toEqual(['☆10', '☆12 A+〜S']);
   });
 
