@@ -264,6 +264,8 @@ export interface GeneratorConfig {
   mss?: 'off';
   /** CN の長さの傾向。おまかせなら持たない */
   cnLength?: CnLength;
+  /** 縦連の続き方。無ければ4回まで。long なら8回まで続く縦連も出す */
+  jackRun?: 'long';
   cnStyle: CnStyle;
   cnMaxHolds: 1 | 2 | 3;
   zureDivision: 24 | 32 | 48;

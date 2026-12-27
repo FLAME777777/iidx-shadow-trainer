@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`生成結果の固定 (generator 1.12.0) > 12系統 × 代表レベル × 縦連制御 1`] = `
+exports[`生成結果の固定 (generator 1.13.0) > 12系統 × 代表レベル × 縦連制御 1`] = `
 {
   "axis/Lv1/standard": "6f0378d1cc97a127",
   "axis/Lv1/strict": "6f0378d1cc97a127",
@@ -110,18 +110,18 @@ exports[`生成結果の固定 (generator 1.12.0) > 12系統 × 代表レベル 
   "soflan/Lv5/standard": "65977e963a884059",
   "soflan/Lv5/strict": "65977e963a884059",
   "soflan/Lv5/wild": "923d531b21bb6a13",
-  "sran/Lv1/standard": "f4335e1de84fe3e8",
+  "sran/Lv1/standard": "df22b6f7d519374d",
   "sran/Lv1/strict": "9de25f7d3c20032a",
-  "sran/Lv1/wild": "f4335e1de84fe3e8",
-  "sran/Lv10/standard": "03fcbf0babab64a2",
-  "sran/Lv10/strict": "131824c434a7d4ae",
-  "sran/Lv10/wild": "03fcbf0babab64a2",
-  "sran/Lv16/standard": "f8845a6668ed5423",
-  "sran/Lv16/strict": "5351792e5de63577",
-  "sran/Lv16/wild": "f8845a6668ed5423",
-  "sran/Lv5/standard": "9b69ee4bc9af65aa",
-  "sran/Lv5/strict": "1e91f29c6c494add",
-  "sran/Lv5/wild": "9b69ee4bc9af65aa",
+  "sran/Lv1/wild": "df22b6f7d519374d",
+  "sran/Lv10/standard": "bc79dcea86f57bf4",
+  "sran/Lv10/strict": "ec38e5c167f8f70a",
+  "sran/Lv10/wild": "bc79dcea86f57bf4",
+  "sran/Lv16/standard": "99c23f3675911285",
+  "sran/Lv16/strict": "ec79abd93d741cd5",
+  "sran/Lv16/wild": "99c23f3675911285",
+  "sran/Lv5/standard": "dfd3b82846806d4d",
+  "sran/Lv5/strict": "3f8dc62ba83d966f",
+  "sran/Lv5/wild": "dfd3b82846806d4d",
   "stairs/Lv1/standard": "206405bc60255228",
   "stairs/Lv1/strict": "206405bc60255228",
   "stairs/Lv1/wild": "206405bc60255228",
@@ -149,7 +149,7 @@ exports[`生成結果の固定 (generator 1.12.0) > 12系統 × 代表レベル 
 }
 `;
 
-exports[`生成結果の固定 (generator 1.12.0) > 17プリセットと8種ドリル 1`] = `
+exports[`生成結果の固定 (generator 1.13.0) > 17プリセットと8種ドリル 1`] = `
 {
   "all-mix": "1a2cdb028592e37f",
   "axis-trill": "2d186d4cb3b6ee78",
@@ -172,14 +172,14 @@ exports[`生成結果の固定 (generator 1.12.0) > 17プリセットと8種ド�
   "scratch-complex": "a4756cd29425842e",
   "scratch-rensara-mix": "8357e4954f69e2df",
   "soflan-step": "c7ad0c91b2d80e61",
-  "sran-tateren": "7a46436c9783d986",
+  "sran-tateren": "1aa048510d5b4be4",
   "stairs-24": "285fd118bb87373d",
   "stairs-32": "0dbad44fd66fbed1",
   "zure-48": "451f906b42d06ddc",
 }
 `;
 
-exports[`生成結果の固定 (generator 1.12.0) > 配置10種（無限モードの追記込み） 1`] = `
+exports[`生成結果の固定 (generator 1.13.0) > 配置10種（無限モードの追記込み） 1`] = `
 {
   "all-scratch": "edeaece551a799c7",
   "alt-mirror": "6f698b0e564a95f0",

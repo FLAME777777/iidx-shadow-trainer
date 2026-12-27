@@ -76,7 +76,7 @@ describe('ミスが多い配置', () => {
   });
 
   it('同じ鍵が続く所で1回打ち損ねても、後に連なる BAD は数えない', () => {
-    const chart = generateChart(configForTraits(DEFAULT_GENERATOR_CONFIG, 9, ['jack']).config);
+    const chart = generateChart(configForTraits({ ...DEFAULT_GENERATOR_CONFIG, measures: 64 }, 9, ['jack']).config);
     let omitted = 0;
     const bundle = play(chart, (n, units) => {
       const omit = n.id % 4 === 0 && units.includes('jack');

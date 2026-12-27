@@ -80,7 +80,7 @@ const MODE_RANGES: Record<ChartMode, ModeRange> = {
   axis: { bands: S9_TO_SPLUS, density: [6, 15], top: 13.6 },
   chord: { bands: S9_TO_SPLUS, density: [8.5, 18], top: 16.3 },
   gachi: { bands: [1, 8], density: [9.8, 15.3], top: 15 },
-  sran: { bands: [1, 9], density: [9, 20], top: 17.2 },
+  sran: { bands: [1, 9], density: [9, 17.6], top: 16.2 },
   zure: { bands: [1, 8], density: [7.4, 15.4], top: 15.9 },
   cn: { bands: [LOWEST_BAND, 8], density: [4, 15], top: 16 },
   soflan: { bands: [1, 9], density: [8.5, 19], top: 16.4 },
