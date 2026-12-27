@@ -192,7 +192,7 @@ export const TRAINING_PRESETS: TrainingPreset[] = [
 ];
 
 /** 階段の分割と BPM。1打の間隔がレベルに合うように選ぶ（ms） */
-const STAIRS_GAP: Record<string, LevelSpan> = { 'stairs-24': [100, 55], 'stairs-32': [80, 50] };
+const STAIRS_GAP: Record<string, LevelSpan> = { 'stairs-24': [106, 53], 'stairs-32': [80, 50] };
 
 function stairsPace(presetId: string, level: DifficultyLevel) {
   const gapMs = atLevel(STAIRS_GAP[presetId], level);
@@ -686,6 +686,15 @@ const ENDURANCE_WAVE = [
 const CN_EDGE_MS = 110;
 /** 山とみなす起伏の高さ */
 const PEAK_WAVE = 1.35;
+/** Lv.11 までの乱打の起伏の深さ。打鍵の偶然の偏りが加わるので、ほかの系統より浅くする */
+const RANDA_WAVE_DEPTH = 0.6;
+/** Lv.12 までのズレの譜面の、密度の割合と起伏の深さ。平均を下げて、山は残す */
+const ZURE_EASE: LevelSpan = [0.92, 0.86];
+const ZURE_WAVE_DEPTH = 1.1;
+/** Lv.12 までの階段の、階段を流す拍数（1小節のうち）。残りは8分にする。24分は8分にしたときの減り方が大きいので、長く流す */
+const STAIRS_BEATS = { 16: { regular: 3, valley: 1 }, 24: { regular: 3.25, valley: 1.75 } };
+/** 山の小節で、8分ごとにもう1鍵重ねる割合 */
+const STAIRS_PEAK_BACKING: LevelSpan = [0.3, 0.9];
 
 /** ズレを固める小節での、打鍵ごとにズレを置く確率 */
 const ZURE_LOCAL_RATE = 0.3;
@@ -1083,7 +1092,8 @@ function generateChunkMeasures(
           ? 0.52 + 0.48 * (bpm / chart.referenceBpm)
           : 1.0;
       const soflanRelief = blendRelief(rawSoflanFactor);
-      const effectiveDensity = density * barWave * soflanRelief;
+      const waveDepth = mode === 'randa' && config.level < 12 ? RANDA_WAVE_DEPTH : 1;
+      const effectiveDensity = density * (1 + (barWave - 1) * waveDepth) * soflanRelief;
 
       const slotsPerSec16 = (bpm / 60) * 4;
       const notesPer16th = effectiveDensity / slotsPerSec16;
@@ -1672,10 +1682,13 @@ function generateChunkMeasures(
       const stepBeats = 4 / div;
       const stepSec = (stepBeats * 60) / bpm;
       const isSlopeBar = config.mode === 'mix' && stepSec * 1000 <= SLOPE_GAP_MS + 1;
+      const eased = config.mode === 'stairs' && contrast === 0 && stepSec * 1000 > SLOPE_GAP_MS + 1;
+      const flowBeats = !eased || isPeak ? 4 : STAIRS_BEATS[div < 24 ? 16 : 24][isValley ? 'valley' : 'regular'];
 
       for (let s = 0; s < div; s++) {
         // 谷の小節は、後半を8分にして手を休ませる
-        if (sparse && s >= div / 2 && s % (div / 8) !== 0) continue;
+        if (sparse && !eased && s >= div / 2 && s % (div / 8) !== 0) continue;
+        if (s >= (div / 4) * flowBeats && s % (div / 8) !== 0) continue;
         if (isSlopeBar && s >= (div / 4) * slopeBeats(config.level) && s % (div / 8) !== 0) continue;
         const beat = measureStartBeat + s * stepBeats;
         const timeMs = beatToTimeMs(bpmTimeline, beat);
@@ -1686,8 +1699,10 @@ function generateChunkMeasures(
           1,
           Math.min(maxStairSimul, Math.floor(expected) + (rng() < expected % 1 ? 1 : 0))
         );
-        const backed =
-          div < 32 && s % (div / 4) === 0 && rng() < atLevel(STAIRS_BACKING, config.level) * barWave ? 1 : 0;
+        const thickens = eased && isPeak
+          ? s % (div / 8) === 0 && rng() < atLevel(STAIRS_PEAK_BACKING, config.level)
+          : div < 32 && s % (div / 4) === 0 && rng() < atLevel(STAIRS_BACKING, config.level) * barWave;
+        const backed = thickens ? 1 : 0;
         const count = Math.min(2, applyCnRelief(rawCount, timeMs) + backed);
 
         const offsets = [0, 3, 5];
@@ -1730,6 +1745,10 @@ function generateChunkMeasures(
       const group = Math.floor(measureIdx / 2);
       const isZureBar = Math.floor((group + 1) * duty + 0.5) > Math.floor(group * duty + 0.5);
       const zureRate = isZureBar ? localRate : 0;
+      const zureWave =
+        config.mode === 'zure' && contrast === 0
+          ? atLevel(ZURE_EASE, config.level) * (1 + (barWave - 1) * ZURE_WAVE_DEPTH)
+          : barWave;
 
       const restMs = (lane: number, beat: number) =>
         beatToTimeMs(bpmTimeline, beat) - _state.lastLaneEndMs[lane];
@@ -1740,7 +1759,7 @@ function generateChunkMeasures(
       for (let s = 0; s < 16; s++) {
         const beat = measureStartBeat + s * stepBeats;
         const timeMs = beatToTimeMs(bpmTimeline, beat);
-        const expected = Math.max(0, density * zureScale * barWave * stepSec + chordShape(s, chordAmount));
+        const expected = Math.max(0, density * zureScale * zureWave * stepSec + chordShape(s, chordAmount));
         // ズレのかたまりで増えた分は、続く打鍵で少しずつ返す
         const owed = Math.max(0, expected - zureSurplus * 0.3);
         const base = Math.floor(owed);
