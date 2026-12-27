@@ -155,7 +155,7 @@ export const TRAINING_PRESETS: TrainingPreset[] = [
   {
     id: 'soflan-step',
     name: '段階加速ソフラン',
-    description: '低速から1小節ごとに段階加速するギアチェン練習',
+    description: '基本の速さから低速に落ち、2段で高速へ上がる。16小節でひと回り',
     bpm: [160, 200],
     patch: { mode: 'soflan', soflanType: 'step-up', soflanMinBpm: 100, soflanMaxBpm: 200, scratchRate: 0.08, cnEnabled: false },
   },
@@ -163,7 +163,7 @@ export const TRAINING_PRESETS: TrainingPreset[] = [
     id: 'axis-trill',
     name: '軸・トリル・デニム',
     description: '8分軸押し＋片手乱打＋二重トリル混入',
-    bpm: [160, 200],
+    bpm: [142, 200],
     patch: { mode: 'axis', axisCount: 1, axisDivision: 8, axisTrillRate: 0.25, scratchRate: 0.12, cnEnabled: false },
   },
   {
@@ -658,10 +658,14 @@ export const isEndurance = (config: Pick<GeneratorConfig, 'mode' | 'mixModes' | 
 /** 量をそろえるときの揺らぎ（ノーツ数） */
 const EVEN_KEYS_JITTER = 3;
 
-// 4小節周期の緩急ウェーブ（実譜面のように濃い所と回復する所を作る）
-const MEASURE_WAVE = [0.84, 0.96, 1.04, 1.18];
-// 16小節の起伏。難しい譜面ほど、平均に比べて濃い所がはっきりするので、レベルとともに強める
-const SECTION_WAVE = [0.92, 1.06, 0.82, 1.2];
+/**
+ * Lv.12 までの16小節の起伏。平均は1で、4小節の谷と3小節の山を持つ。
+ * 実譜面は ☆9 でも、4秒の山が平均の1.4倍、8秒の谷が平均の0.75倍ほどある。
+ */
+const BASE_WAVE = [0.95, 1.05, 1.0, 1.1, 0.68, 0.68, 0.72, 0.85, 1.0, 1.05, 1.1, 1.0, 1.4, 1.5, 1.45, 0.55];
+const BASE_WAVE_DEPTH: LevelSpan = [0.9, 1.1];
+/** この高さより低い小節は谷とみなし、1打に1鍵は置く系統でも打鍵を減らす */
+const VALLEY_WAVE = 0.9;
 /**
  * Lv.13 から近づけていく、濃淡の強い起伏。平均は1で、3小節の山（約2割の時間）と平均の65%ほどの谷を持つ。
  * 実譜面の ☆12 S〜S+ は、山が平均の1.4〜2倍。
@@ -691,9 +695,15 @@ const ZURE_RATE: LevelSpan = [0.05, 0.18];
 const ZURE_TURN_CHANCE = 0.16;
 /** 乱打に混ぜる、直前と同じ鍵盤も選べる打鍵の割合。実譜面の乱打の縦連率は、中央値でほぼ0% */
 const MICRO_JACK_CHANCE = 0.03;
-/** 高いレベルの乱打で、拍の頭に和音を寄せる量（16分4つぶん、合計0）と、1打の鍵数の散らばり */
+/** 拍の頭に和音を寄せる量（16分4つぶん、合計0）と、1打の鍵数の散らばり */
 const CHORD_ACCENT = [1.2, -0.5, 0.1, -0.8];
 const CHORD_SPREAD = 2.2;
+/** その強さ。実譜面では ☆10 でも、打鍵の3割ほどが2鍵以上になる。Lv.13 からの乱打は1まで強める */
+const CHORD_AMOUNT: LevelSpan = [0.3, 0.6];
+/** 軸と軸の間を、少なくとも1鍵で埋める確率 */
+const AXIS_BETWEEN_CHANCE = 0.9;
+/** 階段で、拍の頭にもう1鍵を添える確率 */
+const STAIRS_BACKING: LevelSpan = [0.3, 0.6];
 /** 乱打で、2つ前の打鍵の鍵盤も避ける確率。和音が増える高いレベルでは少し上げる。実譜面にもある折り返しは残す */
 const RANDA_REST_CHANCE = 0.5;
 
@@ -707,13 +717,11 @@ function resolveSoflanMeasureBpm(
   const span = Math.max(1, maxB - minB);
 
   if (config.soflanType === 'step-up') {
-    const cycle = 12;
-    const pos = localMeasureIndex % cycle;
-    if (pos < 8) {
-      const ratio = pos / 7;
-      return Math.round((minB + span * ratio) / 5) * 5;
-    }
-    return maxB;
+    // 混合では、番が回ってきた小節だけで低速から上げきる
+    if (config.mode === 'mix') return Math.round((minB + (span * (localMeasureIndex % 4)) / 3) / 5) * 5;
+    const pos = localMeasureIndex % 16;
+    if (pos < 4 || pos >= 12) return config.bpm;
+    return pos < 7 ? minB : pos < 9 ? Math.round((minB + span * 0.5) / 5) * 5 : maxB;
   }
 
   if (config.soflanType === 'rapid-ramp') {
@@ -730,8 +738,15 @@ function resolveSoflanMeasureBpm(
   return Math.floor(localMeasureIndex / half) % 2 === 0 ? minB : maxB;
 }
 
-/** 縦連の系統で、直前の鍵盤を続ける割合 */
-const SRAN_REPEAT_CHANCE = 0.4;
+/** 縦連の系統で、直前の鍵盤を続ける割合。4小節のうち後ろの2小節に固め、前の2小節は軽く混ぜる */
+const SRAN_REPEAT_CHANCE = { zone: 0.5, other: 0.1 };
+/** 同じ鍵盤が16分で続く最大の回数。実譜面の縦連はほとんどが2〜3連 */
+const SRAN_MAX_RUN = 4;
+
+/** 連皿の譜面で、鍵盤の側に付ける起伏の強さ */
+const RENSARA_KEY_WAVE = 0.8;
+/** 皿複合の、皿を置く確率の倍率。実譜面の皿は ☆9 で毎秒1.8枚、☆12 S+ で4.5枚ほど */
+const SCRATCH_AMOUNT: LevelSpan = [0.55, 1.35];
 
 /** 連皿が続く間の、1打の上限 */
 const RENSARA_MAX_KEYS: Record<ReliefLevel, number> = { standard: 1, hard: 2, none: 3 };
@@ -982,6 +997,12 @@ function generateChunkMeasures(
   };
 
   const contrast = contrastAt(config.level);
+  const chordAmount = atLevel(CHORD_AMOUNT, config.level);
+  /** 16分の s 番目に置く鍵数の増減。拍の頭を厚くして、裏を薄くする */
+  const chordShape = (s: number, amount: number) =>
+    amount * (CHORD_ACCENT[s % 4] + (rng() - 0.5) * CHORD_SPREAD);
+  /** 縦連の系統で、鍵盤ごとに今続いている回数 */
+  const jackRun = new Array<number>(8).fill(0);
   const endurance = isEndurance(config);
   const wave = endurance ? ENDURANCE_WAVE : CONTRAST_WAVE;
   /** 混合では、ズレの小節も乱打の小節と同じ密度にそろえる */
@@ -1008,11 +1029,11 @@ function generateChunkMeasures(
   for (let i = 0; i < plan.length; i++) {
     const { mode, bpm, measureIdx } = plan[i];
     const measureStartBeat = leadInBeats + measureIdx * 4;
-    const section = SECTION_WAVE[Math.floor(measureIdx / 4) % SECTION_WAVE.length];
-    const gentle = MEASURE_WAVE[measureIdx % MEASURE_WAVE.length] * atLevel([1, section], config.level);
+    const gentle = 1 + (BASE_WAVE[measureIdx % BASE_WAVE.length] - 1) * atLevel(BASE_WAVE_DEPTH, config.level);
     const barWave =
       gentle + (wave[measureIdx % wave.length] - gentle) * contrast;
-    const isPeak = contrast > 0 && barWave > PEAK_WAVE;
+    const isPeak = barWave > PEAK_WAVE;
+    const isValley = contrast === 0 && barWave < VALLEY_WAVE;
 
     if (i === 0 || plan[i - 1].mode !== mode || measureIdx % 4 === 0) {
       stairsOrder = config.stairsRandomize ? shuffleInPlace([...keys], rng) : [...keys];
@@ -1064,9 +1085,9 @@ function generateChunkMeasures(
         const beat = measureStartBeat + s * stepBeats;
         const timeMs = beatToTimeMs(bpmTimeline, beat);
         const shape =
-          mode === 'randa' && contrast > 0
-            ? contrast * (CHORD_ACCENT[Math.floor(s / (div / 16)) % 4] + (rng() - 0.5) * CHORD_SPREAD)
-            : 0;
+          mode === 'sran'
+            ? 0
+            : chordShape(Math.floor(s / (div / 16)), mode === 'randa' ? Math.max(contrast, chordAmount) : chordAmount);
         const expected = Math.max(0, effectiveDensity * stepSec + randaOwed + shape);
         const base = Math.floor(expected);
         // 1打の同時押しは randaMaxSimul 以下。6〜7個の全押しにしない
@@ -1074,13 +1095,14 @@ function generateChunkMeasures(
         const count = applyCnRelief(rawCount, timeMs);
 
         const chosen = new Set<number>();
-        const allowJackThisStep = mode === 'sran' || rng() < microJackChance;
+        const allowJackThisStep = mode !== 'sran' && rng() < microJackChance;
+        const repeatChance = measureIdx % 4 >= 2 ? SRAN_REPEAT_CHANCE.zone : SRAN_REPEAT_CHANCE.other;
 
         let candidates: number[];
-        if (mode === 'sran' && config.jackMode !== 'strict' && rng() < SRAN_REPEAT_CHANCE) {
+        if (mode === 'sran' && config.jackMode !== 'strict' && rng() < repeatChance) {
           // 直前と同じ鍵盤を続けて、縦連を作る
           candidates = [
-            ...orderKeys(keys.filter((k) => prevLanes.has(k))),
+            ...orderKeys(keys.filter((k) => prevLanes.has(k) && jackRun[k] < SRAN_MAX_RUN)),
             ...orderKeys(keys.filter((k) => !prevLanes.has(k))),
           ];
         } else if (allowJackThisStep) {
@@ -1125,6 +1147,7 @@ function generateChunkMeasures(
           }
         }
         randaOwed = limited ? 0 : Math.min(1.5, count - chosen.size);
+        for (const k of keys) jackRun[k] = chosen.has(k) ? jackRun[k] + 1 : 0;
         prevLanes = chosen;
         if (s % Math.max(1, Math.round(div / 8)) === 0) tryPlaceScratch(beat);
       }
@@ -1214,18 +1237,17 @@ function generateChunkMeasures(
         if (s % 2 === 0) tryPlaceScratch(beat);
       }
     } else if (mode === 'chord') {
-      // 同時押し（認識力・視力検査特化）：中速8分主体・非縦連優先・最大6個（全押し禁止）。高いレベルは4小節目だけ裏の16分も混ぜる
-      const dense = contrast > 0 ? isPeak : measureIdx % 4 === 3;
-      const offbeatChance = dense ? atLevel([0, 0.9], config.level) : 0;
+      // 同時押し（認識力・視力検査特化）：中速8分主体・非縦連優先・最大6個（全押し禁止）。山の小節だけ裏の16分も混ぜる
+      const offbeatChance = isPeak ? atLevel([0.35, 0.9], config.level) : 0;
       // 押す間隔は変えられないので、濃淡は1打の鍵数で付ける
-      const chordWave = 1 + (barWave - 1) * 0.35 * contrast;
+      const chordWave = 1 + (barWave - 1) * 0.35 * Math.max(contrast, 0.6);
       const stepBeats = 0.5;
       const stepSec = (stepBeats * 60) / bpm;
 
       for (let s = 0; s < 8; s++) {
         const beat = measureStartBeat + s * stepBeats;
         const timeMs = beatToTimeMs(bpmTimeline, beat);
-        if (s % 2 === 1 && rng() > 0.82) continue;
+        if (s % 2 === 1 && rng() > 0.82 * (isValley ? barWave * 0.8 : 1)) continue;
 
         const jitter = (rng() - 0.5) * 1.4;
         const rawCount = Math.min(
@@ -1266,9 +1288,13 @@ function generateChunkMeasures(
       const stepBeats = 0.25;
       const stepSec = (stepBeats * 60) / bpm;
 
-      const maxHolds = lv <= 3 ? 1 : Math.min(config.cnMaxHolds, lv <= 11 ? 2 : 3);
+      const fullHolds = lv <= 3 ? 1 : Math.min(config.cnMaxHolds, lv <= 11 ? 2 : 3);
+      // 何本も押さえ続けないように、1小節おきに1本減らす
+      const maxHolds = Math.max(1, fullHolds - (measureIdx % 2));
       const restGapBeats = lv <= 2 ? 1.0 : lv <= 4 ? 0.5 : lv <= 7 ? 0.25 : 0;
       const restGapMs = (restGapBeats * 60_000) / bpm;
+      // 4小節ごとに、CN を始めない1小節を置く。実譜面で押さえている時間は、CN の多い譜面でも2〜4割
+      const startsCn = measureIdx % 4 !== 3;
 
       const effectiveStyle =
         lv <= 2
@@ -1286,7 +1312,7 @@ function generateChunkMeasures(
           const timeMs = beatToTimeMs(bpmTimeline, beat);
           const cnGuardMs = Math.max(config.sranGuardMs, stepSec * 1000 * 1.1, restGapMs);
 
-          if (s % refillStepMod === 0) {
+          if (startsCn && s % refillStepMod === 0) {
             let active = countActiveCn(timeMs);
             if (active < maxHolds) {
               const pool =
@@ -1298,7 +1324,7 @@ function generateChunkMeasures(
               for (const lane of candidates) {
                 if (active >= maxHolds) break;
                 const lengths =
-                  lv <= 2 ? [2.0, 3.0] : lv <= 4 ? [1.5, 2.0, 3.0] : [1.5, 2.0, 2.5, 3.0];
+                  lv <= 4 ? [1.0, 1.5, 2.0] : [1.0, 1.5, 2.0, 2.5];
                 const len = lengths[Math.floor(rng() * lengths.length)];
                 if (tryPlaceExplicitCn(beat, lane, len, cnGuardMs)) {
                   active++;
@@ -1308,7 +1334,7 @@ function generateChunkMeasures(
             }
           }
 
-          if (lv <= 2 && s % 2 === 1 && rng() > 0.2) continue;
+          if (lv <= 2 && s % 2 === 1 && rng() > 0.6) continue;
 
           const activeCnLanes = getActiveCnLanes(timeMs);
           let freeKeys = keys.filter(
@@ -1329,17 +1355,15 @@ function generateChunkMeasures(
             const base = Math.floor(expected);
             const maxTaps =
               lv <= 2
-                ? 1
+                ? 2
                 : config.reliefLevel === 'none'
                   ? Math.min(4, freeKeys.length)
-                  : Math.min(freeKeys.length, Math.max(1, 4 - maxHolds));
+                  : Math.min(freeKeys.length, Math.max(2, 4 - maxHolds));
             const tapCount = Math.min(maxTaps, base + (rng() < expected - base ? 1 : 0));
 
             const orderedFree = [
-              ...orderKeys(
-                freeKeys.filter((k) => !prevLanes.has(k))),
-              ...orderKeys(
-                freeKeys.filter((k) => prevLanes.has(k))),
+              ...orderKeys(freeKeys.filter((k) => !prevLanes.has(k))),
+              ...(limited ? orderKeys(freeKeys.filter((k) => prevLanes.has(k))) : []),
             ];
             const chosen = new Set<number>();
             for (const lane of orderedFree) {
@@ -1367,7 +1391,7 @@ function generateChunkMeasures(
           const cnGuardMs = Math.max(config.sranGuardMs, stepSec * 1000 * 0.95, restGapMs);
 
           const shouldTrySwap =
-            s % swapMod === 0 || (lv >= 12 && rng() < 0.28);
+            startsCn && (s % swapMod === 0 || (lv >= 12 && rng() < 0.28));
           if (shouldTrySwap) {
             let active = countActiveCn(timeMs);
             const swapTarget = Math.min(3, Math.max(1, maxHolds));
@@ -1562,8 +1586,8 @@ function generateChunkMeasures(
         }
       }
     } else if (mode === 'scratch' && config.scratchStyle === 'rensara') {
-      // 起伏は連皿のまとまりが受け持つので、鍵盤の側では付けない
-      placeRensaraMeasure(measureIdx, bpm, density);
+      // 主な起伏は連皿のまとまりが受け持つので、鍵盤の側は控えめにする
+      placeRensaraMeasure(measureIdx, bpm, density * (1 + (barWave - 1) * RENSARA_KEY_WAVE));
     } else if (mode === 'scratch') {
       const scratchBeatSet: number[] = [];
       const subDiv =
@@ -1576,6 +1600,7 @@ function generateChunkMeasures(
               : 16;
       const stepB = 4 / subDiv;
       let burstRemain = 0;
+      const scratchAmount = atLevel(SCRATCH_AMOUNT, config.level);
 
       for (let s = 0; s < subDiv; s++) {
         const beat = measureStartBeat + s * stepB;
@@ -1583,10 +1608,10 @@ function generateChunkMeasures(
           if (tryPlaceScratch(beat, 1.0, 30)) scratchBeatSet.push(beat);
           burstRemain--;
         } else if (s % 2 === 0) {
-          const prob = s % 4 === 2 ? 0.62 : 0.4;
+          const prob = (s % 4 === 2 ? 0.62 : 0.4) * scratchAmount;
           if (tryPlaceScratch(beat, isPeak ? prob * 1.4 : prob, 38)) {
             scratchBeatSet.push(beat);
-            if (rng() < (isPeak ? 0.5 : 0.28)) burstRemain = rng() < 0.65 ? 1 : 2;
+            if (rng() < (isPeak ? 0.6 : 0.33) * scratchAmount) burstRemain = rng() < 0.65 ? 1 : 2;
           }
         }
       }
@@ -1605,7 +1630,7 @@ function generateChunkMeasures(
 
         const scratchRelief = blendRelief(nearbyScratches >= 1 ? 0.68 : 0.94);
 
-        const expected = density * barWave * scratchRelief * keyStepSec;
+        const expected = Math.max(0, density * barWave * scratchRelief * keyStepSec + chordShape(s, chordAmount));
         const base = Math.floor(expected);
         const maxKeys =
           config.reliefLevel === 'none'
@@ -1640,6 +1665,7 @@ function generateChunkMeasures(
             ? 16
             : 24
           : config.stairsDivision;
+      const sparse = isValley;
       if (contrast > 0 && div === 24) {
         // 階段は1打に1鍵は置くので、濃淡は打鍵の速さで付ける
         const perMeasure = (density * barWave * 240) / bpm;
@@ -1649,6 +1675,8 @@ function generateChunkMeasures(
       const stepSec = (stepBeats * 60) / bpm;
 
       for (let s = 0; s < div; s++) {
+        // 谷の小節は、後半を8分にして手を休ませる
+        if (sparse && s >= div / 2 && s % (div / 8) !== 0) continue;
         const beat = measureStartBeat + s * stepBeats;
         const timeMs = beatToTimeMs(bpmTimeline, beat);
         const expected = density * barWave * stepSec;
@@ -1658,7 +1686,9 @@ function generateChunkMeasures(
           1,
           Math.min(maxStairSimul, Math.floor(expected) + (rng() < expected % 1 ? 1 : 0))
         );
-        const count = applyCnRelief(rawCount, timeMs);
+        const backed =
+          div < 32 && s % (div / 4) === 0 && rng() < atLevel(STAIRS_BACKING, config.level) * barWave ? 1 : 0;
+        const count = Math.min(2, applyCnRelief(rawCount, timeMs) + backed);
 
         const offsets = [0, 3, 5];
         const lanes = new Set(
@@ -1710,7 +1740,7 @@ function generateChunkMeasures(
       for (let s = 0; s < 16; s++) {
         const beat = measureStartBeat + s * stepBeats;
         const timeMs = beatToTimeMs(bpmTimeline, beat);
-        const expected = density * zureScale * barWave * stepSec;
+        const expected = Math.max(0, density * zureScale * barWave * stepSec + chordShape(s, chordAmount));
         // ズレのかたまりで増えた分は、続く打鍵で少しずつ返す
         const owed = Math.max(0, expected - zureSurplus * 0.3);
         const base = Math.floor(owed);
@@ -1766,14 +1796,16 @@ function generateChunkMeasures(
           ? blues
           : shuffleInPlace(keys.filter((k) => !groupA.includes(k)), rng).slice(0, 2);
 
+        // 1打の鍵数は小節ごとに決める。打鍵ごとに変えると、トリルとして続かなくなる
+        const perStep = density * barWave * stepSec;
+        const amount = Math.floor(perStep) + (rng() < perStep % 1 ? 1 : 0);
         for (let s = 0; s < 16; s++) {
           const beat = measureStartBeat + s * stepBeats;
           const timeMs = beatToTimeMs(bpmTimeline, beat);
           const group = s % 2 === 0 ? groupA : groupB;
-          const expected = density * barWave * stepSec;
-          const amount =
-            contrast > 0 ? Math.floor(expected) + (rng() < expected % 1 ? 1 : 0) : Math.round(expected);
-          const rawMax = Math.max(1, Math.min(group.length, amount));
+          if (isValley && s % 8 >= 4 && s % 2 === 1) continue;
+          const accent = s % 4 === 0 && (isPeak || rng() < chordAmount * barWave) ? 1 : 0;
+          const rawMax = Math.max(1, Math.min(group.length, amount + accent));
           const maxN = applyCnRelief(rawMax, timeMs);
           for (let g = 0; g < Math.min(maxN, group.length); g++) {
             tryPlaceKeyNote(beat, group[g], config.sranGuardMs, false);
@@ -1796,13 +1828,16 @@ function generateChunkMeasures(
             }
           }
 
-          const expected = density * barWave * stepSec;
+          const expected = Math.max(0, density * barWave * stepSec + chordShape(s, chordAmount));
+          // 軸と軸の間に打鍵がないと、軸として押す形にならない
+          const between = s % axisStepMod !== 0 && barWave >= VALLEY_WAVE && rng() < AXIS_BETWEEN_CHANCE ? 1 : 0;
           const rawTotal = Math.min(
             randaMaxSimul,
-            Math.floor(expected) + (rng() < expected % 1 ? 1 : 0)
+            Math.max(between, Math.floor(expected) + (rng() < expected % 1 ? 1 : 0))
           );
           const targetTotal = applyCnRelief(rawTotal, timeMs);
-          const candidates = orderKeys(freeKeys);
+          const rested = freeKeys.filter((k) => !prevLanes.has(k));
+          const candidates = orderKeys(rested.length > 0 ? rested : freeKeys);
           for (const lane of candidates) {
             if (chosen.size >= targetTotal) break;
             if (tryPlaceKeyNote(beat, lane, config.sranGuardMs)) {

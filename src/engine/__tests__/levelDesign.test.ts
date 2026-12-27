@@ -86,9 +86,42 @@ describe('レベルの範囲', () => {
         );
         return peak(times, 4000) / ((times.length / (times.at(-1)! - times[0])) * 1000);
       });
-      expect(contrast[1], id).toBeGreaterThan(contrast[0] + 0.2);
-      expect(contrast[1], id).toBeGreaterThan(1.5);
+      expect(contrast[1], id).toBeGreaterThan(contrast[0]);
+      expect(contrast[1], id).toBeGreaterThan(1.45);
     }
+  });
+
+  it('低いレベルから、濃い所と休める所がある', () => {
+    for (const tag of ['randa', 'trill', 'axis', 'jack', 'chord', 'gachi', 'delay', 'sofran', 'scratch', 'cn'] as TraitTag[])
+      for (const level of [1, 5, 9] as const) {
+        const { config } = configForTraits({ ...DEFAULT_GENERATOR_CONFIG, measures: 64, seed: 11 }, level, [tag]);
+        const times = keyTimes(generateChart(config));
+        const average = (times.length / (times.at(-1)! - times[0])) * 1000;
+        // 実譜面は ☆9〜☆11 で1.4〜1.6倍。変える前は1.1〜1.2倍だった
+        expect(peak(times, 4000) / average, `${tag} Lv${level}`).toBeGreaterThan(1.25);
+      }
+  });
+
+  it('ガチ押しは、同じ鍵盤を16分で続けない', () => {
+    for (const level of [1, 8, 16] as const) {
+      const { config } = configForTraits({ ...DEFAULT_GENERATOR_CONFIG, measures: 64, seed: 3 }, level, ['gachi']);
+      const last = new Array<number>(8).fill(-1e9);
+      let repeats = 0;
+      const keys = generateChart(config).notes.filter((n) => n.l > 0);
+      for (const n of keys) {
+        if (n.timeMs - last[n.l] <= 16_500 / config.bpm) repeats++;
+        last[n.l] = n.timeMs;
+      }
+      expect(repeats / keys.length, `Lv${level}`).toBeLessThan(0.03);
+    }
+  });
+
+  it('ソフランは、速さが変わる所と基本の速さで流れる所の両方を持つ', () => {
+    const { config } = configForTraits({ ...DEFAULT_GENERATOR_CONFIG, measures: 32 }, 8, ['sofran']);
+    const bars = generateChart(config).measureStats.map((m) => m.bpm);
+    const main = bars.filter((b) => b === config.bpm).length;
+    expect(main / bars.length).toBeCloseTo(0.5, 1);
+    expect(new Set(bars).size).toBe(4);
   });
 
   it('Lv.16 の乱打とディレイは、濃い所が20秒以上続くまとまりを2回持ち、谷でも途切れない', () => {

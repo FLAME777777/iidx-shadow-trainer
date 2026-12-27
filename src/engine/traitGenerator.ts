@@ -56,6 +56,8 @@ const RECIPES: Record<TraitTag, Recipe> = {
   gachi: {
     presetId: 'gachi-16th-st',
     mode: 'gachi',
+    // 実譜面のガチ押しに、16分の縦連はほとんど含まれない
+    patch: { gachiSran: false },
     // ガチ押しは BPM110〜140 の16分。それより速いと乱打の側になる
     variants: [
       {},
@@ -149,6 +151,8 @@ function slopeVariants(config: GeneratorConfig): Partial<GeneratorConfig>[] {
   const fitting = pure.filter((v) => v.stepsPerSecond <= density * scale).map((v) => v.config);
   const mixed: Partial<GeneratorConfig> = {
     ...slopeStairs(bpm)[1],
+    // 坂の小節は打鍵の速さで濃くなるので、低いレベルほど全体の目標を下げる
+    density: density * atLevel([0.75, 1], config.level),
     mode: 'mix',
     mixModes: ['stairs', 'randa'],
     mixBlockMeasures: 4,
