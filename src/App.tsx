@@ -2626,7 +2626,7 @@ export default function App() {
                         ))}
                       </div>
                       <div className="info-hint">
-                        Lv.1〜3 は1本、Lv.4〜11 は2本、Lv.12 以上は3本まで同時に押さえます。
+                        Lv.1〜4 は1本、Lv.5〜13 は2本、Lv.14 以上は3本まで同時に押さえます。
                       </div>
                     </div>
                   )}

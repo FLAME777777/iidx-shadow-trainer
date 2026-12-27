@@ -59,6 +59,7 @@ export type ScratchStyle = 'complex' | 'rensara';
 /** 連皿の型。体力型・技巧型・高速バースト型・実戦型 */
 export type RensaraStyle = 'stamina' | 'tricky' | 'burst' | 'combat';
 export type ScratchRhythmMode = '16' | '12' | '24' | 'musical-mix';
+export type CnLength = 'long' | 'short';
 export type CnStyle = 'hold-and-tap' | 'complex-swap' | 'mixed';
 export type StairsDivision = 12 | 16 | 24 | 32 | 'mix';
 export type GachiDivision = 'auto' | 8 | 12 | 16;
@@ -261,6 +262,8 @@ export interface GeneratorConfig {
   /** 皿の長押しを入れないとき */
   bss?: 'off';
   mss?: 'off';
+  /** CN の長さの傾向。おまかせなら持たない */
+  cnLength?: CnLength;
   cnStyle: CnStyle;
   cnMaxHolds: 1 | 2 | 3;
   zureDivision: 24 | 32 | 48;

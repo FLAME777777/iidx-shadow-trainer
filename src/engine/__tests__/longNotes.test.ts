@@ -30,9 +30,9 @@ describe('BSS・MSS・HCN の生成', () => {
     expect(multi.some((n) => n.mss === undefined)).toBe(true);
   });
 
-  it('32小節あれば、低いレベルでも BSS と MSS の両方が出る', () => {
+  it('32小節あれば BSS と MSS の両方が出る。CN の譜面は Lv.11 から', () => {
     for (const tags of [['cn'], ['scratch'], ['rensara']] as TraitTag[][])
-      for (const level of LEVELS)
+      for (const level of LEVELS.filter((lv) => tags[0] !== 'cn' || lv >= 11))
         for (const seed of [1, 2, 3, 4]) {
           const counts = countLongNotes(generateChart(make(tags, level, { seed, measures: 32 }).config).notes);
           expect(counts.bss, `${tags} Lv${level} seed${seed} BSS`).toBeGreaterThan(0);
