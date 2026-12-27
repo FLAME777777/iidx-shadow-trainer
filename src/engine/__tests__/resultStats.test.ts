@@ -43,6 +43,7 @@ describe('resultStats.ts (Sync Stats / Histogram / Chord Drop / Clear Lamp)', ()
       tap(1, 1000, 1), tap(2, 1000, 3), tap(3, 1000, 7),
       tap(4, 1500, 1), tap(5, 1500, 3), tap(6, 1500, 7),
       tap(7, 2000, 1), tap(8, 2000, 3), tap(9, 2000, 7),
+      tap(10, 3000, 5),
     ];
     engine.reset(notes, 'hard');
 
@@ -53,7 +54,7 @@ describe('resultStats.ts (Sync Stats / Histogram / Chord Drop / Clear Lamp)', ()
     }
     engine.update(2500, 2500);
 
-    // 5鍵に空POORを2回発生させる
+    // 5鍵のノーツの少し前に、空POORを2回発生させる
     engine.handleInput(5, 'press', 2600, 2600);
     engine.handleInput(5, 'press', 2700, 2700);
 
