@@ -487,29 +487,31 @@ export default function App() {
     };
   }, []);
 
-  // 判定文字やボムを、プレイ前の手の空いた時間に一度描いておく
+  const usesJudgeImage = settings.judgeStyle === 'custom-image';
+  // 判定文字やボムを、プレイ前の手の空いた時間に一度描いておく。ホームにいるうちから始める
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (view !== 'play' || !canvas) return;
-    let timer = window.setTimeout(() => {
-      const rect = canvas.getBoundingClientRect();
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
       const steps = createWarmUpSteps(
-        rect.width,
-        rect.height,
+        settingsRef.current.laneWidth,
+        window.innerHeight,
         window.devicePixelRatio || 1,
-        chartRef.current,
-        settingsRef.current,
+        // ボムを切っていても、入れた直後のプレイに備えて描いておく
+        { ...settingsRef.current, bombLevel: 'strong' },
         judgeSkins
       );
-      const next = () => {
-        if (audioRef.current?.isPlaying() && audioRef.current.getCountdownMs() <= 0) return;
-        steps.shift()?.();
-        if (steps.length > 0) timer = window.setTimeout(next, 0);
-      };
-      next();
+      for (const step of steps) {
+        const engine = audioRef.current;
+        if (cancelled || (engine?.isPlaying() && engine.getCountdownMs() <= 0)) return;
+        await step();
+      }
     }, 60);
-    return () => window.clearTimeout(timer);
-  }, [view, judgeSkins, settings.judgeStyle, settings.laneWidth, settings.side, settings.colors, settings.bombLevel]);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // 色や幅が変わっても GPU のプログラムは同じなので、描き方の種類が変わるときだけやり直す
+  }, [judgeSkins, usesJudgeImage]);
 
   useEffect(() => {
     if (!isPlaying || view !== 'play') return;
