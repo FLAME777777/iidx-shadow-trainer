@@ -98,13 +98,20 @@ describe('PlaySession と再生', () => {
   });
 
   it('空打ちの扱いが変わる前の記録は、当時の扱いで再生する', () => {
-    const chart = generateChart(cfg({}));
-    const { record, chart: stored, inputs } = play(chart, 'normal', 60);
-    const old = { ...record, versions: { ...record.versions, judge: '1.1.0' } };
-    const emptyPoors = (r: typeof record) =>
-      buildDigest(replayRun({ record: r, chart: stored, inputs })).counts.emptyPoor;
-    expect(emptyPoors(record)).toBe(record.digest.counts.emptyPoor);
-    expect(emptyPoors(old)).toBeGreaterThan(emptyPoors(record));
+    let now = 0;
+    let before = 0;
+    // 1譜面では差が出ないこともあるので、何通りかの合計で比べる
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const { record, chart: stored, inputs } = play(generateChart(cfg({ seed })), 'normal', 60);
+      const old = { ...record, versions: { ...record.versions, judge: '1.1.0' } };
+      const emptyPoors = (r: typeof record) =>
+        buildDigest(replayRun({ record: r, chart: stored, inputs })).counts.emptyPoor;
+      expect(emptyPoors(record)).toBe(record.digest.counts.emptyPoor);
+      expect(emptyPoors(old)).toBeGreaterThanOrEqual(emptyPoors(record));
+      now += emptyPoors(record);
+      before += emptyPoors(old);
+    }
+    expect(before).toBeGreaterThan(now);
   });
 
   it('一時停止・倍率変更・ゲージ変更・判定OFF・無限モードの追記を挟んでも再生が一致する', () => {
