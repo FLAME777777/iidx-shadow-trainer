@@ -9,8 +9,8 @@ export const LANE_SKIN = {
   outside: '#050508',
   white: '#0c0d12',
   blue: '#08090d',
-  scratch: '#12080b',
-  scratchDim: '#0a080a',
+  scratch: '#08080c',
+  scratchDim: '#060608',
   separator: '#30343c',
   edge: '#4a505a',
   measure: '#4a505a',
@@ -44,10 +44,11 @@ export const noteColor = (kind: NoteKind, colors: NoteColors): string =>
 export function longNoteColors(
   note: Pick<ChartNote, 'hell' | 'mss'>,
   kind: NoteKind,
-  colors: NoteColors
+  colors: NoteColors,
+  hcnLikeCn = false
 ): { base: string; lit: string } {
   if (note.mss !== undefined) return { base: colors.mss, lit: colors.cnScratchLit };
-  if (note.hell) {
+  if (note.hell && !hcnLikeCn) {
     const hell = pick(kind, colors.hcnWhite, colors.hcnBlue, colors.hcnScratch);
     return { base: hell, lit: hell };
   }
@@ -115,6 +116,9 @@ export function drawMssMark(ctx: CanvasRenderingContext2D, cx: number, y: number
   ctx.restore();
 }
 
+/** 回していない間の、皿の帯の地の色。縁だけに色を付け、帯そのものは暗く保つ */
+const SCRATCH_BODY = 'rgba(44, 40, 46, 0.72)';
+
 /** CN の帯。押している間は帯全体を glow の色で光らせる */
 export function drawCnBody(
   ctx: CanvasRenderingContext2D,
@@ -123,18 +127,24 @@ export function drawCnBody(
   x: number,
   top: number,
   w: number,
-  bottom: number
+  bottom: number,
+  isScratch = false
 ): void {
   const inset = Math.max(2, w * 0.07);
   const bx = x + inset;
   const bw = Math.max(2, w - inset * 2);
   const h = bottom - top;
   if (glow === null) {
-    ctx.fillStyle = hexToRgba(color, 0.3);
+    ctx.fillStyle = isScratch ? SCRATCH_BODY : hexToRgba(color, 0.3);
     ctx.fillRect(bx, top, bw, h);
-    ctx.fillStyle = hexToRgba(color, 0.8);
-    ctx.fillRect(bx, top, 1.5, h);
-    ctx.fillRect(bx + bw - 1.5, top, 1.5, h);
+    if (isScratch) {
+      ctx.fillStyle = hexToRgba(color, 0.1);
+      ctx.fillRect(bx, top, bw, h);
+    }
+    const edge = isScratch ? 2.5 : 1.5;
+    ctx.fillStyle = hexToRgba(color, isScratch ? 0.9 : 0.8);
+    ctx.fillRect(bx, top, edge, h);
+    ctx.fillRect(bx + bw - edge, top, edge, h);
     return;
   }
   ctx.fillStyle = hexToRgba(glow, 0.3);

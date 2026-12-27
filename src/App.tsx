@@ -2196,7 +2196,7 @@ export default function App() {
                   [genConfig.mode, ...(genConfig.mode === 'mix' ? genConfig.mixModes : [])].some(
                     (m) => m === 'cn' || m === 'scratch'
                   )) && (
-                  <LongNotePicker config={genConfig} onChange={setGenConfig} />
+                  <LongNotePicker config={genConfig} notes={chart.notes} onChange={setGenConfig} />
                 )}
 
                 <div className="info-hint" style={{ marginBottom: 6, color: '#cbd5e1' }}>

@@ -48,8 +48,8 @@ export function NoteColorPanel({
   settings,
   onChange,
 }: {
-  settings: Pick<PlaySettings, 'colors' | 'colorPreset'>;
-  onChange: (patch: Pick<PlaySettings, 'colors' | 'colorPreset'>) => void;
+  settings: Pick<PlaySettings, 'colors' | 'colorPreset' | 'hcnLikeCn'>;
+  onChange: (patch: Partial<Pick<PlaySettings, 'colors' | 'colorPreset' | 'hcnLikeCn'>>) => void;
 }) {
   return (
     <>
@@ -70,6 +70,20 @@ export function NoteColorPanel({
           <div className="panel-sub" style={{ marginBottom: 4 }}>
             {group.title}
           </div>
+          {group.items[0][0] === 'hcnWhite' && (
+            <div className="inline-row" style={{ marginBottom: 6 }}>
+              {[false, true].map((like) => (
+                <button
+                  key={String(like)}
+                  className={`pill ${settings.hcnLikeCn === like ? 'active' : ''}`}
+                  style={{ padding: '4px 10px', fontSize: 12 }}
+                  onClick={() => onChange({ hcnLikeCn: like })}
+                >
+                  {like ? 'CN と同じ色にする' : 'HCN 専用の色'}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="color-grid">
             {group.items.map(([key, label]) => (
               <label key={key} className="color-item">

@@ -6,9 +6,6 @@ import type { ChartMode, ChartNote, GeneratorConfig } from './types';
  * 乱数を分けているので、入れない譜面の中身は変わらない。
  */
 
-/** HCN を選べるのは、このレベルから */
-export const HCN_MIN_LEVEL = 9;
-const MSS_MIN_LEVEL = 7;
 /** 「一部」のときに HCN になる割合 */
 const HCN_SOME = 0.35;
 /** 前後の皿・MSS の折り返しどうしの最小間隔 */
@@ -29,8 +26,17 @@ export interface LongNoteContext {
   nextId: () => number;
 }
 
-export const hcnActive = (config: Pick<GeneratorConfig, 'hcn' | 'level'>): boolean =>
-  config.hcn !== undefined && config.level >= HCN_MIN_LEVEL;
+/** 譜面に入っている長押しの数。MSS は区間ではなく1つながりで数える */
+export function countLongNotes(notes: readonly ChartNote[]): Record<'cn' | 'hcn' | 'bss' | 'mss', number> {
+  const counts = { cn: 0, hcn: 0, bss: 0, mss: 0 };
+  for (const n of notes) {
+    if (n.type !== 1 || (n.mss ?? 0) > 0) continue;
+    if (n.mss === 0) counts.mss++;
+    else if (n.l === 0) counts.bss++;
+    else counts[n.hell ? 'hcn' : 'cn']++;
+  }
+  return counts;
+}
 
 const rngAt = (config: GeneratorConfig, salt: number, value: number) =>
   createRng((config.seed ^ Math.imul(salt + Math.round(value * 96), 0x9e3779b1)) >>> 0);
@@ -41,13 +47,15 @@ export function applyLongNotes(
   ctx: LongNoteContext
 ): ChartNote[] {
   const toHell = (note: ChartNote): ChartNote =>
-    hcnActive(config) &&
+    config.hcn !== undefined &&
     (config.hcn === 'all' || rngAt(config, 7919 + note.l * 131, note.t)() < HCN_SOME)
       ? { ...note, hell: true }
       : note;
 
   let next = notes.map((n) => (n.type === 1 ? toHell(n) : { ...n }));
-  if (config.longScratch === 'off') return next;
+  if (config.bss === 'off' && config.mss === 'off') return next;
+  // 両方出すときは、置く場所ごとに交互にする。どちらかだけが続いて、一度も出ないことを避ける
+  const firstMss = config.seed % 2;
 
   // 4小節（低いレベルと皿の譜面は8小節）に1つずつ。連皿では、16小節に1度の皿の休みに置く
   const every = (mode: string) =>
@@ -61,31 +69,38 @@ export function applyLongNotes(
     const i = Math.floor((n.t - ctx.leadInBeats) / BEATS_PER_MEASURE + 1e-6) - ctx.startMeasure;
     if (n.l === 0 && i >= 0 && i < scratches.length) scratches[i]++;
   }
+  const startOf = (k: number) => ctx.leadInBeats + (ctx.startMeasure + k) * BEATS_PER_MEASURE;
   let endMs = ctx.scratchEndMs;
-  let nextFrom = 0;
+  let doneBlock = -1;
   ctx.modes.forEach((mode, i) => {
-    if (i < nextFrom) return;
     if (mode !== 'cn' && mode !== 'scratch' && !config.rensaraOverlay) return;
     const measure = ctx.startMeasure + i;
     const size = every(mode);
     const block = Math.floor(measure / size);
+    if (block === doneBlock) return;
     const rng = rngAt(config, 104_729, block);
     const wanted = Math.floor(rng() * size);
     // 皿のある小節をなるべく崩さず、同じくらいなら狙った小節に近い所を選ぶ
+    const wantsMss = config.bss === 'off' || (config.mss !== 'off' && block % 2 === firstMss);
+    // MSS は2つ以上の区間がいるので、範囲の最後の小節には置かない
+    const room = wantsMss && ctx.modes.length > 1 ? 2 : 1;
+    // 前の皿の長押しと重なる小節は除く
     const usable = Array.from({ length: size }, (_, k) => block * size + k - ctx.startMeasure).filter(
-      (k) => k >= 0 && k < ctx.modes.length && ctx.modes[k] === mode
+      (k) => k >= 0 && k + room <= ctx.modes.length && ctx.modes[k] === mode && ctx.timeAt(startOf(k)) - endMs >= SCRATCH_REST_MS
     );
+    if (usable.length === 0) return;
     const at = block * size + wanted - ctx.startMeasure;
     const cost = (k: number) => (mode === 'cn' ? 0 : scratches[k] * 16) + Math.abs(k - at);
     const target = usable.reduce((best, k) => (cost(k) < cost(best) ? k : best), usable[0]);
     if (target !== i) return;
 
-    const start = ctx.leadInBeats + measure * BEATS_PER_MEASURE;
+    const start = startOf(i);
     const limit = ctx.leadInBeats + (ctx.startMeasure + ctx.modes.length) * BEATS_PER_MEASURE;
-    const spans = pickSpans(config, rng, (60_000 * 4) / (ctx.timeAt(start + 4) - ctx.timeAt(start)));
+    const spans = pickSpans(config.level, wantsMss, rng, (60_000 * 4) / (ctx.timeAt(start + 4) - ctx.timeAt(start)));
     const beats = [start];
     for (const span of spans) if (beats.at(-1)! + span <= limit) beats.push(beats.at(-1)! + span);
-    if (beats.length < 2 || ctx.timeAt(start) - endMs < SCRATCH_REST_MS) return;
+    if (beats.length < 2) return;
+    doneBlock = block;
 
     const from = ctx.timeAt(start);
     endMs = ctx.timeAt(beats.at(-1)!);
@@ -106,16 +121,16 @@ export function applyLongNotes(
       };
       next.push(isMulti ? { ...note, mss: k } : toHell(note));
     }
-    nextFrom = i + Math.ceil((beats.at(-1)! - start) / BEATS_PER_MEASURE);
   });
   return next.sort((a, b) => a.timeMs - b.timeMs || a.l - b.l);
 }
 
 /** 1つなら BSS、2つ以上なら MSS の区間の長さ（拍） */
-function pickSpans(config: GeneratorConfig, rng: () => number, bpm: number): number[] {
-  const { level } = config;
+function pickSpans(level: number, isMss: boolean, rng: () => number, bpm: number): number[] {
   const pick = (from: readonly number[]) => from[Math.floor(rng() * from.length)];
-  if (level < MSS_MIN_LEVEL || rng() > (level >= 12 ? 0.55 : 0.4)) return [pick([2, 3, 4])];
+  if (!isMss) return [pick([2, 3, 4])];
+  // 低いレベルは、ゆっくり1回だけ返す
+  if (level < 7) return [2, 2];
   const count = level >= 12 ? pick([2, 3, 4]) : pick([2, 3]);
   const spans = [1, 1.5, 2].filter((b) => (b * 60_000) / bpm >= MIN_SPAN_MS);
   return Array.from({ length: count }, () => pick(spans));

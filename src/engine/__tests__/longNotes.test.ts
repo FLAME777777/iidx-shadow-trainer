@@ -3,6 +3,7 @@ import { computeChartHash } from '../chartHash';
 import { validateChart } from '../chartValidator';
 import { appendInfiniteMeasures, createPlacementProcessor, generateChart } from '../generator';
 import { JudgeEngine } from '../judge';
+import { countLongNotes } from '../longNotes';
 import { DEFAULT_GENERATOR_CONFIG, sanitizeGeneratorConfig } from '../share';
 import { configForTraits } from '../traitGenerator';
 import type { TraitTag } from '../chartTraits';
@@ -29,6 +30,16 @@ describe('BSS・MSS・HCN の生成', () => {
     expect(multi.some((n) => n.mss === undefined)).toBe(true);
   });
 
+  it('32小節あれば、低いレベルでも BSS と MSS の両方が出る', () => {
+    for (const tags of [['cn'], ['scratch'], ['rensara']] as TraitTag[][])
+      for (const level of LEVELS)
+        for (const seed of [1, 2, 3, 4]) {
+          const counts = countLongNotes(generateChart(make(tags, level, { seed, measures: 32 }).config).notes);
+          expect(counts.bss, `${tags} Lv${level} seed${seed} BSS`).toBeGreaterThan(0);
+          expect(counts.mss, `${tags} Lv${level} seed${seed} MSS`).toBeGreaterThan(0);
+        }
+  });
+
   it('MSS の区間はすき間なくつながり、回している間の鍵盤は片手で押せる数に収まる', () => {
     for (const level of LEVELS)
       for (const seed of [1, 2, 3]) {
@@ -53,13 +64,16 @@ describe('BSS・MSS・HCN の生成', () => {
       }
   });
 
-  it('なしにでき、HCN は選んだときだけ Lv.9 から出る', () => {
+  it('なしにでき、HCN は選んだときだけ出る', () => {
     const cn = (level: DifficultyLevel, patch: Partial<GeneratorConfig>) =>
       generateChart(make(['cn'], level, patch).config).notes.filter((n) => n.type === 1);
-    expect(held(cn(12, { longScratch: 'off' }))).toEqual([]);
+    const kinds = (notes: readonly ChartNote[]) => [...new Set(held(notes).map((n) => (n.mss === undefined ? 'bss' : 'mss')))];
+    expect(kinds(cn(12, { bss: 'off', mss: 'off' }))).toEqual([]);
+    expect(kinds(cn(12, { bss: 'off' }))).toEqual(['mss']);
+    expect(kinds(cn(12, { mss: 'off' }))).toEqual(['bss']);
     expect(cn(12, {}).some((n) => n.hell)).toBe(false);
-    expect(cn(8, { hcn: 'all' }).some((n) => n.hell)).toBe(false);
-    expect(cn(12, { hcn: 'all' }).every((n) => n.hell || n.mss !== undefined)).toBe(true);
+    for (const level of [1, 12] as const)
+      expect(cn(level, { hcn: 'all' }).every((n) => n.hell || n.mss !== undefined)).toBe(true);
     const some = cn(12, { hcn: 'some' });
     const share = some.filter((n) => n.hell).length / some.length;
     expect(share).toBeGreaterThan(0.15);
@@ -87,7 +101,9 @@ describe('BSS・MSS・HCN の生成', () => {
 
   it('設定は共有コードの読み込みで残り、照合用の値は長押しの種類で変わる', () => {
     const config = sanitizeGeneratorConfig({ ...DEFAULT_GENERATOR_CONFIG, hcn: 'some', longScratch: 'off' });
-    expect(config).toMatchObject({ hcn: 'some', longScratch: 'off' });
+    // 以前の「BSS・MSS なし」は、両方なしとして読む
+    expect(config).toMatchObject({ hcn: 'some', bss: 'off', mss: 'off' });
+    expect(config).not.toHaveProperty('longScratch');
     expect(sanitizeGeneratorConfig({ ...DEFAULT_GENERATOR_CONFIG, hcn: 'x' })).not.toHaveProperty('hcn');
     const note: ChartNote = { id: 1, t: 4, timeMs: 2000, l: 1, type: 1, end: 6, endTimeMs: 3000 };
     const hash = (n: ChartNote) => computeChartHash({ leadInBeats: 4, bpmTimeline: [], notes: [n] });

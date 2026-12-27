@@ -248,10 +248,11 @@ export interface GeneratorConfig {
   rensaraStyles?: RensaraStyle[];
   /** 鍵盤の譜面（mix）に連皿を重ねる。alternate は4小節ごとに、散らした皿と切り替える */
   rensaraOverlay?: 'all' | 'alternate';
-  /** CN のうち HCN にする範囲。なしなら持たない。Lv.9 から効く */
+  /** CN のうち HCN にする範囲。なしなら持たない */
   hcn?: 'some' | 'all';
-  /** BSS・MSS を入れないとき */
-  longScratch?: 'off';
+  /** 皿の長押しを入れないとき */
+  bss?: 'off';
+  mss?: 'off';
   cnStyle: CnStyle;
   cnMaxHolds: 1 | 2 | 3;
   zureDivision: 24 | 32 | 48;
@@ -345,6 +346,8 @@ export interface PlaySettings {
   judgePositionPct: number;
   judgeStyle: JudgeStyle;
   bombLevel: BombLevel;
+  /** HCN を CN と同じ色で描く */
+  hcnLikeCn: boolean;
   showFastSlow: boolean;
   showEarlyLateMs: boolean;
   scratchVisualMode: ScratchVisualMode;
