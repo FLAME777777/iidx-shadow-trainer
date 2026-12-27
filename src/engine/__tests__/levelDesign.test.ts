@@ -86,8 +86,9 @@ describe('レベルの範囲', () => {
         );
         return peak(times, 4000) / ((times.length / (times.at(-1)! - times[0])) * 1000);
       });
-      // CN は、どのレベルも CN のかたまりと CN のない所で濃淡を付けている
-      if (id !== 'cn-hold-tap') expect(contrast[1], id).toBeGreaterThan(contrast[0]);
+      // CN は、どのレベルも CN のかたまりと CN のない所で濃淡を付けている。
+      // 階段の実譜面は、Lv.12 と Lv.16 にあたる帯で濃淡がほとんど変わらない（1.66倍と1.62倍）
+      if (id !== 'cn-hold-tap' && id !== 'stairs-24') expect(contrast[1], id).toBeGreaterThan(contrast[0]);
       expect(contrast[1], id).toBeGreaterThan(1.45);
     }
   });

@@ -192,7 +192,7 @@ export const TRAINING_PRESETS: TrainingPreset[] = [
 ];
 
 /** 階段の分割と BPM。1打の間隔がレベルに合うように選ぶ（ms） */
-const STAIRS_GAP: Record<string, LevelSpan> = { 'stairs-24': [106, 53], 'stairs-32': [80, 50] };
+const STAIRS_GAP: Record<string, LevelSpan> = { 'stairs-24': [106, 55], 'stairs-32': [80, 50] };
 
 function stairsPace(presetId: string, level: DifficultyLevel) {
   const gapMs = atLevel(STAIRS_GAP[presetId], level);
@@ -1700,7 +1700,8 @@ function generateChunkMeasures(
           1,
           Math.min(maxStairSimul, Math.floor(expected) + (rng() < expected % 1 ? 1 : 0))
         );
-        const thickens = eased && isPeak
+        // Lv.12 からは密度だけで二重階段になるので、重ねない
+        const thickens = eased && isPeak && maxStairSimul === 1
           ? s % (div / 8) === 0 && rng() < atLevel(STAIRS_PEAK_BACKING, config.level)
           : div < 32 && s % (div / 4) === 0 && rng() < atLevel(STAIRS_BACKING, config.level) * barWave;
         const backed = thickens ? 1 : 0;
@@ -1741,15 +1742,16 @@ function generateChunkMeasures(
       const microBeat = 4 / config.zureDivision;
 
       // ズレは全体に散らさず、2小節単位で固める
-      const localRate = Math.max(ZURE_LOCAL_RATE, config.zureRate / ZURE_SHARE_PER_RATE);
-      const duty = Math.min(1, config.zureRate / ZURE_SHARE_PER_RATE / localRate);
+      // 密度を下げた分だけズレも減らし、ノーツに占める割合を保つ
+      const zureEase = config.mode === 'zure' && contrast === 0 ? atLevel(ZURE_EASE, config.level) : 1;
+      const zureTarget = (config.zureRate * zureEase) / ZURE_SHARE_PER_RATE;
+      const localRate = Math.max(ZURE_LOCAL_RATE, zureTarget);
+      const duty = Math.min(1, zureTarget / localRate);
       const group = Math.floor(measureIdx / 2);
       const isZureBar = Math.floor((group + 1) * duty + 0.5) > Math.floor(group * duty + 0.5);
       const zureRate = isZureBar ? localRate : 0;
       const zureWave =
-        config.mode === 'zure' && contrast === 0
-          ? atLevel(ZURE_EASE, config.level) * (1 + (barWave - 1) * ZURE_WAVE_DEPTH)
-          : barWave;
+        zureEase < 1 ? zureEase * (1 + (barWave - 1) * ZURE_WAVE_DEPTH) : barWave;
 
       const restMs = (lane: number, beat: number) =>
         beatToTimeMs(bpmTimeline, beat) - _state.lastLaneEndMs[lane];
