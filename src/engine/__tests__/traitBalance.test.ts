@@ -61,6 +61,18 @@ describe('縦連', () => {
   });
 });
 
+describe('ソフラン', () => {
+  it('最も速い所は基本の1.2〜1.45倍。基本の速さは表示の基準と同じ', () => {
+    for (const level of LEVELS) {
+      const { config, bpmTimeline, referenceBpm } = chartOf('sofran', level, 31);
+      const fastest = Math.max(...bpmTimeline.map((s) => s.bpm)) / config.bpm;
+      expect(fastest).toBeGreaterThan(1.2);
+      expect(fastest).toBeLessThan(1.45);
+      expect(referenceBpm).toBe(config.bpm);
+    }
+  });
+});
+
 describe('濃さの上限', () => {
   // 上限は、主属性が同じ実譜面の上位1割（docs/measuring.md）に少し余裕を足した値
   it('ガチ押しと坂は、低いレベルで濃くなりすぎない', () => {
