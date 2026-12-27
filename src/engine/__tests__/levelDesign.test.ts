@@ -38,18 +38,59 @@ describe('レベルの範囲', () => {
       }
   });
 
-  it('レベルを上げると密度が上がる', () => {
+  it('Lv.12 までは平均密度が上がり、その上は平均をほぼ保って山が高くなる', () => {
     for (const preset of TRAINING_PRESETS) {
-      const averages = LEVELS.map((level) => {
+      const stats = LEVELS.map((level) => {
         const times = keyTimes(
           generateChart(
             applyLevelScaling({ ...DEFAULT_GENERATOR_CONFIG, measures: 64, seed: 5 }, level, preset.id)
           )
         );
-        return times.length / (times.at(-1)! - times[0]);
+        return { average: (times.length / (times.at(-1)! - times[0])) * 1000, peak: peak(times, 4000) };
       });
-      expect(averages, preset.id).toEqual([...averages].sort((a, b) => a - b));
+      const lower = stats.slice(0, 4).map((s) => s.average);
+      expect(lower, preset.id).toEqual([...lower].sort((a, b) => a - b));
+      expect(stats[4].average, preset.id).toBeGreaterThan(stats[3].average * 0.97);
+      expect(stats[4].peak, preset.id).toBeGreaterThan(stats[3].peak);
     }
+  });
+
+  it('Lv.16 は、濃い所と休める所の差がはっきりしている', () => {
+    for (const id of ['heavy-randa', 'stairs-24', 'sran-tateren', 'zure-48', 'chord-recognition', 'cn-hold-tap']) {
+      const contrast = ([12, 16] as const).map((level) => {
+        const times = keyTimes(
+          generateChart(applyLevelScaling({ ...DEFAULT_GENERATOR_CONFIG, measures: 64, seed: 11 }, level, id))
+        );
+        return peak(times, 4000) / ((times.length / (times.at(-1)! - times[0])) * 1000);
+      });
+      expect(contrast[1], id).toBeGreaterThan(contrast[0] + 0.2);
+      expect(contrast[1], id).toBeGreaterThan(1.5);
+    }
+  });
+
+  it('ディレイは、直前に使った鍵盤へほとんど戻らず、ズレの割合も上限に収まる', () => {
+    for (const level of LEVELS)
+      for (const seed of [1, 2, 3]) {
+        const { config, missing } = configForTraits(
+          { ...DEFAULT_GENERATOR_CONFIG, measures: 64, seed },
+          level,
+          ['delay']
+        );
+        const chart = generateChart(config);
+        const last = new Map<number, number>();
+        let returns = 0;
+        for (const n of chart.notes) {
+          if (n.l === 0) continue;
+          const gap = n.timeMs - (last.get(n.l) ?? -Infinity);
+          expect(gap).toBeGreaterThan(100);
+          if (gap <= 170) returns++;
+          last.set(n.l, n.timeMs);
+        }
+        const name = `Lv${level} seed${seed}`;
+        expect(missing, name).toEqual([]);
+        expect(returns / chart.notes.length, name).toBeLessThan(0.07);
+        expect(analyzeGenerated(chart).shares.delay, name).toBeLessThan(0.22);
+      }
   });
 
   it('傾向ごとに、参考にした帯が違う', () => {
