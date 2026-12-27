@@ -163,11 +163,16 @@ export async function putLegacyRun(run: Extract<StoredRun, { kind: 'legacy' }>):
   await done(tx);
 }
 
-/** 分析と履歴一覧の対象になる成績（通しプレイと旧履歴のみ）。鍵盤を減らした譜面は、元の譜面と比べられないので除く。 */
+/** 最初から最後まで通したプレイ。鍵盤を減らした譜面は、元の譜面と比べられないので除く */
+const isComplete = (r: RunRecord): boolean =>
+  r.schemaVersion <= RUN_SCHEMA_VERSION && r.outcome === 'full' && !isReduced(r.config);
+
+/** 分析と履歴一覧の対象になる成績（通しプレイと旧履歴のみ） */
 export function toPlayHistory(runs: readonly StoredRun[]): PlayHistoryEntry[] {
-  return runs
-    .filter((r) =>
-      r.kind === 'legacy' ? true : r.schemaVersion <= RUN_SCHEMA_VERSION && r.outcome === 'full' && !isReduced(r.config)
-    )
-    .map((r) => r.entry);
+  return runs.filter((r) => r.kind === 'legacy' || isComplete(r)).map((r) => r.entry);
+}
+
+/** 打鍵まで残っている通しプレイ。並び順は変えない */
+export function completeRuns(runs: readonly StoredRun[]): RunRecord[] {
+  return runs.filter((r): r is RunRecord => r.kind === 'run' && isComplete(r));
 }

@@ -190,14 +190,45 @@ export function speedPointsFromBpm(timeline: readonly BpmSegment[]): SpeedPoint[
   return timeline.map((s) => ({ timeMs: s.timeMs, speed: s.bpm }));
 }
 
+/**
+ * ノーツ1個ごとの配置の種類。タグに加えて、派生（坂・微縦連）を分けて持つ。
+ * 派生に入るノーツは元の種類に入れず、連皿の皿は「皿」に入れない。
+ */
+export type NoteUnit = TraitTag | 'slope' | 'microJack';
+export const NOTE_UNITS: readonly NoteUnit[] = [...TRAIT_TAGS, 'slope', 'microJack'];
+
+export function noteUnitLabel(unit: NoteUnit): string {
+  if (unit === 'slope') return traitLabel('stairs', { slope: true });
+  if (unit === 'microJack') return traitLabel('jack', { microJack: true });
+  return TRAIT_LABELS[unit];
+}
+
 /** rate は再生倍率。ミリ秒で決まる条件なので、倍率で特徴が変わる。 */
 export function analyzeChart(
   source: readonly ChartNote[],
   speeds: readonly SpeedPoint[],
   rate = 1
 ): ChartTraits {
+  return analyzeNotes(source, speeds, rate).traits;
+}
+
+/** ノーツの id ごとの配置の種類。1個が複数に入ることも、どれにも入らないこともある */
+export function noteUnits(
+  source: readonly ChartNote[],
+  speeds: readonly SpeedPoint[],
+  rate = 1
+): Map<number, NoteUnit[]> {
+  return analyzeNotes(source, speeds, rate).units();
+}
+
+function analyzeNotes(
+  source: readonly ChartNote[],
+  speeds: readonly SpeedPoint[],
+  rate: number
+): { traits: ChartTraits; units: () => Map<number, NoteUnit[]> } {
   const notes = source
     .map((n) => ({
+      id: n.id,
       t: n.timeMs / rate,
       end: n.type === 1 ? (n.endTimeMs ?? n.timeMs) / rate : null,
       l: n.l,
@@ -206,7 +237,10 @@ export function analyzeChart(
   const total = notes.length;
   const radar: RadarValues = { NOTES: 0, PEAK: 0, CHORD: 0, CHARGE: 0, SCRATCH: 0, SOFRAN: 0 };
   const shares = Object.fromEntries(TRAIT_TAGS.map((t) => [t, 0])) as Record<TraitTag, number>;
-  if (total === 0) return { radar, amounts: { ...radar }, tags: [], shares, slope: false, slopeShare: 0, microJack: false, shortJackShare: 0 };
+  if (total === 0) {
+    const none = { slope: false, slopeShare: 0, microJack: false, shortJackShare: 0 };
+    return { traits: { radar, amounts: { ...radar }, tags: [], shares, ...none }, units: () => new Map() };
+  }
 
   const times = notes.map((n) => n.t);
   const startMs = times[0];
@@ -415,11 +449,15 @@ export function analyzeChart(
   }
 
   // 微縦連は「乱打の中に短い縦連が点在する」譜面。しっかりした縦連があれば縦連のまま
+  const inShortJack = new Uint8Array(total);
   const { shortKeys, zones } = shortJacks(
     byLane.slice(1),
     times,
     // 厚い同時押しの連続では、同じ鍵が偶然重なる。縦連と同じく数えない
-    (n) => marks.gachi[n] === 0 && fastThick[n] === 0
+    (n) => marks.gachi[n] === 0 && fastThick[n] === 0,
+    (n) => {
+      inShortJack[n] = 1;
+    }
   );
   const shortJackShare = shortKeys / total;
   // 全体の割合では届かなくても、しっかりした縦連地帯が繰り返し出れば縦連とみなす
@@ -439,22 +477,46 @@ export function analyzeChart(
       Number(b === leading) - Number(a === leading) ||
       strength.get(b)! - strength.get(a)! || TRAIT_TAGS.indexOf(a) - TRAIT_TAGS.indexOf(b)
   );
-  return { radar, amounts, tags, shares, slope, slopeShare, microJack, shortJackShare };
+
+  const units = () => {
+    const inSlope = new Uint8Array(total);
+    steps.forEach((step, i) => {
+      if (slopeSteps[i]) for (const n of step.notes) inSlope[n] = 1;
+    });
+    const afterChange = sofranWeights(times, speeds, rate);
+    const out = new Map<number, NoteUnit[]>();
+    notes.forEach((note, n) => {
+      const list = TRAIT_TAGS.filter((tag) => {
+        if (tag === 'stairs') return marks.stairs[n] && !inSlope[n];
+        if (tag === 'jack') return marks.jack[n] && !inShortJack[n];
+        if (tag === 'scratch') return marks.scratch[n] && !marks.rensara[n];
+        if (tag === 'sofran') return afterChange[n] > 0;
+        return marks[tag][n];
+      }) as NoteUnit[];
+      if (inSlope[n]) list.push('slope');
+      if (inShortJack[n]) list.push('microJack');
+      out.set(note.id, list);
+    });
+    return out;
+  };
+  return { traits: { radar, amounts, tags, shares, slope, slopeShare, microJack, shortJackShare }, units };
 }
 
 /** 2〜3打だけの連打に入る鍵数と、連打が切れ目なく続く「縦連地帯」の数。 */
 function shortJacks(
   lanes: readonly (readonly number[])[],
   times: readonly number[],
-  counts: (note: number) => boolean
+  counts: (note: number) => boolean,
+  markShort: (note: number) => void
 ): { shortKeys: number; zones: number } {
   const runs: { from: number; to: number; hits: number; counted: number }[] = [];
   for (const lane of lanes) {
     for (let i = 0, j = 0; i < lane.length; i = ++j) {
       while (j + 1 < lane.length && times[lane[j + 1]] - times[lane[j]] <= MICRO_JACK_GAP_MS + EPS) j++;
       if (j > i) {
-        const counted = lane.slice(i, j + 1).filter(counts).length;
-        runs.push({ from: times[lane[i]], to: times[lane[j]], hits: j - i + 1, counted });
+        const counted = lane.slice(i, j + 1).filter(counts);
+        if (j - i + 1 <= MICRO_JACK_MAX_HITS) counted.forEach(markShort);
+        runs.push({ from: times[lane[i]], to: times[lane[j]], hits: j - i + 1, counted: counted.length });
       }
     }
   }
@@ -538,7 +600,10 @@ function chargePoints(notes: readonly { t: number; end: number | null }[]): numb
  * 速度変化・停止の直後に叩くノーツを数える。重みは変化の瞬間が最大で、2.5秒かけて 0 になる。
  * 変化幅は小さくても効くので、4乗根で弱く効かせる。
  */
-function sofranPoints(times: readonly number[], speeds: readonly SpeedPoint[], rate: number): number {
+const sofranPoints = (times: readonly number[], speeds: readonly SpeedPoint[], rate: number): number =>
+  sofranWeights(times, speeds, rate).reduce((a, b) => a + b, 0);
+
+function sofranWeights(times: readonly number[], speeds: readonly SpeedPoint[], rate: number): number[] {
   const events: { t: number; weight: number }[] = [];
   let previous = 0;
   for (const p of speeds) {
@@ -553,15 +618,15 @@ function sofranPoints(times: readonly number[], speeds: readonly SpeedPoint[], r
     if (weight > 0 && t > times[0]) events.push({ t, weight });
   }
   let first = 0;
-  return times.reduce((sum, t) => {
+  return times.map((t) => {
     while (first < events.length && events[first].t + SOFRAN_EFFECT_MS <= t) first++;
     let strongest = 0;
     for (let i = first; i < events.length && events[i].t <= t + 1; i++) {
       const fade = 1 - Math.max(0, t - events[i].t) / SOFRAN_EFFECT_MS;
       strongest = Math.max(strongest, events[i].weight * fade);
     }
-    return sum + strongest;
-  }, 0);
+    return strongest;
+  });
 }
 
 /** 主な速度からのずれ（2倍・半分で100、ノーツ平均）＋ 1分あたりの速度変化量。停止は変化1回分。 */

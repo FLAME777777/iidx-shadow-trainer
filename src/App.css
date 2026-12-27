@@ -1845,3 +1845,30 @@
     align-self: center;
   }
 }
+
+.weakness-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.weakness-item {
+  padding: 10px 14px;
+  border: 1px solid #475569;
+  border-left: 4px solid #f59e0b;
+  border-radius: 8px;
+}
+
+.weakness-item strong {
+  font-size: 15px;
+}
+
+.weakness-rest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}

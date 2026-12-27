@@ -4,18 +4,21 @@ import { exportRuns, importRuns } from './engine/runArchive';
 import type { ImportReport } from './engine/runArchive';
 import {
   clearRuns,
+  completeRuns,
   deleteRun,
   importLegacyHistory,
   loadRuns,
   saveRun,
   toPlayHistory,
 } from './engine/runStore';
-import type { RunBundle, StoredRun } from './engine/runTypes';
+import type { RunBundle, RunRecord, StoredRun } from './engine/runTypes';
 import type { PlayHistoryEntry } from './engine/types';
 
 export interface RunHistory {
   /** 分析対象の成績（新しい順） */
   entries: PlayHistoryEntry[];
+  /** 打鍵まで残っている通しプレイ（新しい順）。苦手の集計に使う */
+  completeRuns: RunRecord[];
   /** 途中で止めたものやループも含む、保存済みの全記録数 */
   storedCount: number;
   error: string | null;
@@ -90,8 +93,10 @@ export function useRunHistory(): RunHistory {
   );
 
   const entries = useMemo(() => toPlayHistory(runs), [runs]);
+  const complete = useMemo(() => completeRuns(runs), [runs]);
   return {
     entries,
+    completeRuns: complete,
     storedCount: runs.length,
     error,
     record,
