@@ -75,6 +75,8 @@ export type InputEdgeKind = 'press' | 'release';
 
 export type JudgeKind = 'PGREAT' | 'GREAT' | 'GOOD' | 'BAD' | 'POOR';
 export type GaugeType = 'normal' | 'hard' | 'ex-hard';
+/** 判定幅の設定。normal は IIDX、easy は LR2 の EASY、hard は LR2 の HARD に合わせる */
+export type JudgeTiming = 'easy' | 'normal' | 'hard';
 export type JudgeStyle = 'arcade-flash' | 'fixed-color' | 'monochrome' | 'custom-image';
 export type ScratchVisualMode = 'normal' | 'dim' | 'scratch-only';
 export type ColorPalettePreset = 'default' | 'colorblind-okabe' | 'high-contrast' | 'custom';
@@ -306,6 +308,7 @@ export interface PlaySettings {
   metronomeEighthVolume: number;
   metronomeOffbeatVolume: number;
   judgeEnabled: boolean;
+  judgeTiming: JudgeTiming;
   gaugeType: GaugeType;
   judgePositionPct: number;
   judgeStyle: JudgeStyle;
@@ -439,6 +442,8 @@ export interface PlayHistoryEntry {
   meanMs: number | null;
   sdMs: number | null;
   weakestLane: number | null;
+  /** 判定幅の設定。選べるようになる前の記録にはなく、normal とみなす */
+  judgeTiming?: JudgeTiming;
 }
 
 export interface ModeAnalyticsRow {

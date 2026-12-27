@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { appendInfiniteMeasures, createPlacementProcessor, generateChart } from '../generator';
+import { JUDGE_TIMINGS } from '../judge';
 import { PlaySession } from '../playSession';
 import { createRng } from '../prng';
 import { buildDigest, replayRun, verifyReplay } from '../replay';
+import { parseBundle, serializeBundle } from '../runArchive';
 import type { InputSample, RunBundle } from '../runTypes';
 import { DEFAULT_GENERATOR_CONFIG, DEFAULT_PLAY_SETTINGS } from '../share';
-import type { ChartData, GaugeType, GeneratorConfig } from '../types';
+import type { ChartData, GaugeType, GeneratorConfig, JudgeTiming } from '../types';
+import { isSameTiming } from '../weakness';
 
 export function makeSession(rate = 1) {
   const bundles: RunBundle[] = [];
@@ -192,5 +195,54 @@ describe('PlaySession と再生', () => {
     session.pause(25_000);
     expect(bundles[0].inputs.count).toBe(25_000);
     expect(bundles[0].inputs.chartMs[0]).toBe(0);
+  });
+});
+
+describe('判定幅の設定', () => {
+  const playWith = (timing: JudgeTiming, change?: JudgeTiming) => {
+    const chart = generateChart(cfg({ seed: 5, cnEnabled: true }));
+    const { session, bundles } = makeSession();
+    session.setJudgeTiming(timing);
+    session.loadChart(chart, 'regular', 1, 'normal');
+    session.resume(0);
+    if (change) session.setJudgeTiming(change);
+    for (const input of humanInputs(chart, 99)) session.input(input, true);
+    session.finish('end', chart.totalDurationMs, 0);
+    return bundles[0];
+  };
+
+  it('使った設定と数値を記録し、同じ判定で再生できる', () => {
+    const scores = (['hard', 'normal', 'easy'] as const).map((timing) => {
+      const bundle = playWith(timing);
+      expect(bundle.record.judgeTiming).toEqual({ id: timing, windows: JUDGE_TIMINGS[timing] });
+      expect(bundle.record.entry.judgeTiming).toBe(timing);
+      expect(verifyReplay(bundle).matches).toBe(true);
+      expect(verifyReplay(parseBundle(JSON.parse(serializeBundle(bundle)))).matches).toBe(true);
+      return bundle.record.digest.exScore;
+    });
+    expect(scores[0]).toBeLessThan(scores[1]);
+    expect(scores[1]).toBeLessThan(scores[2]);
+  });
+
+  it('始めたプレイの途中で変えても、その記録には混ざらない', () => {
+    expect(playWith('normal', 'easy').record).toMatchObject({
+      judgeTiming: { id: 'normal' },
+      digest: playWith('normal').record.digest,
+    });
+  });
+
+  it('選べるようになる前の記録は normal として再生し、分析でも normal にだけ入れる', () => {
+    const bundle = playWith('normal');
+    delete bundle.record.judgeTiming;
+    expect(verifyReplay(bundle).matches).toBe(true);
+    expect(isSameTiming(bundle.record, 'normal')).toBe(true);
+    expect(isSameTiming(bundle.record, 'easy')).toBe(false);
+    expect(isSameTiming(playWith('easy').record, 'normal')).toBe(false);
+  });
+
+  it('取り込んだ記録の判定幅がおかしければ読まない', () => {
+    const raw = JSON.parse(serializeBundle(playWith('easy')));
+    raw.record.judgeTiming.windows.tap.GOOD = 5;
+    expect(() => parseBundle(raw)).toThrow('判定幅');
   });
 });

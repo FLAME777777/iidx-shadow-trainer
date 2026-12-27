@@ -8,39 +8,66 @@ import type {
   JudgeKind,
   JudgeLiveSnapshot,
   JudgeRecord,
+  JudgeTiming,
 } from './types';
 
-// 本家 IIDX 準拠の判定幅（60fps換算: 1F=16.67ms, 2F=33.33ms, 6F=100ms, 9F=150ms）
-export const JUDGE_WINDOWS_MS = {
-  PGREAT: 16.67,
-  GREAT: 33.33,
-  GOOD: 100.0,
-  BAD: 150.0,
-} as const;
-
-// CN 終点（離し）判定幅
-export const CN_TAIL_WINDOWS_MS = {
-  PGREAT: 25.0,
-  GREAT: 50.0,
-  GOOD: 120.0,
-  BAD: 150.0,
-} as const;
-
-export function classifyTapDelta(deltaMs: number): JudgeKind | null {
-  const abs = Math.abs(deltaMs);
-  if (abs <= JUDGE_WINDOWS_MS.PGREAT) return 'PGREAT';
-  if (abs <= JUDGE_WINDOWS_MS.GREAT) return 'GREAT';
-  if (abs <= JUDGE_WINDOWS_MS.GOOD) return 'GOOD';
-  if (abs <= JUDGE_WINDOWS_MS.BAD) return 'BAD';
-  return null;
+/** 判定幅（ms、前後それぞれ） */
+export interface JudgeWindow {
+  PGREAT: number;
+  GREAT: number;
+  GOOD: number;
+  BAD: number;
 }
 
-export function classifyCnTailDelta(deltaMs: number): JudgeKind | null {
+export interface JudgeWindows {
+  tap: JudgeWindow;
+  /** CN 終点（離し） */
+  tail: JudgeWindow;
+}
+
+/**
+ * easy・hard は LR2 の EASY・HARD。皿と鍵盤で幅は変えない。出典は docs/judge-timing.md。
+ * 値を変えると同じ設定の過去の記録と混ざるが、分析は記録に残した数値で分けるので影響しない。
+ */
+export const JUDGE_TIMINGS: Record<JudgeTiming, JudgeWindows> = {
+  easy: {
+    tap: { PGREAT: 21, GREAT: 60, GOOD: 120, BAD: 200 },
+    tail: { PGREAT: 120, GREAT: 120, GOOD: 120, BAD: 200 },
+  },
+  normal: {
+    tap: { PGREAT: 16.67, GREAT: 33.33, GOOD: 100, BAD: 150 },
+    tail: { PGREAT: 25, GREAT: 50, GOOD: 120, BAD: 150 },
+  },
+  hard: {
+    tap: { PGREAT: 15, GREAT: 30, GOOD: 60, BAD: 200 },
+    tail: { PGREAT: 60, GREAT: 60, GOOD: 60, BAD: 200 },
+  },
+};
+
+export const JUDGE_TIMING_LABELS: Record<JudgeTiming, string> = {
+  easy: 'EASY（BMS）',
+  normal: 'NORMAL（IIDX）',
+  hard: 'HARD',
+};
+
+export const isJudgeTiming = (value: unknown): value is JudgeTiming =>
+  value === 'easy' || value === 'normal' || value === 'hard';
+
+/** 外部ファイルから読んだ判定幅が、狭い順に並ぶ現実的な数値か */
+export function isJudgeWindows(value: unknown): value is JudgeWindows {
+  return (['tap', 'tail'] as const).every((part) => {
+    const w = (value as Partial<JudgeWindows> | null | undefined)?.[part];
+    const widths = [0, w?.PGREAT, w?.GREAT, w?.GOOD, w?.BAD, 1000];
+    return widths.every((v, i) => Number.isFinite(v) && (i === 0 || v! >= widths[i - 1]!));
+  });
+}
+
+export function classifyDelta(deltaMs: number, window: JudgeWindow): JudgeKind | null {
   const abs = Math.abs(deltaMs);
-  if (abs <= CN_TAIL_WINDOWS_MS.PGREAT) return 'PGREAT';
-  if (abs <= CN_TAIL_WINDOWS_MS.GREAT) return 'GREAT';
-  if (abs <= CN_TAIL_WINDOWS_MS.GOOD) return 'GOOD';
-  if (abs <= CN_TAIL_WINDOWS_MS.BAD) return 'BAD';
+  if (abs <= window.PGREAT) return 'PGREAT';
+  if (abs <= window.GREAT) return 'GREAT';
+  if (abs <= window.GOOD) return 'GOOD';
+  if (abs <= window.BAD) return 'BAD';
   return null;
 }
 
@@ -61,7 +88,7 @@ const GAUGE_SAMPLE_STEP_MS = 500;
 
 /**
  * 空打ちを空POORとする範囲。同じレーンのノーツの、この時間だけ前から後まで。離れた空打ちは何も起きない。
- * 値は beatoraja の7鍵の設定と同じ。
+ * 値は beatoraja の7鍵の設定と同じで、判定幅の設定によらない。
  */
 export const EMPTY_POOR_MS = { before: 500, after: 150 } as const;
 
@@ -69,6 +96,8 @@ type NoteState = 'pending' | 'holding' | 'hit' | 'missed' | 'skipped';
 
 export class JudgeEngine {
   private readonly emptyPoorAnywhere: boolean;
+
+  private windows: JudgeWindows = JUDGE_TIMINGS.normal;
 
   /** emptyPoorAnywhere は、どこで空打ちしても空POORになっていた 1.1.0 以前の記録を再生するためのもの */
   public constructor({ emptyPoorAnywhere = false } = {}) {
@@ -111,7 +140,13 @@ export class JudgeEngine {
   /** 見逃し処理をどの譜面時刻まで確定させたか。後戻りしない。 */
   private watermarkMs = Number.NEGATIVE_INFINITY;
 
-  public reset(notes: ChartNote[], gaugeType: GaugeType): void {
+  /** 判定幅はここで決まり、次の reset まで変わらない */
+  public reset(
+    notes: ChartNote[],
+    gaugeType: GaugeType,
+    windows: JudgeWindows = JUDGE_TIMINGS.normal
+  ): void {
+    this.windows = windows;
     this.notes = notes;
     this.states = new Array<NoteState>(notes.length).fill('pending');
     this.holdingByLane.clear();
@@ -137,7 +172,7 @@ export class JudgeEngine {
     let firstPendingIdx = this.notes.length;
     for (let i = 0; i < this.notes.length; i++) {
       const n = this.notes[i];
-      if (n.timeMs < startTimeMs - JUDGE_WINDOWS_MS.BAD) {
+      if (n.timeMs < startTimeMs - this.windows.tap.BAD) {
         this.states[i] = 'skipped';
         this.consumedNoteIds.add(n.id);
       } else {
@@ -193,10 +228,10 @@ export class JudgeEngine {
     let targetIdx = -1;
     for (let i = this.scanStartIdx; i < this.notes.length; i++) {
       const n = this.notes[i];
-      if (n.timeMs > chartTimeMs + JUDGE_WINDOWS_MS.BAD) break;
+      if (n.timeMs > chartTimeMs + this.windows.tap.BAD) break;
       if (this.states[i] !== 'pending') continue;
       if (n.l !== lane) continue;
-      if (Math.abs(chartTimeMs - n.timeMs) <= JUDGE_WINDOWS_MS.BAD) {
+      if (Math.abs(chartTimeMs - n.timeMs) <= this.windows.tap.BAD) {
         targetIdx = i;
         break;
       }
@@ -209,7 +244,7 @@ export class JudgeEngine {
 
     const note = this.notes[targetIdx];
     const deltaMs = chartTimeMs - note.timeMs;
-    const judge = classifyTapDelta(deltaMs) ?? 'BAD';
+    const judge = classifyDelta(deltaMs, this.windows.tap) ?? 'BAD';
 
     if (note.type === 1 && note.endTimeMs !== undefined) {
       if (judge === 'BAD') {
@@ -264,14 +299,14 @@ export class JudgeEngine {
     this.holdingNoteIds.delete(note.id);
     this.consumedNoteIds.add(note.id);
 
-    if (deltaMs < -CN_TAIL_WINDOWS_MS.BAD) {
+    if (deltaMs < -this.windows.tail.BAD) {
       // CN 途中離し → 消えずに暗い色へ変化して終点まで流れ続ける
       this.states[idx] = 'missed';
       this.failedCnIds.add(note.id);
       return this.applyJudge(note.id, lane, 'cn-tail', 'POOR', deltaMs, endTimeMs, perfNowMs, false);
     }
 
-    const judge = classifyCnTailDelta(deltaMs) ?? 'BAD';
+    const judge = classifyDelta(deltaMs, this.windows.tail) ?? 'BAD';
     if (judge === 'BAD') {
       this.states[idx] = 'missed';
       this.failedCnIds.add(note.id);
@@ -297,14 +332,14 @@ export class JudgeEngine {
     const due: { idx: number; deadlineMs: number }[] = [];
     for (let i = this.scanStartIdx; i < this.notes.length; i++) {
       const n = this.notes[i];
-      if (currentChartTimeMs - n.timeMs <= JUDGE_WINDOWS_MS.BAD) break;
+      if (currentChartTimeMs - n.timeMs <= this.windows.tap.BAD) break;
       const st = this.states[i];
       if (st === 'pending') {
-        due.push({ idx: i, deadlineMs: n.timeMs + JUDGE_WINDOWS_MS.BAD });
+        due.push({ idx: i, deadlineMs: n.timeMs + this.windows.tap.BAD });
       } else if (st === 'holding') {
         const endMs = n.endTimeMs ?? n.timeMs;
-        if (currentChartTimeMs - endMs > CN_TAIL_WINDOWS_MS.BAD) {
-          due.push({ idx: i, deadlineMs: endMs + CN_TAIL_WINDOWS_MS.BAD });
+        if (currentChartTimeMs - endMs > this.windows.tail.BAD) {
+          due.push({ idx: i, deadlineMs: endMs + this.windows.tail.BAD });
         }
       }
     }

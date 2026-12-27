@@ -1,7 +1,8 @@
 import { hash64Hex } from './chartHash';
-import { JudgeEngine } from './judge';
+import { JUDGE_TIMINGS, JudgeEngine } from './judge';
+import type { JudgeWindows } from './judge';
 import { JUDGE_VERSION } from './limits';
-import type { RunBundle, RunControl, RunDigest } from './runTypes';
+import type { RunBundle, RunControl, RunDigest, RunRecord } from './runTypes';
 
 export function buildDigest(judge: JudgeEngine): RunDigest {
   const s = judge.getSnapshot();
@@ -24,15 +25,23 @@ export function buildDigest(judge: JudgeEngine): RunDigest {
   };
 }
 
+/** 記録したときの判定幅。設定が選べるようになる前は normal だけだった */
+export const windowsOf = (record: RunRecord): JudgeWindows =>
+  record.judgeTiming?.windows ?? JUDGE_TIMINGS.normal;
+
 /** 離れた空打ちも空POORになっていた版 */
 const EMPTY_POOR_ANYWHERE_VERSIONS: ReadonlySet<string> = new Set(['1.0.0', '1.1.0']);
 
-/** 保存した記録から、画面も音も使わずに判定を最初からやり直す。空打ちの扱いは記録したときの版に合わせる。 */
+/** 保存した記録から、画面も音も使わずに判定を最初からやり直す。空打ちの扱いと判定幅は、記録したときに合わせる。 */
 export function replayRun({ record, chart, inputs }: RunBundle): JudgeEngine {
   const judge = new JudgeEngine({
     emptyPoorAnywhere: EMPTY_POOR_ANYWHERE_VERSIONS.has(record.versions.judge),
   });
-  judge.reset(chart.notes.slice(0, record.initialNoteCount), record.initialGaugeType);
+  judge.reset(
+    chart.notes.slice(0, record.initialNoteCount),
+    record.initialGaugeType,
+    windowsOf(record)
+  );
   if (record.start.kind !== 'start') judge.resetFromTime(record.start.chartMs);
 
   const advance = (ms: number | null) => {

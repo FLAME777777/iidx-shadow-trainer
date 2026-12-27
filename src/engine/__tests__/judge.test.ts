@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateChart, resolveEffectiveJackGuardMs } from '../generator';
-import { JudgeEngine, classifyTapDelta, computeDjLevel } from '../judge';
+import { JUDGE_TIMINGS, JudgeEngine, classifyDelta, computeDjLevel } from '../judge';
 import { DEFAULT_GENERATOR_CONFIG } from '../share';
 import type { ChartNote } from '../types';
 
@@ -14,12 +14,12 @@ function makeCnNote(id: number, timeMs: number, endTimeMs: number, lane: number)
 
 describe('judge.ts (PGREAT〜POOR / CN / FAST-SLOW / Virtual Gauge) & jackMode', () => {
   it('通常ノーツの判定窓・EXスコア・コンボ・FAST/SLOW を正確に分類する', () => {
-    expect(classifyTapDelta(0)).toBe('PGREAT');
-    expect(classifyTapDelta(-16.5)).toBe('PGREAT');
-    expect(classifyTapDelta(-25)).toBe('GREAT');
-    expect(classifyTapDelta(70)).toBe('GOOD');
-    expect(classifyTapDelta(140)).toBe('BAD');
-    expect(classifyTapDelta(160)).toBeNull();
+    expect(classifyDelta(0, JUDGE_TIMINGS.normal.tap)).toBe('PGREAT');
+    expect(classifyDelta(-16.5, JUDGE_TIMINGS.normal.tap)).toBe('PGREAT');
+    expect(classifyDelta(-25, JUDGE_TIMINGS.normal.tap)).toBe('GREAT');
+    expect(classifyDelta(70, JUDGE_TIMINGS.normal.tap)).toBe('GOOD');
+    expect(classifyDelta(140, JUDGE_TIMINGS.normal.tap)).toBe('BAD');
+    expect(classifyDelta(160, JUDGE_TIMINGS.normal.tap)).toBeNull();
 
     const engine = new JudgeEngine();
     const notes = [
