@@ -776,7 +776,7 @@ const SRAN_ZONE = [1, 2, 3, 8, 9, 10];
 /** その小節の、1打の平均鍵数の上限 */
 const SRAN_ZONE_KEYS = 1.4;
 /** その小節で、縦連を始める割合 */
-const SRAN_START_CHANCE: LevelSpan = [0.24, 0.42];
+const SRAN_START_CHANCE: LevelSpan = [0.29, 0.42];
 /** n 回続いた鍵盤をもう1回続ける割合（n = 2 から）。3連になりやすく、4連は少なめにする */
 const SRAN_KEEP_CHANCE = [0.5, 0.25];
 /** 長い縦連を選んだときの割合。最大8回 */
@@ -1111,7 +1111,8 @@ function generateChunkMeasures(
       const stepBeats = 4 / div;
       const stepSec = (stepBeats * 60) / bpm;
       const stepMs = stepSec * 1000;
-      const inJackZone = SRAN_ZONE.includes(measureIdx % 16);
+      // 混合では縦連の番が半分以下しか回ってこないので、その小節はすべて縦連にする
+      const inJackZone = config.mode === 'mix' || SRAN_ZONE.includes(measureIdx % 16);
 
       // 高いレベルでは「微縦連」や「直前隣接シフト」を混ぜて乱打の技術難度を上げる
       const microJackChance =
