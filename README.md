@@ -25,6 +25,7 @@
 - beatoraja・LR2 の記録から地力と得意・不得意を推定し、選曲をすすめる（`docs/ability.md`、`docs/recommend.md`）。苦手を埋める練習譜面も作る（`docs/weak-practice.md`）
 - ライバルとの比較と、打鍵から採点し直して確かめる挑戦状（`docs/versus.md`）
 - 同じ譜面を同じ時刻に始めるアリーナ（`docs/arena.md`）。これだけは中継サーバーが要る
+- 課題曲とルールを決めて開くカジュアル大会（`docs/tournament.md`）。ファイルを渡し合う
 
 ## 開発・テストコマンド
 ```powershell

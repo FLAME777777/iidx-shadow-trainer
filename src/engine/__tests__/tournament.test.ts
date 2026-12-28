@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+import { placeChart } from '../arena/chart';
+import { generateChart } from '../generator';
+import { PlaySession } from '../playSession';
+import { createRng } from '../prng';
+import type { RunBundle, RunRecord } from '../runTypes';
+import { DEFAULT_GENERATOR_CONFIG, DEFAULT_PLAY_SETTINGS } from '../share';
+import type { ChartData, ChartSource, PlacementOption } from '../types';
+import { bestRuns, createTournament, mergeEntry, parseEntry, parseTournament, ruleProblems, serializeEntry, serializeTournament, songOf, standings } from '../versus/tournament';
+import type { SongResult, TournamentEntry } from '../versus/tournament';
+
+const HOST = { id: '1'.repeat(32), name: '主催' };
+const A = { id: 'a'.repeat(32), name: 'エー' };
+const B = { id: 'b'.repeat(32), name: 'ビー' };
+const NOW = Date.now();
+const CONFIG = { ...DEFAULT_GENERATOR_CONFIG, measures: 8, seed: 21 };
+const BASE = generateChart(CONFIG);
+const BMS: ChartSource = { kind: 'bms', md5: 'c'.repeat(32), title: 'きょく', artist: '', level: '10' };
+const BMS_BASE: ChartData = { ...generateChart({ ...CONFIG, seed: 5 }), source: BMS };
+const RULES = { gaugeType: 'normal' as const, judgeTiming: 'normal' as const, placements: ['regular', 'random'] as PlacementOption[] };
+const SPEC = { title: 'ためしの大会', host: HOST, startsAt: NOW - 60_000, days: 7, rules: RULES, songs: [songOf({ kind: 'generated', config: CONFIG }, BASE), songOf(BMS, BMS_BASE)] };
+const T = createTournament(SPEC);
+const bases = [BASE, BMS_BASE];
+const baseOf = (own: boolean) => (s: (typeof T.songs)[number]) => Promise.resolve(s.source.kind === 'bms' && !own ? null : bases[T.songs.findIndex((x) => x.chartHash === s.chartHash)]);
+
+function play(base: ChartData, skip: number, placement: PlacementOption = 'random', seed = 7): RunBundle {
+  const out: RunBundle[] = [];
+  const chart = placeChart(base, placement, seed);
+  const rng = createRng(skip);
+  const s = new PlaySession(() => ({ settings: DEFAULT_PLAY_SETTINGS, rate: 1, gamepadId: null, estimatedHz: 60, appVersion: 't' }), (b) => out.push(b));
+  s.loadChart(chart, placement, seed, 'normal');
+  s.resume(0);
+  chart.notes.forEach((n, i) => {
+    if (i % skip === 0) return;
+    const at = n.timeMs + (rng() - 0.5) * 24;
+    s.input({ lane: n.l, kind: 'press', source: 'gamepad', chartMs: at, perfMs: at, quantMs: 1 }, true);
+  });
+  s.finish('end', chart.totalDurationMs, 0);
+  const [bundle] = out;
+  bundle.record.endedAt = new Date(Date.parse(bundle.record.startedAt) + chart.totalDurationMs).toISOString();
+  return bundle;
+}
+
+const [good, bad, mirror, bms] = [play(BASE, 9), play(BASE, 3), play(BASE, 20, 'mirror'), play(BMS_BASE, 5)];
+const all = [good, bad, mirror, bms];
+const load = (r: RunRecord) => Promise.resolve(all.find((b) => b.record.id === r.id) ?? null);
+const best = bestRuns(T, all.map((b) => b.record));
+
+describe('大会', () => {
+  it('大会ファイルは往復でき、中身を書き換えると大会IDが合わなくなる', () => {
+    const text = serializeTournament(T);
+    expect(parseTournament(text)).toEqual(T);
+    expect(T.id).toMatch(/^[0-9A-F]{10}$/);
+    for (const edit of [{ endsAt: T.endsAt + 1000 }, { title: '別' }, { rules: { ...T.rules, gaugeType: 'hard' } }, { songs: T.songs.slice(1) }]) {
+      expect(() => parseTournament(JSON.stringify({ ...(JSON.parse(text) as object), ...edit }))).toThrow(/大会ID/);
+    }
+    expect(() => parseTournament('{}')).toThrow(/大会ファイルではありません/);
+  });
+
+  it('アシスト扱いの配置だけの大会や、課題曲のない大会は開けない', () => {
+    expect(() => createTournament({ ...SPEC, rules: { ...RULES, placements: ['h-random', 'all-scratch'] } })).toThrow(/配置/);
+    expect(createTournament({ ...SPEC, rules: { ...RULES, placements: ['h-random', 'random'] } }).rules.placements).toEqual(['random']);
+    expect(() => createTournament({ ...SPEC, songs: [] })).toThrow(/課題曲/);
+    expect(() => createTournament({ ...SPEC, songs: [SPEC.songs[0], SPEC.songs[0]] })).toThrow(/2回/);
+  });
+
+  it('期間内でルールに合う記録のうち、曲ごとのベストだけを選ぶ', () => {
+    expect(best.map((r) => r?.id)).toEqual([good.record.id, bms.record.id]);
+    const edit = (e: Partial<RunRecord>) => ruleProblems(T, { ...good.record, ...e }).join();
+    expect(edit({})).toBe('');
+    expect(edit({ startedAt: new Date(T.startsAt - 1).toISOString() })).toContain('期間');
+    expect(edit({ endedAt: new Date(T.endsAt + 1).toISOString() })).toContain('期間');
+    expect(edit({ startedAt: 'x' })).toContain('期間');
+    expect(edit({ initialRate: 0.9 })).toContain('等倍');
+    expect(edit({ initialGaugeType: 'hard' })).toContain('ゲージ');
+    expect(edit({ controls: [{ type: 'pause', atInput: 0, watermarkMs: 0, chartMs: 0 }] })).toContain('止めたり');
+  });
+
+  it('参加ファイルに譜面は入らず、受け取った側が課題曲から作り直して採点する', async () => {
+    const text = await serializeEntry(T, A, best, load, baseOf(true));
+    expect(text).not.toContain('bpmTimeline');
+    const entry = await parseEntry(text, T, baseOf(true));
+    expect(entry).toMatchObject({ player: A, results: [{ exScore: good.record.digest.exScore, verified: true }, { exScore: bms.record.digest.exScore, verified: true }] });
+    // BMS が手元にない人には、確かめていない記録として見える
+    expect((await parseEntry(text, T, baseOf(false))).results.map((r) => r?.verified)).toEqual([true, false]);
+  });
+
+  it('点数を書き換えた参加ファイルや、別の大会のものを受け取らない', async () => {
+    const text = await serializeEntry(T, A, best, load, baseOf(true));
+    const forged = JSON.parse(text) as { runs: RunBundle[]; tournament: string };
+    forged.runs[0].record.digest.exScore += 2;
+    await expect(parseEntry(JSON.stringify(forged), T, baseOf(true))).rejects.toThrow(/1曲目/);
+    await expect(parseEntry(text.replace(T.id, 'X'), T, baseOf(true))).rejects.toThrow(/別の大会/);
+    const late = JSON.parse(text) as { runs: RunBundle[] };
+    late.runs[1].record.endedAt = new Date(T.endsAt + 5000).toISOString();
+    await expect(parseEntry(JSON.stringify(late), T, baseOf(true))).rejects.toThrow(/2曲目.*期間/);
+    await expect(parseEntry(JSON.stringify(late), T, baseOf(false))).rejects.toThrow(/2曲目/);
+  });
+
+  it('記録がなければ、参加ファイルを作らない', async () => {
+    await expect(serializeEntry(T, A, [null, null], load, baseOf(true))).rejects.toThrow(/まだありません/);
+  });
+});
+
+describe('大会の順位', () => {
+  const r = (exScore: number, bp: number, verified = true): SongResult => ({ exScore, bp, lamp: 'CLEAR', placement: 'regular', playedAt: NOW, verified, notes: [] });
+  const e = (player: typeof A, ...results: (SongResult | null)[]): TournamentEntry => ({ player, results });
+
+  it('合計 EX、同点なら BP で並べ、まったく同じなら同じ順位にする', () => {
+    const C = { id: 'c'.repeat(32), name: 'シー' };
+    const D = { id: 'd'.repeat(32), name: 'ディー' };
+    const table = standings([e(A, r(100, 9), r(100, 9)), e(B, r(120, 5), r(80, 5)), e(C, r(80, 5), r(120, 5)), e(D, null, null)]);
+    expect(table.map((s) => [s.player.name, s.rank])).toEqual([['ビー', 1], ['シー', 1], ['エー', 3]]);
+    // 1曲しか遊んでいない人が、BP の少なさで上になることはない
+    expect(standings([e(A, r(200, 0), null), e(B, r(100, 9), r(100, 9))])[0].player.name).toBe('ビー');
+  });
+
+  it('何度送っても曲ごとのベストが残り、確かめた記録を優先する', () => {
+    const merged = mergeEntry([e(A, r(100, 9), r(50, 1))], e(A, r(90, 0), r(60, 1)));
+    expect(merged).toHaveLength(1);
+    expect(merged[0].results.map((x) => x?.exScore)).toEqual([100, 60]);
+    expect(mergeEntry([e(A, r(999, 0, false))], e(A, r(100, 9)))[0].results[0]?.exScore).toBe(100);
+    expect(mergeEntry([e(A, r(100, 9))], e(A, null))[0].results[0]?.exScore).toBe(100);
+  });
+});

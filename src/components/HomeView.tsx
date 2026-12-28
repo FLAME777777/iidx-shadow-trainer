@@ -28,9 +28,10 @@ import { ArenaView } from './ArenaView';
 import type { ArenaSpec } from './ArenaView';
 import type { Arena } from '../useArena';
 import { RivalView } from './RivalView';
+import { TournamentView } from './TournamentView';
 import { NoteDesignPanel } from './NoteDesignPanel';
 
-export type HomeTab = 'hub' | 'bms' | 'recommend' | 'rival' | 'arena' | 'analytics' | 'saved' | 'config';
+export type HomeTab = 'hub' | 'bms' | 'recommend' | 'rival' | 'arena' | 'tournament' | 'analytics' | 'saved' | 'config';
 
 interface HomeViewProps {
   initialTab: HomeTab;
@@ -89,6 +90,8 @@ export function HomeView({
   onClearJudgeSkin,
 }: HomeViewProps) {
   const [tab, setTab] = useState<HomeTab>(initialTab);
+  const { completeRuns, bmsRuns } = runHistory;
+  const allRuns = useMemo(() => [...completeRuns, ...bmsRuns], [completeRuns, bmsRuns]);
   const [importCode, setImportCode] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -163,6 +166,12 @@ export function HomeView({
             アリーナ
           </button>
           <button
+            className={`pill ${tab === 'tournament' ? 'active' : ''}`}
+            onClick={() => setTab('tournament')}
+          >
+            大会
+          </button>
+          <button
             className={`pill ${tab === 'analytics' ? 'active' : ''}`}
             onClick={() => setTab('analytics')}
           >
@@ -212,9 +221,18 @@ export function HomeView({
             <div className="hub-cta muted">準備中</div>
           </div>
 
+          <div className="hub-card" onClick={() => setTab('tournament')}>
+            <div className="hub-badge">PLAY</div>
+            <h2>4. カジュアル大会</h2>
+            <p>
+              課題曲とルールを決めて、誰でも大会を開けます。期間中は何度でも挑戦でき、曲ごとのベストで順位が決まります。
+            </p>
+            <div className="hub-cta">大会を見る →</div>
+          </div>
+
           <div className="hub-card" onClick={() => setTab('bms')}>
             <div className="hub-badge">NEW</div>
-            <h2>4. BMSモード</h2>
+            <h2>5. BMSモード</h2>
             <p>
               手元の BMS フォルダを読み込んで、難易度表やノーツレーダーを見ながら選び、そのまま練習できます（曲は鳴りません）。
             </p>
@@ -223,7 +241,7 @@ export function HomeView({
 
           <div className="hub-card" onClick={() => setTab('analytics')}>
             <div className="hub-badge">BPIM2風 系統分析 ＆ 7選メニュー</div>
-            <h2>5. 系統別分析・弱点対策</h2>
+            <h2>6. 系統別分析・弱点対策</h2>
             <p>
               完走履歴から12系統別の得意・不得意バーグラフを自動算出し、苦手系統や「悩み別おすすめメニュー7選」からワンクリックで対策譜面を開始できます。
             </p>
@@ -232,7 +250,7 @@ export function HomeView({
 
           <div className="hub-card" onClick={() => setTab('saved')}>
             <div className="hub-badge">ローカル保存 ＆ コード共有</div>
-            <h2>6. 保存済み・共有譜面</h2>
+            <h2>7. 保存済み・共有譜面</h2>
             <p>
               お気に入り譜面の保存リストや、サーバー不要の共有コード（{SHARE_PREFIX}...）から設定・配置・速度倍率をまとめて再現できます。
             </p>
@@ -241,7 +259,7 @@ export function HomeView({
 
           <div className="hub-card" onClick={() => setTab('config')}>
             <div className="hub-badge">カスタマイズ</div>
-            <h2>7. 全体コンフィグ</h2>
+            <h2>8. 全体コンフィグ</h2>
             <p>
               1P/2P切替、PHOENIXWAN設定、壁カバー（SUDDEN+ / LIFT）画像・動画、自作判定画像スキン、色覚配慮パレット・ノーツ配色を行えます。
             </p>
@@ -250,7 +268,7 @@ export function HomeView({
 
           <div className="hub-card" onClick={() => setTab('recommend')}>
             <div className="hub-badge">NEW</div>
-            <h2>8. リコメンド</h2>
+            <h2>9. リコメンド</h2>
             <p>
               beatoraja・LR2 のプレイ記録から今の地力と得意・不得意を推定し、ランプを更新できそうな BMS 譜面を選びます。
             </p>
@@ -259,7 +277,7 @@ export function HomeView({
 
           <div className="hub-card" onClick={() => setTab('rival')}>
             <div className="hub-badge">NEW</div>
-            <h2>9. ライバル</h2>
+            <h2>10. ライバル</h2>
             <p>
               記録のカードを渡し合って、ランプ・スコア・傾向別に比べます。生成した譜面を送って、同じ譜面で勝負もできます。
             </p>
@@ -268,7 +286,7 @@ export function HomeView({
 
           <div className="hub-card upcoming">
             <div className="hub-badge muted">Phase 3 予定</div>
-            <h2>10. 譜面創作モード</h2>
+            <h2>11. 譜面創作モード</h2>
             <p>
               ノーツをドラッグ＆ドロップで直感配置。手元音声ファイルからの自動譜面候補生成にも対応予定です。
             </p>
@@ -282,6 +300,16 @@ export function HomeView({
       {tab === 'arena' && <ArenaView arena={arena} current={arenaSpec} savedCharts={savedCharts} settings={settings} />}
       {tab === 'rival' && (
         <RivalView runs={runHistory.completeRuns} onLoadSavedChart={onLoadSavedChart} onUpdateSettings={onUpdateSettings} />
+      )}
+      {tab === 'tournament' && (
+        <TournamentView
+          current={arenaSpec.source}
+          settings={settings}
+          runs={allRuns}
+          onPlayBms={onPlayBms}
+          onLoadSavedChart={onLoadSavedChart}
+          onUpdateSettings={onUpdateSettings}
+        />
       )}
       {tab === 'recommend' && <RecommendView onLaunchSpec={onLaunchSpec} />}
 
