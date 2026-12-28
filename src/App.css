@@ -2000,3 +2000,19 @@
   white-space: nowrap;
   pointer-events: none;
 }
+
+.bms-record {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.bms-record dt {
+  color: #94a3b8;
+}
+
+.bms-record dd {
+  margin: 0;
+}

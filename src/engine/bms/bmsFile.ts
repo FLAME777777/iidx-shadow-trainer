@@ -14,7 +14,7 @@ export interface BmsSong {
 
 export const isBmsFileName = (name: string): boolean => /\.(bms|bme|bml)$/i.test(name);
 
-const headerOf = (source: string, name: string): string =>
+export const headerOf = (source: string, name: string): string =>
   new RegExp(`^\\s*#${name}\\s+(.*)$`, 'im').exec(source)?.[1].trim() ?? '';
 
 export async function readBmsSong(file: File): Promise<BmsSong> {

@@ -168,11 +168,23 @@ export async function putLegacyRun(run: Extract<StoredRun, { kind: 'legacy' }>):
 const isComplete = (r: RunRecord): boolean =>
   r.schemaVersion <= RUN_SCHEMA_VERSION && r.outcome === 'full' && !isReduced(r.config);
 
-/** 分析と履歴一覧の対象になる成績（通しプレイと旧履歴のみ） */
+/** 分析と履歴一覧の対象になる成績（通しプレイと旧履歴のみ）。後から足した項目は、残っている記録から補う */
 export function toPlayHistory(runs: readonly StoredRun[]): PlayHistoryEntry[] {
+  const counts = new Map<string, number>();
+  for (const r of runs) {
+    if (r.kind === 'run' && isComplete(r)) counts.set(r.chartHash, (counts.get(r.chartHash) ?? 0) + 1);
+  }
   return runs.filter((r) => r.kind === 'legacy' || isComplete(r)).map((r) =>
-    // 範囲を成績に書くようになる前の記録も、残っている設定から見分ける
-    r.kind === 'run' && isBmsCn(r.config) ? { ...r.entry, cnRange: 'bms' as const } : r.entry
+    r.kind === 'legacy'
+      ? r.entry
+      : {
+          ...r.entry,
+          ...(isBmsCn(r.config) ? { cnRange: 'bms' as const } : {}),
+          chartHash: r.chartHash,
+          bp: r.digest.counts.BAD + r.digest.counts.POOR,
+          maxCombo: r.digest.maxCombo,
+          playCount: counts.get(r.chartHash),
+        }
   );
 }
 
