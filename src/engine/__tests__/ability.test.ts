@@ -4,6 +4,7 @@ import type { ChartFeatures } from '../ability/difficulty';
 import { clearProbability, fitAbility } from '../ability/model';
 import { toObservations, weightAt } from '../ability/observations';
 import type { PlayedChart } from '../ability/observations';
+import { isAbandoned, reachOf } from '../ability/reach';
 import { DEFAULT_ABILITY_SETTINGS } from '../ability/settings';
 import type { BmsGauge, BmsLamp, BmsPlay } from '../bms/bmsPlay';
 import { BMS_RADAR_AXES } from '../bms/bmsRadar';
@@ -178,5 +179,38 @@ describe('能力の推定', () => {
   it('どの軸の名前も、傾向として扱う', () => {
     const { common } = fitAbility([], { now: NOW });
     expect(Object.keys(common.traits)).toEqual([...BMS_RADAR_AXES] satisfies BmsRadarAxis[]);
+  });
+});
+
+describe('達成した譜面の分布から読む', () => {
+  const s = DEFAULT_ABILITY_SETTINGS;
+  const off = { ...s, reachSd: Infinity, dropAbandoned: false };
+  const levelOf = (charts: PlayedChart[], settings = s, now = NOW) => fitAbility(toObservations(charts, settings), { now, settings }).lamps.HARD.overall.value;
+  /** 易しい譜面に、昔のまま残った低いランプ */
+  const abandoned = Array.from({ length: 1000 }, (_, i) =>
+    chart(`old${i}`, features(8 + (i % 4)), [play('EASY', null, null, { kind: 'best', bp: 200, notes: 1000 })])
+  );
+
+  it('放置した低いランプがいくら残っていても、地力は下がらない', () => {
+    const now = simulate(200);
+    const before = levelOf(now, off) - levelOf([...now, ...abandoned], off);
+    expect(before).toBeGreaterThan(0.1);
+    expect(Math.abs(levelOf([...now, ...abandoned]) - levelOf(now))).toBeLessThan(before / 2);
+  });
+
+  it('最近の記録がそろっていれば、分布ではほとんど動かない', () => {
+    const now = simulate(200);
+    expect(Math.abs(levelOf(now) - levelOf(now, { ...s, reachSd: Infinity }))).toBeLessThan(0.3);
+  });
+
+  it('上位の境目より上の失敗と、日時の分かる失敗は外さない', () => {
+    const observations = observe([...simulate(200), ...abandoned]);
+    const reach = reachOf(observations, s);
+    const dropped = observations.filter((o) => isAbandoned(o, reach));
+    expect(dropped.length).toBeGreaterThan(0);
+    for (const o of dropped) expect(o.playedAt === null && !o.cleared && o.difficulty < reach[o.lamp]!.edge).toBe(true);
+    // 日時のない記録だけの人では外さない
+    const undated = observe(abandoned);
+    expect(undated.some((o) => isAbandoned(o, reachOf(undated, s)))).toBe(false);
   });
 });

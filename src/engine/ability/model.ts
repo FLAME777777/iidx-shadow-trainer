@@ -5,6 +5,7 @@ import type { BmsRadarAxis, BmsRadarValues } from '../bms/bmsRadar';
 import type { ChartFeatures } from './difficulty';
 import { recentWeightAt, weightAt } from './observations';
 import type { Observation } from './observations';
+import { isAbandoned, reachOf } from './reach';
 import { DEFAULT_ABILITY_SETTINGS } from './settings';
 import type { AbilitySettings } from './settings';
 
@@ -136,7 +137,8 @@ export interface FitOptions {
  */
 export function fitAbility(observations: readonly Observation[], { now, settings = DEFAULT_ABILITY_SETTINGS, useTraits = true }: FitOptions): Ability {
   const { slope, slopeSd } = settings;
-  const weights = observations.map((o) => weightAt(o, now, settings));
+  const reach = reachOf(observations, settings);
+  const weights = observations.map((o) => (settings.dropAbandoned && isAbandoned(o, reach) ? 0 : weightAt(o, now, settings)));
   const design = (o: Observation): number[] => {
     const k = soften(slope, o.difficultySd);
     return [k, (CENTER - o.difficulty) * k, ...(useTraits ? vector(o.traits).map((z) => z * k) : NO_TRAITS)];
@@ -189,6 +191,26 @@ export function fitAbility(observations: readonly Observation[], { now, settings
   for (let k = 0; k < lampCount; k++) {
     lamps[TARGET_LAMPS[k]].overall.value += shiftFor(everything.filter((i) => lampOf[i] === k), settings.lampSd);
   }
+
+  // 達成した譜面の分布から読んだ水準と合わせる。最近の記録が多ければほとんど動かず、途切れているほど分布に寄る
+  const moves: number[] = [];
+  for (let k = 0; k < lampCount; k++) {
+    const lamp = TARGET_LAMPS[k];
+    const read = reach[lamp]?.ability ?? null;
+    if (read === null || !Number.isFinite(settings.reachSd)) continue;
+    const a = lamps[lamp];
+    let info = 0;
+    observations.forEach((o, i) => {
+      if (lampOf[i] !== k || recent[i] === 0) return;
+      const p = sigmoid(logit(a, o, useTraits));
+      info += recent[i] * a.slope ** 2 * p * (1 - p);
+    });
+    const trust = 1 / settings.reachSd ** 2;
+    const move = ((read - a.overall.value) * trust) / (info + trust);
+    a.overall.value += move;
+    moves.push(move);
+  }
+  if (moves.length > 0) common.overall.value += moves.reduce((s, v) => s + v, 0) / moves.length;
 
   const ability: Ability = { common, lamps, chartOffsets: new Map(), settings };
   const byChart = new Map<string, number[]>();
