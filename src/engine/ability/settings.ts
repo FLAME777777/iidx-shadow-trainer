@@ -10,6 +10,8 @@ export interface AbilitySettings {
    * 上の2つだけだと、失敗が先に消えて成功ばかりが残り、見込みが高く出すぎる
    */
   recentHalfLifeDays: number;
+  /** 最近の実績で水準を合わせ直すか。false は、当たり具合を比べるときだけ使う */
+  recenter: boolean;
   /** 日時のない記録（LR2 など）の効き目 */
   undatedWeight: number;
   /** 上のランプを取ったとき、下のランプも取れるとみなす強さ。HARD を取っても NORMAL を取れるとは限らない */
@@ -45,6 +47,7 @@ export const DEFAULT_ABILITY_SETTINGS: AbilitySettings = {
   successHalfLifeDays: 270,
   failureHalfLifeDays: 45,
   recentHalfLifeDays: 30,
+  recenter: true,
   undatedWeight: 0.3,
   impliedWeight: 0.5,
   attemptShare: 0.1,

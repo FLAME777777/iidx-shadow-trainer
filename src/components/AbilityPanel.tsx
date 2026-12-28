@@ -1,7 +1,15 @@
 import { RULERS } from '../engine/ability/domains';
+import { ORIGINS } from '../engine/ability/observations';
+import type { Origin } from '../engine/ability/observations';
 import type { Domain } from '../engine/ability/domains';
 import type { Diagnosis, TraitDiagnosis } from '../engine/ability/diagnosis';
 
+const ORIGIN_LABELS: Record<Origin, string> = {
+  measured: '実測（記録にあるランプと、ゲージの分かる失敗）',
+  implied: '補完（上のランプを取ったので、下も取れるとみなした）',
+  guessed: '推定した失敗（同じころに狙っていたランプから判断）',
+  bp: '推定した失敗（BP が多すぎて取れないと判断）',
+};
 const signed = (v: number): string => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`;
 const percent = (p: number): string => `${Math.round(p * 100)}%`;
 
@@ -73,6 +81,15 @@ export function AbilityPanel({ diagnosis }: { diagnosis: Diagnosis }) {
           </div>
         ))}
       </div>
+      <details className="panel-sub">
+        <summary>
+          推定に使った結果 {ORIGINS.reduce((s, k) => s + diagnosis.origins[k], 0).toLocaleString()} 件の内訳
+        </summary>
+        <ul>
+          {ORIGINS.map((k) => <li key={k}>{ORIGIN_LABELS[k]}: {diagnosis.origins[k].toLocaleString()} 件</li>)}
+          <li>このうち、いつの記録か分からないもの: {diagnosis.undated.toLocaleString()} 件（弱く数えます）</li>
+        </ul>
+      </details>
       <h3 className="folder-heading">傾向ごとの得意・不得意</h3>
       <p className="panel-sub">
         その傾向が目立つ譜面で、地力が{unit}の何段ぶん変わるか。右（青）が得意、左（赤）が苦手、白い線は誤差の範囲。行を押すと根拠が出ます。

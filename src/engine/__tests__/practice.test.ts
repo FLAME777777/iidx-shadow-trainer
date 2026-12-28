@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Profile } from '../ability/candidates';
 import { PRACTICE_GOALS, makePractice, weakPoints } from '../ability/practice';
+import { checkPractices, entryOf } from '../ability/practiceLog';
+import { GENERATOR_VERSION } from '../limits';
+import type { RunRecord } from '../runTypes';
 import { fitAbility } from '../ability/model';
 import { BMS_RADAR_AXES } from '../bms/bmsRadar';
 import { analyzeGenerated } from '../traitGenerator';
@@ -39,6 +42,17 @@ describe('苦手を埋める練習譜面', () => {
 
   it('どの軸でも、狙いどおりの譜面を作れる', () => {
     for (const axis of BMS_RADAR_AXES) expect([axis, makePractice(person(13), axis, 'main', 3).missed]).toEqual([axis, false]);
+  });
+
+  it('出した見込みを、最初に通したプレイの結果と比べる', () => {
+    const p = makePractice(person(13), 'jack', 'main', 5);
+    expect(p.lamp).not.toBe('EASY');
+    const entry = entryOf(p, 'jack', 'bms', Date.UTC(2026, 0, 1));
+    const run = (startedAt: string, clearLamp: string, config = p.spec.config) =>
+      ({ outcome: 'full', initialRate: 1, controls: [], startedAt, config, versions: { generator: GENERATOR_VERSION }, entry: { clearLamp, gaugeType: 'hard' } }) as unknown as RunRecord;
+    const checks = checkPractices([entry], [run('2026-01-03', 'HARD CLEAR'), run('2026-01-02', 'FAILED'), run('2026-01-02', 'HARD CLEAR', { ...p.spec.config, seed: 99 })]);
+    expect(checks[1]).toEqual({ stage: 'main', attempts: 1, cleared: 0, expected: p.chances.hard });
+    expect(checks[0].attempts).toBe(0);
   });
 
   it('苦手と言い切れる傾向だけを出す。推定中と、誤差の範囲のものは出さない', () => {

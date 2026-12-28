@@ -8,7 +8,8 @@ import { reachOf } from './reach';
 import { CONFIDENT } from './folders';
 import { clearProbability, traitConfidence } from './model';
 import { linkedLabel } from './tableScale';
-import type { Observation } from './observations';
+import { ORIGINS } from './observations';
+import type { Observation, Origin } from './observations';
 
 export interface LampDiagnosis {
   lamp: TargetLamp;
@@ -53,6 +54,10 @@ export interface Diagnosis {
   /** sl・st の表があるか */
   hasLinked: boolean;
   traits: TraitDiagnosis[];
+  /** 推定に使った結果の数を、出どころごとに数えたもの */
+  origins: Record<Origin, number>;
+  /** うち、いつの記録か分からないもの */
+  undated: number;
 }
 
 /** 誤差がこの難易度より大きければ、数字を出さずに「推定中」とする */
@@ -71,7 +76,7 @@ export function diagnose({ domain, ability, observations, candidates, now, scale
   // 同じ譜面での失敗を何度も数えないように、譜面とランプごとに最新の結果だけを見る
   const latest = new Map<string, Observation>();
   for (const o of observations) {
-    if (o.inferred || !o.traits || (o.playedAt !== null && now - o.playedAt > EVIDENCE_DAYS * DAY)) continue;
+    if (o.origin === 'bp' || !o.traits || (o.playedAt !== null && now - o.playedAt > EVIDENCE_DAYS * DAY)) continue;
     const id = `${o.chart}|${o.lamp}`;
     if ((latest.get(id)?.playedAt ?? -1) < (o.playedAt ?? 0)) latest.set(id, o);
   }
@@ -93,6 +98,8 @@ export function diagnose({ domain, ability, observations, candidates, now, scale
         reached: reach[lamp] ? ruler.label(reach[lamp].edge) : null,
       };
     }),
+    origins: Object.fromEntries(ORIGINS.map((k) => [k, observations.filter((o) => o.origin === k).length])) as Record<Origin, number>,
+    undated: observations.filter((o) => o.playedAt === null).length,
     hasLinked: scales.some((s) => s.symbol === 'sl' || s.symbol === 'st'),
     traits: ruler.axes.map((axis) => {
       const { value, sd } = ability.common.traits[axis];

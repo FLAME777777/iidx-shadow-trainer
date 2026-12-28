@@ -320,7 +320,7 @@ export function HomeView({
           onBorrowSetup={onBorrowSetup}
         />
       )}
-      {tab === 'recommend' && <RecommendView onLaunchSpec={onLaunchSpec} />}
+      {tab === 'recommend' && <RecommendView runs={completeRuns} onLaunchSpec={onLaunchSpec} />}
 
       {tab === 'analytics' && (
         <AnalyticsView

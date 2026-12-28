@@ -227,7 +227,7 @@ export function surpriseFolder(profile: Profile): Record<SurpriseKind, SurpriseI
   const out: Record<SurpriseKind, SurpriseItem[]> = { weapon: [], over: [], slip: [] };
   const failures = new Map<string, TargetLamp>();
   for (const o of profile.observations) {
-    if (o.cleared || o.inferred || o.playedAt === null || profile.now - o.playedAt > SLIP_DAYS * DAY) continue;
+    if (o.cleared || o.origin === 'bp' || o.playedAt === null || profile.now - o.playedAt > SLIP_DAYS * DAY) continue;
     const before = failures.get(o.chart);
     if (!before || TARGET_LAMPS.indexOf(o.lamp) < TARGET_LAMPS.indexOf(before)) failures.set(o.chart, o.lamp);
   }

@@ -1,4 +1,5 @@
 import { useContext, useState } from 'react';
+import type { RunRecord } from '../engine/runTypes';
 import type { ReactNode } from 'react';
 import { RULERS } from '../engine/ability/domains';
 import type { Domain } from '../engine/ability/domains';
@@ -111,12 +112,12 @@ function SurpriseFolder() {
 
 type OnLaunchSpec = (spec: CountermeasureLaunchSpec) => void;
 
-function AbilityFolder({ onLaunchSpec }: { onLaunchSpec: OnLaunchSpec }) {
+function AbilityFolder({ runs, onLaunchSpec }: { runs: readonly RunRecord[]; onLaunchSpec: OnLaunchSpec }) {
   const weak = useAbility('weakPoints', null);
   return (
     <>
       <Answered answer={useAbility('diagnosis', null)}>{(d) => <AbilityPanel diagnosis={d} />}</Answered>
-      <Answered answer={weak}>{(points) => <WeakPractice points={points} onLaunchSpec={onLaunchSpec} />}</Answered>
+      <Answered answer={weak}>{(points) => <WeakPractice points={points} runs={runs} onLaunchSpec={onLaunchSpec} />}</Answered>
     </>
   );
 }
@@ -155,7 +156,7 @@ const DOMAIN_KEY = storageKey('recommend-domain');
 const DOMAINS: { id: Domain; label: string }[] = [{ id: 'bms', label: 'BMS' }, { id: 'iidx', label: 'IIDX（スコアデータ）' }];
 
 /** BMS と IIDX は、記録も難しさのものさしも別々に扱う */
-export function RecommendView({ onLaunchSpec }: { onLaunchSpec: OnLaunchSpec }) {
+export function RecommendView({ runs, onLaunchSpec }: { runs: readonly RunRecord[]; onLaunchSpec: OnLaunchSpec }) {
   const [domain, setDomain] = useState<Domain>(() => (localStorage.getItem(DOMAIN_KEY) === 'iidx' ? 'iidx' : 'bms'));
   return (
     <DomainContext value={domain}>
@@ -178,12 +179,12 @@ export function RecommendView({ onLaunchSpec }: { onLaunchSpec: OnLaunchSpec }) 
           </button>
         ))}
       </div>
-      <Recommend key={domain} domain={domain} onLaunchSpec={onLaunchSpec} />
+      <Recommend key={domain} domain={domain} runs={runs} onLaunchSpec={onLaunchSpec} />
     </DomainContext>
   );
 }
 
-function Recommend({ domain, onLaunchSpec }: { domain: Domain; onLaunchSpec: OnLaunchSpec }) {
+function Recommend({ domain, onLaunchSpec, runs }: { runs: readonly RunRecord[]; domain: Domain; onLaunchSpec: OnLaunchSpec }) {
   const isBms = domain === 'bms';
   const [folder, setFolder] = useState<FolderId>('fifty');
   const [includeMissing, setIncludeMissing] = useState(false);
@@ -234,7 +235,7 @@ function Recommend({ domain, onLaunchSpec }: { domain: Domain; onLaunchSpec: OnL
         </label>
       )}
       {folder === 'surprise' && <SurpriseFolder />}
-      {folder === 'ability' && <AbilityFolder onLaunchSpec={onLaunchSpec} />}
+      {folder === 'ability' && <AbilityFolder runs={runs} onLaunchSpec={onLaunchSpec} />}
       {folder === 'trait' && <TraitFolder pool={pool} />}
       {(folder === 'fifty' || folder === 'recover') && <PlainFolder key={folder} query={folder} pool={pool} />}
     </div>

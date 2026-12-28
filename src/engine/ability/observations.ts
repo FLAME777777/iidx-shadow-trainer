@@ -5,6 +5,16 @@ import { traitsForOption } from './difficulty';
 import type { ChartFeatures } from './difficulty';
 import type { AbilitySettings } from './settings';
 
+/**
+ * その結果が、記録のどこから来たか。
+ * - measured … そのまま記録にあるもの（取ったランプと、ゲージの分かる失敗）
+ * - implied … 補ったもの。上のランプを取ったので、下のランプも取れるとみなした
+ * - guessed … 推定した失敗。ゲージが分からず、同じころに狙っていたランプから判断した
+ * - bp … 推定した失敗。狙ったかは分からないが、BP が多すぎて取れない
+ */
+export type Origin = 'measured' | 'implied' | 'guessed' | 'bp';
+export const ORIGINS: readonly Origin[] = ['measured', 'implied', 'guessed', 'bp'];
+
 /** 1つの譜面の1つのランプに、挑んだ結果 */
 export interface Observation {
   chart: string;
@@ -13,8 +23,7 @@ export interface Observation {
   playedAt: number | null;
   /** 古さなどを反映する前の強さ */
   strength: number;
-  /** 挑んだ記録はなく、BP から取れなかったと判断したもの */
-  inferred: boolean;
+  origin: Origin;
   difficulty: number;
   difficultySd: number;
   traits: BmsRadarValues | null;
@@ -141,7 +150,7 @@ export function toObservations(charts: readonly PlayedChart[], settings: Ability
           cleared,
           playedAt,
           strength: inferred ? settings.bpWeight : cleared && rank > target ? settings.impliedWeight : guess,
-          inferred,
+          origin: inferred ? 'bp' : cleared ? (rank > target ? 'implied' : 'measured') : lamp === goal ? 'measured' : 'guessed',
           difficulty: features.difficulty,
           difficultySd: features.difficultySd,
           traits: features.traits && traitsForOption(features.traits, play.option),

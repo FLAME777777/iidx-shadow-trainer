@@ -5,9 +5,10 @@ import { generateChart } from '../generator';
 import { randomSeed } from '../prng';
 import { DEFAULT_GENERATOR_CONFIG } from '../share';
 import { configForTraits } from '../traitGenerator';
-import type { CountermeasureLaunchSpec, DifficultyLevel, GeneratorConfig } from '../types';
+import type { CountermeasureLaunchSpec, DifficultyLevel, GaugeType, GeneratorConfig } from '../types';
 import { openLamps } from './candidates';
 import type { Candidate, Profile } from './candidates';
+import type { ChartFeatures } from './difficulty';
 import { RULERS } from './domains';
 import { CONFIDENT, TARGET_RANGE } from './folders';
 import { clearProbability, traitConfidence } from './model';
@@ -35,11 +36,14 @@ export interface Practice {
   /** できた譜面を同じ能力推定にかけた結果 */
   chance: number;
   lamp: TargetLamp;
+  /** アプリのゲージごとの見込み。遊んだあとの答え合わせに使う */
+  chances: Record<GaugeType, number>;
   /** 狙った傾向が出なかった */
   missed: boolean;
 }
 
-const LAMPS_TO_AIM: readonly TargetLamp[] = ['EASY', 'CLEAR', 'HARD'];
+/** アプリに EASY ゲージはないので、EASY の見込みで選ぶと、遊ぶときは表示より難しくなる */
+const LAMPS_TO_AIM: readonly TargetLamp[] = ['CLEAR', 'HARD'];
 
 /** 練習で狙うのにふつうのランプのうち、いちばん確かに分かっているもので測る */
 function surestLamp({ ability, domain }: Profile): TargetLamp {
@@ -58,13 +62,15 @@ export function makePractice(profile: Profile, axis: BmsRadarAxis, stage: Practi
   const base: GeneratorConfig = { ...DEFAULT_GENERATOR_CONFIG, measures: MEASURES, seed, ...AXIS_BASE[axis] };
   if (profile.domain === 'iidx') delete base.cnRange;
   const ruler = RULERS[profile.domain];
+  const chanceFor = (l: TargetLamp, features: ChartFeatures) => clearProbability(profile.ability, l, features);
   const attempt = (level: number): Practice & { difficulty: number } => {
     const { config, missing } = configForTraits(base, level as DifficultyLevel, [tag]);
     const chart = generateChart(config);
     const features = ruler.measure(chart);
     return {
       stage, lamp, level: level as DifficultyLevel, missed: missing.length > 0,
-      chance: clearProbability(profile.ability, lamp, features),
+      chance: chanceFor(lamp, features),
+      chances: { normal: chanceFor('CLEAR', features), hard: chanceFor('HARD', features), 'ex-hard': chanceFor('EX-HARD', features) },
       difficulty: features.difficulty,
       spec: { title: '', reason: '', config, placement: 'regular', playbackRate: 1, targetTags: [tag] },
     };

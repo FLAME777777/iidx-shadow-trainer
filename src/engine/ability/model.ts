@@ -177,7 +177,7 @@ export function fitAbility(observations: readonly Observation[], { now, settings
   // 水準の合わせ直し。まず全ランプ共通のずれを、次にランプごとのずれを求める
   const recent = observations.map((o) => recentWeightAt(o, now, settings));
   const shiftFor = (indexes: readonly number[], sd: number): number =>
-    solveOffset(
+    !settings.recenter ? 0 : solveOffset(
       indexes.map((i) => {
         const a = lamps[observations[i].lamp];
         return { base: logit(a, observations[i], useTraits), k: a.slope * soften(a.slope, observations[i].difficultySd), y: Number(observations[i].cleared), weight: recent[i] };
