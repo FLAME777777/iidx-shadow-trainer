@@ -19,6 +19,7 @@ import { RensaraStylePicker } from './components/RensaraStylePicker';
 import { BestLane } from './components/BestLane';
 import { OpponentLane } from './components/OpponentLane';
 import { RandomTrainer } from './components/RandomTrainer';
+import type { TournamentAttempt } from './components/TournamentView';
 import { ReplayView } from './components/ReplayView';
 import { BmsSoundSettings } from './components/BmsSoundSettings';
 import { ResultView } from './components/ResultView';
@@ -243,6 +244,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ControlTab>('generator');
   /** 選曲から始めた BMS。null なら、下の設定から生成した譜面を流す */
   const [bmsChart, setBmsChart] = useState<ChartData | null>(null);
+  const [attempt, setAttempt] = useState<TournamentAttempt | null>(null);
   const [genConfig, setGenConfigOnly] = useState<GeneratorConfig>(() => ({
     ...DEFAULT_GENERATOR_CONFIG,
   }));
@@ -378,6 +380,8 @@ export default function App() {
 
   const generatedChart = useMemo(() => generateChart(genConfig), [genConfig]);
   const baseChart = bmsChart ?? generatedChart;
+  /** 大会の挑戦中に、次の配置を引く。挑戦中でないか、並びが決まっている配置なら null */
+  const drawPlacement = attempt?.target === (bmsChart ?? genConfig) && RANDOM_PLACEMENTS.includes(settings.placement) ? attempt.draw : null;
 
   const { chart, placementProcessor, placement, placementSeed } = useMemo(() => {
     const built = buildPlayChart(baseChart, settings.placement, settings.placementSeed);
@@ -1100,6 +1104,7 @@ export default function App() {
   /** 配置を引き直したあと、新しい譜面ができたらすぐに始める */
   const quickStartRef = useRef(false);
   const retrySame = () => {
+    if (drawPlacement) return retryShuffled();
     setPlayResult(null);
     handleReset();
     startPlayback();
@@ -1107,7 +1112,8 @@ export default function App() {
   const retryShuffled = () => {
     setPlayResult(null);
     quickStartRef.current = true;
-    setSettings((s) => ({ ...s, placementSeed: randomSeed() }));
+    const placementSeed = drawPlacement?.() ?? randomSeed();
+    setSettings((s) => ({ ...s, placementSeed }));
   };
   useEffect(() => {
     if (!quickStartRef.current) return;
@@ -1608,6 +1614,11 @@ export default function App() {
 
   const handleReset = () => {
     retireMatch();
+    // 大会では、始めた後にやり直すと次の配置になる
+    if (drawPlacement && session.judge.getSnapshot().judgedCount > 0) {
+      const placementSeed = drawPlacement();
+      setSettings((s) => ({ ...s, placementSeed }));
+    }
     audioRef.current?.reset();
     session.restart('start', 0);
     setLiveJudge(session.judge.getSnapshot());
@@ -2077,6 +2088,7 @@ export default function App() {
             setSavedCharts((prev) => prev.filter((item) => item.id !== id))
           }
           onUpdateSettings={(updater) => setSettings(updater)}
+          onTournamentAttempt={setAttempt}
           onOpenControllerModal={() => setShowControllerModal(true)}
           onUploadCoverMedia={(slot, e) => void handleUploadCoverMedia(slot, e)}
           onClearCoverMedia={(slot) => void handleClearCoverMedia(slot)}
@@ -2387,7 +2399,8 @@ export default function App() {
                     </button>
                   ))}
                 </div>
-                {settings.placement === 'random' && arena.state.room?.phase !== 'playing' && (
+                {drawPlacement && <div className="panel-sub">大会の挑戦中です。並びは自動で決まり、やり直すたびに次の配置になります。</div>}
+                {settings.placement === 'random' && !drawPlacement && arena.state.room?.phase !== 'playing' && (
                   <RandomTrainer config={chart.config} seed={settings.placementSeed} onSeed={(seed) => setSettings((s) => ({ ...s, placementSeed: seed }))} />
                 )}
                 <div className="inline-row">
@@ -2572,7 +2585,8 @@ export default function App() {
                       </button>
                     ))}
                   </div>
-                  {settings.placement === 'random' && <RandomTrainer config={chart.config} seed={settings.placementSeed} onSeed={(seed) => setSettings((s) => ({ ...s, placementSeed: seed }))} />}
+                  {drawPlacement && <div className="panel-sub">大会の挑戦中です。並びは自動で決まり、やり直すたびに次の配置になります。</div>}
+                  {settings.placement === 'random' && !drawPlacement && <RandomTrainer config={chart.config} seed={settings.placementSeed} onSeed={(seed) => setSettings((s) => ({ ...s, placementSeed: seed }))} />}
                   <div className="inline-row">
                     <span className="panel-sub">速度倍率:</span>
                     {RATE_PRESETS.map((r) => (

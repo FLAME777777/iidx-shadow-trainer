@@ -46,7 +46,7 @@ describe('打鍵ログの検証', () => {
   };
 
   it('本物のプレイは、配置オプションつきでも認める', () => {
-    expect(verifyRun(good)).toEqual({ ok: true, problems: [], notes: [] });
+    expect(verifyRun(good)).toEqual({ ok: true, problems: [], notes: [], offSpeed: false });
   });
 
   it('点数だけ、譜面だけ、設定だけを書き換えた記録を認めない', () => {

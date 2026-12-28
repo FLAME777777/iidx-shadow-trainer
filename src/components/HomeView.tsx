@@ -30,6 +30,7 @@ import type { Arena } from '../useArena';
 import { RivalView } from './RivalView';
 import { FirstTableChoice } from './TableChooser';
 import { TournamentView } from './TournamentView';
+import type { TournamentAttempt } from './TournamentView';
 import { NoteDesignPanel } from './NoteDesignPanel';
 
 export type HomeTab = 'hub' | 'bms' | 'recommend' | 'rival' | 'arena' | 'tournament' | 'analytics' | 'saved' | 'config';
@@ -56,6 +57,7 @@ interface HomeViewProps {
   onLoadSharedChart: (decoded: DecodedShareResult) => void;
   onDeleteSavedChart: (id: string) => void;
   onUpdateSettings: (updater: (prev: PlaySettings) => PlaySettings) => void;
+  onTournamentAttempt: (attempt: TournamentAttempt | null) => void;
   onOpenControllerModal: () => void;
   onUploadCoverMedia: (slot: 'sudden' | 'lift', e: ChangeEvent<HTMLInputElement>) => void;
   onClearCoverMedia: (slot: 'sudden' | 'lift') => void;
@@ -84,6 +86,7 @@ export function HomeView({
   onLoadSharedChart,
   onDeleteSavedChart,
   onUpdateSettings,
+  onTournamentAttempt,
   onOpenControllerModal,
   onUploadCoverMedia,
   onClearCoverMedia,
@@ -311,6 +314,7 @@ export function HomeView({
           onPlayBms={onPlayBms}
           onLoadSavedChart={onLoadSavedChart}
           onUpdateSettings={onUpdateSettings}
+          onAttempt={onTournamentAttempt}
         />
       )}
       {tab === 'recommend' && <RecommendView onLaunchSpec={onLaunchSpec} />}

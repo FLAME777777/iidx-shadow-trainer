@@ -1,8 +1,9 @@
 import { computeChartHash } from '../chartHash';
+import { JUDGE_TIMINGS } from '../judge';
 import { generateChart } from '../generator';
 import { GENERATOR_VERSION } from '../limits';
 import { buildPlayChart } from '../playChart';
-import { replayRun, verifyReplay } from '../replay';
+import { replayRun, verifyReplay, windowsOf } from '../replay';
 import type { RunBundle } from '../runTypes';
 
 export interface RunCheck {
@@ -12,6 +13,8 @@ export interface RunCheck {
   problems: string[];
   /** 認めるが、人が見て確かめた方がよい点 */
   notes: string[];
+  /** 譜面の進む速さが、実時間と合わない。大会では認めない */
+  offSpeed: boolean;
 }
 
 /** 開始・終了の記録と譜面の長さのずれを、どこまで許すか */
@@ -51,6 +54,11 @@ export function verifyRun(bundle: RunBundle): RunCheck {
   const replay = verifyReplay(bundle);
   if (!replay.matches) problems.push(replay.sameJudgeVersion ? '打鍵から採点し直した結果が、成績と合いません' : '判定の版が違い、同じ採点になりません');
 
+  // 判定幅は、名前だけでなく数値も確かめる。幅を広げて採点し直せば、どんな打鍵でも高い点になる
+  const timing = record.judgeTiming?.id ?? 'normal';
+  if (JSON.stringify(windowsOf(record)) !== JSON.stringify(JUDGE_TIMINGS[timing])) problems.push('判定幅の数値が、設定と合いません');
+  if (record.initialNoteCount !== chart.notes.length) problems.push('譜面の一部しか採点していません');
+
   // 4. 時刻のつじつま
   const lastNote = chart.notes.reduce((m, n) => Math.max(m, n.endTimeMs ?? n.timeMs), 0);
   const elapsed = Date.parse(record.endedAt) - Date.parse(record.startedAt);
@@ -61,11 +69,13 @@ export function verifyRun(bundle: RunBundle): RunCheck {
       break;
     }
   }
+  let offSpeed = false;
   if (!paused && inputs.count >= MIN_SAMPLES) {
     const last = inputs.count - 1;
     const real = (inputs.perfMs[last] - inputs.perfMs[0]) * record.initialRate;
     const speed = (inputs.chartMs[last] - inputs.chartMs[0]) / real;
-    if (!(Math.abs(speed - 1) <= SPEED_LIMIT)) notes.push(`譜面の進む速さが、実時間の ${speed.toFixed(2)} 倍です`);
+    offSpeed = !(Math.abs(speed - 1) <= SPEED_LIMIT);
+    if (offSpeed) notes.push(`譜面の進む速さが、実時間の ${speed.toFixed(2)} 倍です`);
   }
 
   // 5. 人の打鍵らしさ
@@ -75,5 +85,5 @@ export function verifyRun(bundle: RunBundle): RunCheck {
     const sd = Math.sqrt(deltas.reduce((s, v) => s + (v - mean) ** 2, 0) / deltas.length);
     if (sd < MIN_HUMAN_SD_MS) notes.push(`打鍵のばらつきが小さすぎます（${sd.toFixed(1)}ms）`);
   }
-  return { ok: problems.length === 0, problems, notes };
+  return { ok: problems.length === 0, problems, notes, offSpeed };
 }
