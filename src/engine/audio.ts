@@ -22,6 +22,7 @@ export class HandclapEngine {
   private pausedTimeMs = 0;
   private playbackRate = 1.0;
   private playing = false;
+  private capture: MediaStreamAudioDestinationNode | null = null;
 
   // 先読み窓の境界を跨いでも 2ms 以内の同種発音を正しく統合するための継続状態
   private lastKeyTriggerSec = -1;
@@ -60,6 +61,12 @@ export class HandclapEngine {
       void this.ctx.resume();
     }
     return this.ctx;
+  }
+
+  /** 鳴らす音を、録画用にも流す */
+  public captureAudio(): MediaStream {
+    this.capture ??= this.ensureAudioContext().createMediaStreamDestination();
+    return this.capture.stream;
   }
 
   public getAudioContext(): AudioContext | null {
@@ -457,6 +464,7 @@ export class HandclapEngine {
     gain.gain.value = gainValue;
     src.connect(gain);
     gain.connect(this.ctx.destination);
+    if (this.capture) gain.connect(this.capture);
     this.scheduledNodes.add(src);
     src.onended = () => {
       this.scheduledNodes.delete(src);

@@ -15,6 +15,7 @@ import type {
   PlaySettings,
   SavedChartItem,
 } from '../engine/types';
+import type { RunRecord } from '../engine/runTypes';
 import type { RunHistory } from '../useRunHistory';
 import { analyzeGenerated } from '../engine/traitGenerator';
 import { AnalyticsView } from './AnalyticsView';
@@ -36,6 +37,8 @@ interface HomeViewProps {
   currentLevel: DifficultyLevel;
   savedCharts: SavedChartItem[];
   runHistory: RunHistory;
+  /** 保存してある記録のリザルトを開く */
+  onOpenRun: (record: RunRecord) => void;
   connectedGamepad: string | null;
   suddenMedia: CoverMediaAsset | null;
   liftMedia: CoverMediaAsset | null;
@@ -62,6 +65,7 @@ export function HomeView({
   currentLevel,
   savedCharts,
   runHistory,
+  onOpenRun,
   connectedGamepad,
   suddenMedia,
   liftMedia,
@@ -271,6 +275,7 @@ export function HomeView({
       {tab === 'analytics' && (
         <AnalyticsView
           runHistory={runHistory}
+          onOpenRun={onOpenRun}
           currentLevel={currentLevel}
           judgeTiming={settings.judgeTiming}
           onLaunchSpec={onLaunchSpec}
