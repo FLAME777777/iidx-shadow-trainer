@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { DEFAULT_TABLES, MANUAL_TABLES, tableFromFiles } from '../engine/bms/difficultyTable';
+import { DEFAULT_TABLES, MANUAL_TABLES, PENDING_TABLES, tableFromFiles } from '../engine/bms/difficultyTable';
 import type { DifficultyTable } from '../engine/bms/difficultyTable';
 import { requestTable, subscribeTables, tableProgress } from '../engine/bms/tableLoader';
 import { libraryChanged } from '../engine/bms/library';
-import { listTables, removeTable, saveTable } from '../engine/bms/tableStore';
+import { listTables, loadAutoUpdate, removeTable, saveAutoUpdate, saveTable } from '../engine/bms/tableStore';
 
 const ORDER = new Map(DEFAULT_TABLES.map((t, i) => [t.url, i]));
 
@@ -29,6 +29,9 @@ export function useBmsTables() {
 export function BmsTablePanel({ tables, progress, refresh }: ReturnType<typeof useBmsTables>) {
   const [url, setUrl] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [autoUpdate, setAutoUpdate] = useState(true);
+  useEffect(() => void loadAutoUpdate().then(setAutoUpdate).catch(() => {}), []);
+  const pending = PENDING_TABLES.filter((p) => !tables.some((t) => t.symbol === p.symbol));
   const failed = [...progress.values()].filter((p) => p.state === 'failed');
   const loading = [...progress.values()].filter((p) => p.state === 'loading');
   const nameOf = (source: string) =>
@@ -83,8 +86,21 @@ export function BmsTablePanel({ tables, progress, refresh }: ReturnType<typeof u
       {error && <div className="error-text" role="alert">{error}</div>}
       {loading.length > 0 && <div className="panel-sub" role="status">読み込み中: {loading.map((p) => nameOf(p.url)).join('、')}</div>}
       {failed.map((p) => (
-        <div key={p.url} className="error-text">{nameOf(p.url)}: {p.error}</div>
+        <div key={p.url} className={p.update ? 'panel-sub' : 'error-text'}>
+          {nameOf(p.url)}: {p.error}{p.update && '（前に読んだ内容を使います）'}
+        </div>
       ))}
+      <label className="bms-auto">
+        <input
+          type="checkbox"
+          checked={autoUpdate}
+          onChange={(e) => {
+            setAutoUpdate(e.target.checked);
+            void saveAutoUpdate(e.target.checked).catch(() => {});
+          }}
+        />
+        起動したときに、前の取得から1日以上たった表を自動で更新する
+      </label>
       <ul className="bms-table-list">
         {tables.map((t) => (
           <li key={t.source}>
@@ -101,6 +117,12 @@ export function BmsTablePanel({ tables, progress, refresh }: ReturnType<typeof u
             <span>{t.symbol} {t.name}</span>
             <span className="panel-sub">{t.note}・未読み込み</span>
             <button className="btn btn-sm" onClick={() => requestTable(t.url)}>読み込む</button>
+          </li>
+        ))}
+        {pending.map((t) => (
+          <li key={t.symbol}>
+            <span>{t.symbol} {t.name}</span>
+            <span className="panel-sub">{t.note}</span>
           </li>
         ))}
         {MANUAL_TABLES.map((t) => (

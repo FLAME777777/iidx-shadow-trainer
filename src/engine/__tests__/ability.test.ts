@@ -70,7 +70,7 @@ describe('難易度のものさし', () => {
     const table = (symbol: string, level: string) => ({ source: symbol, name: symbol, symbol, levels: [level], fetchedAt: 0,
       entries: [{ level, title: '', artist: '', md5: 'm', sha256: '', url: '', urlDiff: '' }] });
     const tables = [table('▽', '12'), table('★', '3')] as unknown as Parameters<typeof levelIndex>[0];
-    expect(levelIndex(tables).get('m')).toEqual({ symbol: '★', level: '3' });
+    expect(levelIndex(tables).index.get('m')).toEqual({ symbol: '★', level: '3', difficulty: 12.9 });
   });
 });
 

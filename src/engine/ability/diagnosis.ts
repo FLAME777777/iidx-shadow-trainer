@@ -6,12 +6,15 @@ import type { Candidate, Profile } from './candidates';
 import { difficultyLabel, levelSteps } from './difficulty';
 import { CONFIDENT } from './folders';
 import { clearProbability, traitConfidence } from './model';
+import { linkedLabel } from './tableScale';
 import type { Observation } from './observations';
 
 export interface LampDiagnosis {
   lamp: TargetLamp;
   /** 半分の確率で取れる難しさ。記録が足りなければ null */
   label: string | null;
+  /** 同じ地力を sl・st で表したもの。表がなければ null */
+  linked: string | null;
   /** 誤差の範囲（95%）。段数 */
   marginSteps: number;
   evidence: number;
@@ -43,6 +46,8 @@ export interface Diagnosis {
   /** 段数の単位。その人のいる帯で決まる */
   unit: '☆' | '★';
   lamps: LampDiagnosis[];
+  /** sl・st の表があるか */
+  hasLinked: boolean;
   traits: TraitDiagnosis[];
 }
 
@@ -52,7 +57,7 @@ const RICH = 1;
 const DAY = 86_400_000;
 const EVIDENCE_DAYS = 180;
 
-export function diagnose({ ability, observations, candidates, now }: Profile): Diagnosis {
+export function diagnose({ ability, observations, candidates, now, scales }: Profile): Diagnosis {
   // 段数の単位は、いちばん確かなランプの地力で決める
   const surest = TARGET_LAMPS.map((l) => ability.lamps[l]).reduce((a, b) => (b.evidence > a.evidence ? b : a));
   const at = surest.overall.value;
@@ -75,10 +80,12 @@ export function diagnose({ ability, observations, candidates, now }: Profile): D
       return {
         lamp,
         label: overall.sd <= MAX_SD ? difficultyLabel(overall.value) : null,
+        linked: overall.sd <= MAX_SD ? linkedLabel(scales, overall.value) : null,
         marginSteps: levelSteps(1.96 * overall.sd, overall.value),
         evidence,
       };
     }),
+    hasLinked: scales.length > 0,
     traits: BMS_RADAR_AXES.map((axis) => {
       const { value, sd } = ability.common.traits[axis];
       const confidence = traitConfidence(ability, axis);

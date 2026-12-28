@@ -15,14 +15,14 @@ function post(request: TableRequest): void {
       progress = new Map(progress).set(data.url, data);
       for (const listener of listeners) listener(progress);
       // 表が増えると、難易度の分かる譜面が増える
-      if (data.state === 'done') libraryChanged();
+      if (data.state === 'done' && !data.same) libraryChanged();
     };
   }
   worker.postMessage(request);
 }
 
 let seedStarted = false;
-/** 起動時に1度だけ呼ぶ。読み終えている表は読み直さない */
+/** 起動時に1度だけ呼ぶ。初期セットの足りない表を読み、古くなった表を更新する */
 export function startSeedingTables(): void {
   if (seedStarted || typeof Worker === 'undefined') return;
   seedStarted = true;

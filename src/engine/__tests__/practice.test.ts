@@ -13,7 +13,7 @@ function person(overall: number, jack = -0.6): Profile {
     a.overall = { value: overall, sd: 0.2 };
     a.traits.jack = { value: jack, sd: 0.05 };
   }
-  return { now: 0, ability, overallOnly: ability, observations: [], candidates: [], rivals: [] };
+  return { now: 0, ability, overallOnly: ability, observations: [], candidates: [], rivals: [], scales: [] };
 }
 
 describe('苦手を埋める練習譜面', () => {

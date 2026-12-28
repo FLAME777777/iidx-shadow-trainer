@@ -3,6 +3,8 @@ import { BMS_RADAR_AXES } from '../bms/bmsRadar';
 import type { BmsRadarAxis, BmsRadarValues } from '../bms/bmsRadar';
 import type { BmsOption } from '../bms/bmsPlay';
 import { BAND_CENTERS, BAND_MEDIANS, RADAR_TO_DIFFICULTY, TRAIT_SCALES } from './calibration';
+import { LINKED_SYMBOLS, fitTableScale, scaleValue } from './tableScale';
+import type { TableScale } from './tableScale';
 
 /**
  * 難易度のものさし。☆と▽の数字をそのまま使い、★と▼は 12 から先へ、1つ上がるごとに 0.3 進める。
@@ -81,8 +83,15 @@ export function traitDeviations(radar: BmsRadarValues, difficulty: number): BmsR
   ) as BmsRadarValues;
 }
 
-export function chartFeatures(level: { symbol: string; level: string } | null, radar: BmsRadarValues | null): ChartFeatures {
-  const fromTable = level && levelToDifficulty(level.symbol, level.level);
+export interface TableLevel {
+  symbol: string;
+  level: string;
+  /** 省くと、記号と段から決める */
+  difficulty?: number;
+}
+
+export function chartFeatures(level: TableLevel | null, radar: BmsRadarValues | null): ChartFeatures {
+  const fromTable = level && (level.difficulty ?? levelToDifficulty(level.symbol, level.level));
   const fromRadar = radar && predictDifficulty(radar);
   let difficulty: number;
   let difficultySd: number;
@@ -101,16 +110,30 @@ export function chartFeatures(level: { symbol: string; level: string } | null, r
 const TABLE_ORDER = ['★', '▼', '★★', '☆', '▽'];
 
 /** md5 と sha256 から、表のレベルを引く */
-export function levelIndex(tables: readonly DifficultyTable[]): Map<string, { symbol: string; level: string }> {
-  const index = new Map<string, { symbol: string; level: string }>();
-  const sorted = [...tables].sort((a, b) => rankOf(a.symbol) - rankOf(b.symbol));
-  for (const { symbol, entries } of sorted) {
+export function levelIndex(tables: readonly DifficultyTable[], predicted?: ReadonlyMap<string, number>): { index: Map<string, TableLevel>; scales: TableScale[] } {
+  const index = new Map<string, TableLevel>();
+  const add = ({ symbol, entries }: DifficultyTable, toDifficulty: (level: string) => number | null) => {
     for (const e of entries) {
-      if (levelToDifficulty(symbol, e.level) === null) continue;
-      for (const hash of [e.md5, e.sha256]) if (hash && !index.has(hash)) index.set(hash, { symbol, level: e.level });
+      const difficulty = toDifficulty(e.level);
+      if (difficulty === null) continue;
+      for (const hash of [e.md5, e.sha256]) if (hash && !index.has(hash)) index.set(hash, { symbol, level: e.level, difficulty });
     }
+  };
+  const sorted = [...tables].sort((a, b) => rankOf(a.symbol) - rankOf(b.symbol));
+  for (const t of sorted) add(t, (level) => levelToDifficulty(t.symbol, level));
+  // sl・st は、ここまでの表にも載っている譜面から目盛りを合わせる。sl を先に決めて、st の手がかりにも使う
+  const scales: TableScale[] = [];
+  for (const symbol of LINKED_SYMBOLS) {
+    const table = tables.find((t) => t.symbol === symbol);
+    const scale =
+      table &&
+      (fitTableScale(table, (h) => index.get(h)?.difficulty ?? null) ??
+        fitTableScale(table, (h) => index.get(h)?.difficulty ?? predicted?.get(h) ?? null));
+    if (!table || !scale) continue;
+    scales.push(scale);
+    add(table, (level) => scaleValue(scale, level));
   }
-  return index;
+  return { index, scales };
 }
 const rankOf = (symbol: string): number => (TABLE_ORDER.indexOf(symbol) + 1 || 99);
 

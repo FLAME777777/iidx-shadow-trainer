@@ -67,6 +67,7 @@ export function AbilityPanel({ diagnosis }: { diagnosis: Diagnosis }) {
           <div key={l.lamp} className="lamp-tile">
             <span className="panel-sub">{l.lamp}</span>
             <strong>{l.label ?? '推定中'}</strong>
+            {l.linked && <span className="lamp-linked">{l.linked} 相当</span>}
             <span className="panel-sub">{l.label ? `±${l.marginSteps.toFixed(1)}段` : '記録が足りません'}</span>
           </div>
         ))}
@@ -76,7 +77,7 @@ export function AbilityPanel({ diagnosis }: { diagnosis: Diagnosis }) {
         その傾向が目立つ譜面で、地力が{unit}の何段ぶん変わるか。右（青）が得意、左（赤）が苦手、白い線は誤差の範囲。行を押すと根拠が出ます。
       </p>
       <div>{traits.map((t) => <TraitRow key={t.axis} trait={t} limit={limit} />)}</div>
-      <p className="panel-sub">段数は ☆・★ の難易度表の目盛りです。sl・st での表示は、もとになる表が用意されてから足します。</p>
+      <p className="panel-sub">段数は ☆・★ の難易度表の目盛りです。{diagnosis.hasLinked ? 'sl・st は、☆・★ の表にも載っている譜面から合わせた目安です。' : 'Satellite（sl）・Stella（st）の表を読み込むと、sl・st でも表示します。'}</p>
     </>
   );
 }
