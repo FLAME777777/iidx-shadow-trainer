@@ -15,6 +15,10 @@ interface CalibrationChart {
   official: Record<string, number>;
 }
 
+/** 公式の表示上限。この値は「200 以上」という意味しか持たない */
+const OFFICIAL_CAP = 200;
+const isCapped = (value: number) => value >= OFFICIAL_CAP;
+
 const args = process.argv.slice(2);
 const flags = args.filter((a) => a.startsWith('--'));
 const roots = args.filter((a) => !a.startsWith('--'));
@@ -68,8 +72,8 @@ const rows = [...files.values()]
 
 console.log(`${rows.length} 譜面 / ${new Set(rows.map((r) => r.chart.tag)).size} 曲`);
 for (const axis of RADAR_AXES) {
-  // 低すぎる値は比が暴れ、公式値は 200 で頭打ちになるので、どちらも計算から外す
-  const used = rows.filter((r) => r.official[axis] >= 5 && r.official[axis] < 199.9 && r.amounts[axis] > 0);
+  // 低すぎる値は比が暴れるので外す。上限張り付きは正確な値ではないので、下限としてだけ確かめる
+  const used = rows.filter((r) => r.official[axis] >= 5 && !isCapped(r.official[axis]) && r.amounts[axis] > 0);
   // 100 を超えると刻みが変わる指標があるので、基準量は 100 以下の譜面だけで見積もる
   const refOf = (rs: typeof rows) => median(rs.map((r) => (100 * r.amounts[axis]) / r.official[axis]));
   const errors = (rs: typeof rows) => {
@@ -80,12 +84,14 @@ for (const axis of RADAR_AXES) {
   };
   const low = used.filter((r) => r.official[axis] <= 100);
   const high = used.filter((r) => r.official[axis] > 100);
+  const capped = rows.filter((r) => isCapped(r.official[axis]));
   const xs = used.map((r) => r.radar[axis]);
   const ys = used.map((r) => r.official[axis]);
   console.log(
     `\n[${axis}] n=${used.length} 相関=${correlation(xs, ys).toFixed(3)} 順位相関=${correlation(ranks(xs), ranks(ys)).toFixed(3)}`,
     `\n  基準量の候補=${refOf(low).toFixed(3)}（現在 ${RADAR_REFERENCE[axis]}）`,
     `\n  ズレ: 100以下 ${errors(low)}  100超 ${errors(high)}`,
+    `\n  上限張り付き=${capped.length} うち200未満に出たもの=${capped.filter((r) => r.radar[axis] < OFFICIAL_CAP).length}`,
     `\n  公式0なのに実測あり=${rows.filter((r) => r.official[axis] === 0 && r.radar[axis] > 0).length} 公式ありで実測0=${rows.filter((r) => r.official[axis] > 0 && r.amounts[axis] === 0).length}`
   );
 }
@@ -94,6 +100,7 @@ if (flags.includes('--charts')) {
   for (const r of rows) {
     const cells = RADAR_AXES.map((a) => {
       const diff = r.radar[a] - Math.round(r.official[a]);
+      if (isCapped(r.official[a])) return `200以上→${r.radar[a]}`;
       return `${Math.round(r.official[a])}→${r.radar[a]} (${diff > 0 ? '+' : ''}${diff})`;
     });
     console.log(`| ${r.chart.title.replaceAll('|', '\\|')} ${r.chart.diff} | ${cells.join(' | ')} |`);

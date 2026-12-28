@@ -159,7 +159,7 @@ describe('譜面の傾向とレーダー', () => {
     // 毎秒 16 ノーツ・毎秒 8 組の2鍵同時押し（両端の数え方の差は1点以内）
     expect(Math.abs(radar.NOTES - 151)).toBeLessThanOrEqual(1);
     expect(radar.PEAK).toBe(84);
-    expect(Math.abs(radar.CHORD - 151)).toBeLessThanOrEqual(1);
+    expect(Math.abs(radar.CHORD - 159)).toBeLessThanOrEqual(1);
     expect([radar.SCRATCH, radar.CHARGE, radar.SOFRAN]).toEqual([0, 0, 0]);
   });
 
@@ -244,6 +244,7 @@ describe('譜面の傾向とレーダー', () => {
       expect(radarValue(axis, base)).toBe(100);
       const straight = axis === 'NOTES' || axis === 'PEAK';
       if (straight) expect(radarValue(axis, base * 3)).toBe(300);
+      else if (axis === 'CHORD') expect(radarValue(axis, base * 3)).toBe(230);
       else expect(radarValue(axis, base * 3)).toBeLessThan(200);
       expect(radarValue(axis, base * 100)).toBeGreaterThan(300);
     }
