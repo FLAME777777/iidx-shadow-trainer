@@ -54,6 +54,7 @@ import { laneDensityScale } from './engine/keyLanes';
 import { startSeedingTables } from './engine/bms/tableLoader';
 import { isBmsCn } from './engine/cnBms';
 import { DIFFICULTY_LEVELS, configBandLabel, configLevelLabel, getLevelMeta } from './engine/levels';
+import { whenSteady } from './engine/steadyFrames';
 import { JUDGE_TIMINGS, JUDGE_TIMING_LABELS } from './engine/judge';
 import { DENSITY_RANGE, GENERATOR_VERSION } from './engine/limits';
 import { measureScratchKeys, scratchKeyGroup } from './engine/scratchKeys';
@@ -102,6 +103,7 @@ import { useRunHistory } from './useRunHistory';
 import type { DecodedShareResult } from './engine/share';
 import type {
   CaptureTarget,
+  ChartData,
   ChartMode,
   CnStyle,
   ControllerMapping,
@@ -191,6 +193,8 @@ const RANDOM_PLACEMENTS: PlacementOption[] = [
 ];
 
 const RATE_PRESETS = [0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0];
+/** これより長い譜面は、生成の前に「生成中」を画面に出す（小節） */
+const LONG_CHART_MEASURES = 128;
 const MEASURE_PRESETS = [16, 32, 64, 128, 256, 512, 1024];
 const DEFAULT_LANE_WIDTH = 360;
 
@@ -269,6 +273,11 @@ export default function App() {
     )
   );
   const [infiniteTick, setInfiniteTick] = useState(0);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [isPreparing, setIsPreparing] = useState(false);
+  const pendingChangesRef = useRef(0);
+  const cancelStartRef = useRef<(() => void) | null>(null);
+  const startedChartRef = useRef<ChartData | null>(null);
   const [isResizing, setIsResizing] = useState(false);
 
   const [loopSelectMode, setLoopSelectMode] = useState(false);
@@ -806,12 +815,27 @@ export default function App() {
     });
   };
 
-  const rerollChart = () => {
-    const seed = randomSeed();
-    setGenConfig((c) => reseedForTraits(c, targetTags, seed, wantSlope).config);
+  /** 生成に時間がかかる長い譜面では、先に「生成中」を画面に出してから変える */
+  const changeChart = (apply: () => void) => {
+    if (genConfig.infinite || genConfig.measures <= LONG_CHART_MEASURES) return apply();
+    pendingChangesRef.current++;
+    setIsGenerating(true);
+    requestAnimationFrame(() =>
+      setTimeout(() => {
+        pendingChangesRef.current--;
+        apply();
+        if (pendingChangesRef.current === 0) setIsGenerating(false);
+      })
+    );
   };
 
-  const toggleTargetTag = (tag: TraitTag) => {
+  const rerollChart = () => {
+    const seed = randomSeed();
+    changeChart(() => setGenConfig((c) => reseedForTraits(c, targetTags, seed, wantSlope).config));
+  };
+
+  const toggleTargetTag = (tag: TraitTag) => changeChart(() => applyTargetTag(tag));
+  const applyTargetTag = (tag: TraitTag) => {
     const next = targetTags.includes(tag)
       ? targetTags.filter((t) => t !== tag)
       : [...targetTags, tag];
@@ -868,7 +892,14 @@ export default function App() {
   };
 
   /** 再生を止める唯一の経路。音声の停止と記録の途中保存を必ず揃える。 */
+  const cancelWaitingStart = () => {
+    cancelStartRef.current?.();
+    cancelStartRef.current = null;
+    setIsPreparing(false);
+  };
+
   const pausePlayback = () => {
+    cancelWaitingStart();
     const engine = audioRef.current;
     if (!engine?.isPlaying()) return;
     session.pause(engine.pause());
@@ -878,59 +909,74 @@ export default function App() {
   const togglePlay = () => {
     const engine = audioRef.current;
     if (!engine) return;
-    if (engine.isPlaying()) {
+    if (engine.isPlaying() || cancelStartRef.current) {
       pausePlayback();
-    } else {
-      const curChart = chartRef.current;
-      const lr = loopRangeRef.current;
-      let startMs: number;
-      let shouldResetJudge = false;
-      if (lr.start !== null && lr.end !== null) {
-        const loopStartMs = beatToTimeMs(
-          curChart.bpmTimeline,
-          curChart.leadInBeats + (lr.start - 1) * 4
-        );
-        const loopEndMs = beatToTimeMs(
-          curChart.bpmTimeline,
-          curChart.leadInBeats + lr.end * 4
-        );
-        const curMs = engine.getCurrentTimeMs();
-        if (curMs >= loopStartMs && curMs < loopEndMs - 50) {
-          startMs = curMs;
-        } else {
-          startMs = loopStartMs;
-          shouldResetJudge = true;
+    } else if (startedChartRef.current !== chartRef.current || pendingChangesRef.current > 0) {
+      // 譜面を変えた後の最初の1回だけ、生成と描画の後始末が済むのを待つ
+      setIsPreparing(true);
+      cancelStartRef.current = whenSteady(
+        () => pendingChangesRef.current === 0,
+        () => {
+          cancelWaitingStart();
+          startPlayback();
         }
-      } else {
-        const curMs = engine.getCurrentTimeMs();
-        if (!curChart.config.infinite && (curMs >= curChart.totalDurationMs || curMs <= 0)) {
-          startMs = 0;
-          shouldResetJudge = true;
-        } else {
-          startMs = Math.max(0, curMs);
-        }
-      }
-      if (shouldResetJudge) {
-        session.restart(lr.start !== null && lr.end !== null ? 'loop' : 'start', startMs);
-        setLiveJudge(session.judge.getSnapshot());
-      }
-      engine.setChartTiming(curChart.bpmTimeline);
-      engine.start(
-        curChart.notes,
-        startMs,
-        Math.round(settingsRef.current.startDelaySec * 1000),
-        liveRateRef.current
       );
-      const ctx = engine.getAudioContext();
-      if (ctx) {
-        if (!clockMapRef.current) {
-          clockMapRef.current = new ClockMap(ctx, 9);
-        }
-        clockMapRef.current.sample(performance.now());
+    } else startPlayback();
+  };
+
+  const startPlayback = () => {
+    const engine = audioRef.current;
+    if (!engine) return;
+    const curChart = chartRef.current;
+    startedChartRef.current = curChart;
+    const lr = loopRangeRef.current;
+    let startMs: number;
+    let shouldResetJudge = false;
+    if (lr.start !== null && lr.end !== null) {
+      const loopStartMs = beatToTimeMs(
+        curChart.bpmTimeline,
+        curChart.leadInBeats + (lr.start - 1) * 4
+      );
+      const loopEndMs = beatToTimeMs(
+        curChart.bpmTimeline,
+        curChart.leadInBeats + lr.end * 4
+      );
+      const curMs = engine.getCurrentTimeMs();
+      if (curMs >= loopStartMs && curMs < loopEndMs - 50) {
+        startMs = curMs;
+      } else {
+        startMs = loopStartMs;
+        shouldResetJudge = true;
       }
-      session.resume(startMs);
-      setIsPlaying(true);
+    } else {
+      const curMs = engine.getCurrentTimeMs();
+      if (!curChart.config.infinite && (curMs >= curChart.totalDurationMs || curMs <= 0)) {
+        startMs = 0;
+        shouldResetJudge = true;
+      } else {
+        startMs = Math.max(0, curMs);
+      }
     }
+    if (shouldResetJudge) {
+      session.restart(lr.start !== null && lr.end !== null ? 'loop' : 'start', startMs);
+      setLiveJudge(session.judge.getSnapshot());
+    }
+    engine.setChartTiming(curChart.bpmTimeline);
+    engine.start(
+      curChart.notes,
+      startMs,
+      Math.round(settingsRef.current.startDelaySec * 1000),
+      liveRateRef.current
+    );
+    const ctx = engine.getAudioContext();
+    if (ctx) {
+      if (!clockMapRef.current) {
+        clockMapRef.current = new ClockMap(ctx, 9);
+      }
+      clockMapRef.current.sample(performance.now());
+    }
+    session.resume(startMs);
+    setIsPlaying(true);
   };
 
   const handleCaptureComplete = (target: Exclude<CaptureTarget, null>, index: number) => {
@@ -1508,7 +1554,7 @@ export default function App() {
     }));
   };
 
-  const changeLevel = (pick: (prev: GeneratorConfig) => GeneratorConfig) => {
+  const changeLevel = (pick: (prev: GeneratorConfig) => GeneratorConfig) => changeChart(() => {
     const seed = randomSeed();
     setGenConfig((prev) => {
       const next = pick(prev);
@@ -1516,7 +1562,7 @@ export default function App() {
         ? configForTraits({ ...next, seed }, next.level, targetTags, wantSlope).config
         : { ...rescaleLevelKeepingEdits(next, next.level, selectedPresetId || undefined), seed };
     });
-  };
+  });
   const handleSelectLevel = (level: DifficultyLevel) => changeLevel((prev) => ({ ...prev, level }));
   const handleSelectCnRange = (cnRange: GeneratorConfig['cnRange']) => changeLevel((prev) => ({ ...prev, cnRange }));
 
@@ -1812,7 +1858,7 @@ export default function App() {
                 </Live>
               )}
               <button className="btn btn-primary" onClick={togglePlay}>
-                {isPlaying ? '一時停止 (E3 / Space)' : '再生スタート (E3 / Space)'}
+                {isPreparing ? '準備中…' : isPlaying ? '一時停止 (E3 / Space)' : '再生スタート (E3 / Space)'}
               </button>
               <button className="btn btn-danger" onClick={handleReset}>
                 先頭へ戻す
@@ -1947,6 +1993,9 @@ export default function App() {
 
             <div className="canvas-frame" style={{ width: settings.laneWidth }}>
               <canvas ref={canvasRef} className="playfield-canvas" />
+              {(isGenerating || isPreparing) && (
+                <div className="chart-busy" role="status">{isGenerating ? '譜面を生成中…' : '準備中…'}</div>
+              )}
             </div>
 
             <div
