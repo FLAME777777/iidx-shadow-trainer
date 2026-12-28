@@ -1,5 +1,5 @@
 import { loadTable } from './difficultyTable';
-import { saveTable, seedDefaultTables } from './tableStore';
+import { saveTable, seedDefaultTables, updateOldTables } from './tableStore';
 import type { SeedProgress } from './tableStore';
 
 /** 表は最大で約7MBある。画面とプレイを止めないよう、取得・解釈・保存はすべてここで行う */
@@ -9,9 +9,12 @@ const scope = self as unknown as { postMessage(m: SeedProgress): void; onmessage
 
 scope.onmessage = ({ data }) => {
   if (data.kind === 'seed') {
-    seedDefaultTables((p) => scope.postMessage(p)).catch(() => {
-      // 保存領域を使えない環境では、表なしで動かす
-    });
+    const report = (p: SeedProgress) => scope.postMessage(p);
+    seedDefaultTables(report)
+      .then(() => updateOldTables(report))
+      .catch(() => {
+        // 保存領域を使えない環境では、表なしで動かす
+      });
     return;
   }
   const { url } = data;

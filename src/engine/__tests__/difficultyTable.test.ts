@@ -32,6 +32,12 @@ describe('難易度表の読み込み', () => {
     expect(table.entries).toHaveLength(3);
   });
 
+  it('譜面一覧が複数に分かれた表も読める', async () => {
+    const split = JSON.stringify({ name: '表', symbol: '★', data_url: ['d.json', 'e.json'] });
+    const files = { 'https://example.com/h.json': split, 'https://example.com/d.json': data, 'https://example.com/e.json': '[{"level":"5","title":"e"}]' };
+    expect((await loadTable('https://example.com/h.json', site(files))).entries).toHaveLength(4);
+  });
+
   it('ハッシュは小文字にそろえ、http(s) でないリンクは捨てる', () => {
     const [entry] = buildTable('x', JSON.parse(header), JSON.parse(data), 0).entries;
     expect(entry).toMatchObject({ level: '10', md5: MD5, url: '', urlDiff: 'https://example.com/x' });

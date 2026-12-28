@@ -2201,3 +2201,16 @@
   right: auto;
   left: 16px;
 }
+
+.bms-auto {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+  font-size: 0.85rem;
+}
+
+.lamp-linked {
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}

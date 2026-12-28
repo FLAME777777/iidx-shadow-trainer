@@ -30,6 +30,13 @@ export interface TablePreset {
   note: string;
 }
 
+/** 初期セットに入れると決めたが、読み込み元の URL をまだ受け取っていない表。url が決まったら DEFAULT_TABLES へ移す */
+export type PendingTable = Omit<TablePreset, 'url'>;
+export const PENDING_TABLES: readonly PendingTable[] = [
+  { name: 'Satellite', symbol: 'sl', note: '読み込み元の URL を準備中' },
+  { name: 'Stella', symbol: 'st', note: '読み込み元の URL を準備中' },
+];
+
 /** 初回に自動で読む表。ブラウザから直接読めることを確かめたものだけ。選び方は docs/bms-tables.md */
 export const DEFAULT_TABLES: readonly TablePreset[] = [
   { name: '通常難易度表', symbol: '☆', url: 'https://darksabun.github.io/table/archive/normal1/header.json', note: '第1期の保存版' },
@@ -135,8 +142,15 @@ export async function loadTable(url: string, fetchText: FetchText = browserFetch
     headerText = await get(found);
   }
   const header = parseJson(headerText);
-  if (!isObject(header) || text(header.data_url) === '') throw new Error('難易度表のヘッダではありません');
-  const data = parseJson(await get(new URL(text(header.data_url), headerUrl).href));
+  // 譜面一覧が複数に分かれている表もある
+  const parts = (isObject(header) && Array.isArray(header.data_url) ? header.data_url : [isObject(header) && header.data_url]).map(text).filter(Boolean);
+  if (parts.length === 0) throw new Error('難易度表のヘッダではありません');
+  const data: unknown[] = [];
+  for (const part of parts) {
+    const rows = parseJson(await get(new URL(part, headerUrl).href));
+    if (!Array.isArray(rows)) throw new Error('難易度表の形式ではありません');
+    data.push(...rows);
+  }
   return buildTable(url, header, data, now);
 }
 
