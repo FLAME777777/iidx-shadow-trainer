@@ -170,6 +170,12 @@ const FULL_KEYS_SHARE = 1.15;
 
 /** まとまりごとの濃さ */
 type PhraseRole = 'light' | 'medium' | 'dense' | 'rest';
+/**
+ * 体力型の皿の枚数を、同じ帯の実譜面の上限（docs/radar-limits.md）に収める倍率。
+ * ☆12 F〜B の譜面は、皿の多さが ☆11 の上位とほとんど変わらないため、占有率の直線より少なくする。
+ */
+const STAMINA_EASE: Partial<Record<DifficultyLevel, number>> = { 9: 0.92, 10: 0.8, 11: 0.65, 12: 0.92, 15: 0.94, 16: 0.86 };
+
 const ROLE_AMOUNT: Record<PhraseRole, number> = { light: 0.6, medium: 0.95, dense: 1.55, rest: 0 };
 
 function roleOf(phrase: number, isMix: boolean, rng: () => number): PhraseRole {
@@ -274,7 +280,7 @@ const shapeOf = (runs: readonly ScratchRun[]): string => runs.flatMap(runBeats).
  * 無限モードで途中から作っても続きが合う。
  */
 export function buildRensaraMeasure(
-  config: RhythmConfig & Pick<GeneratorConfig, 'seed' | 'reliefLevel'>,
+  config: RhythmConfig & Pick<GeneratorConfig, 'seed' | 'reliefLevel' | 'scratchEase'>,
   bpm: number,
   /** 何番目のまとまりか（0始まり） */
   phrase: number,
@@ -307,15 +313,16 @@ export function buildRensaraMeasure(
     return place === 2 ? [run(0, 1)] : [run(0, 1), run(2, 3)];
   }
 
+  const ease = (style === 'stamina' ? (STAMINA_EASE[level] ?? 1) : 1) * (config.scratchEase ?? 1);
   const ctx: PhraseContext = {
     config, bpm, spec, base, fast, keys,
     fastKeys: fullKeys ? keys : share * spec.fastKeys,
-    budget: Math.min(LAST_BEAT, atLevel(spec.occupancy, level) * 4 * ROLE_AMOUNT[role]),
+    budget: Math.min(LAST_BEAT, atLevel(spec.occupancy, level) * ease * 4 * ROLE_AMOUNT[role]),
   };
 
   // 体力型の高いレベルは、濃いまとまりで小節をまたいで続ける
   const longest = 8 + (atLevel(spec.maxNotes, level) - 8) * levelProgress(level) ** 0.8;
-  if (style === 'stamina' && role === 'dense' && base === 4 && rng() < 0.6) {
+  if (style === 'stamina' && role === 'dense' && base === 4 && rng() < 0.6 * ease) {
     const bars = Math.min(3, Math.floor((longest - 1) / 16));
     if (bars >= 2 && maxNotesAt(60000 / bpm / base, config) === Infinity) {
       return place < bars ? [run(0, 3.75)] : place === 2 ? [run(0, 1), run(2, 3)] : [run(0, 1)];

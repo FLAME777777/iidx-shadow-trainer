@@ -1786,6 +1786,17 @@
   stroke: #64748b;
 }
 
+.radar-limit {
+  fill: none;
+  stroke: #fbbf24;
+  stroke-dasharray: 3 3;
+}
+
+.radar-block {
+  flex: none;
+  width: 260px;
+}
+
 .radar-spoke {
   stroke: #263247;
 }

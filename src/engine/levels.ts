@@ -103,6 +103,9 @@ export const modeDensity = (mode: ChartMode, level: DifficultyLevel): number => 
   return base + ((top - base) * (level - CONTRAST_FROM)) / (16 - CONTRAST_FROM);
 };
 
+/** その系統が Lv.1〜16 で刻む帯の範囲 */
+export const modeBandSpan = (mode: ChartMode): LevelSpan => MODE_RANGES[mode].bands;
+
 /** そのレベルが参考にした帯の番号（0 = ☆9 〜 9 = ☆12 S+。負は ☆8 以下） */
 export const levelBandIndex = (mode: ChartMode, level: DifficultyLevel): number =>
   Math.round(atLevel(MODE_RANGES[mode].bands, level));

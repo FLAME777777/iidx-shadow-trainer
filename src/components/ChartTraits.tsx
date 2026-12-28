@@ -6,6 +6,7 @@ import {
   traitLabel,
 } from '../engine/chartTraits';
 import type { ChartTraits, RadarAxis, RadarValues, TraitTag } from '../engine/chartTraits';
+import { notesFloor, radarExcess, radarLimits, traitsOfConfig } from '../engine/radarLimits';
 import { laneLimitReason, missingTraits } from '../engine/traitGenerator';
 import type { ScratchKeyStats } from '../engine/scratchKeys';
 import type { GeneratorConfig, PlaySide, RensaraStyle } from '../engine/types';
@@ -58,7 +59,7 @@ function point(index: number, value: number, radius = RADIUS): [number, number] 
 const ring = (value: number) =>
   RADAR_AXES.map((_, i) => point(i, value).map((v) => v.toFixed(1)).join(',')).join(' ');
 
-export function NotesRadar({ radar }: { radar: RadarValues }) {
+export function NotesRadar({ radar, limits }: { radar: RadarValues; limits: RadarValues }) {
   const shape = RADAR_AXES.map((axis, i) => point(i, radar[axis]));
   return (
     <svg
@@ -74,6 +75,9 @@ export function NotesRadar({ radar }: { radar: RadarValues }) {
         const [x, y] = point(i, FULL_SCALE);
         return <line key={axis} className="radar-spoke" x1={CX} y1={CY} x2={x} y2={y} />;
       })}
+      <polygon className="radar-limit" points={RADAR_AXES.map((axis, i) => point(i, limits[axis]).join(',')).join(' ')}>
+        <title>このレベルと傾向で想定する上限</title>
+      </polygon>
       <polygon className="radar-shape" points={shape.map((p) => p.join(',')).join(' ')} />
       {shape.map(([x, y], i) => (
         <circle key={RADAR_AXES[i]} className="radar-dot" cx={x} cy={y} r={3} />
@@ -100,7 +104,7 @@ interface TraitPickerProps {
   /** 階段を坂に絞るか。階段を選んでいるときだけ意味を持つ */
   wantSlope: boolean;
   traits: ChartTraits;
-  config: Pick<GeneratorConfig, 'keyLanes' | 'scratchKeys' | 'scratchOverlap' | 'arrange' | 'rensaraStyles'>;
+  config: Pick<GeneratorConfig, 'level' | 'mode' | 'mixModes' | 'cnEnabled' | 'keyLanes' | 'scratchKeys' | 'scratchOverlap' | 'arrange' | 'rensaraStyles'>;
   side: PlaySide;
   scratchStats: ScratchKeyStats;
   maxTargets: number;
@@ -124,6 +128,9 @@ export function TraitPicker({
   onRensaraStylesChange,
 }: TraitPickerProps) {
   const missing = missingTraits(traits, targets, wantSlope);
+  const aims = targets.length > 0 ? targets : traitsOfConfig(config);
+  const excess = radarExcess(traits.radar, aims, config.level);
+  const floor = notesFloor(aims, config.level);
   const showScratchKeys =
     targets.includes('scratch') || targets.includes('rensara') || config.scratchKeys !== undefined;
   const reasons = missing.map((t) => laneLimitReason(t, config)).filter((r) => r !== null);
@@ -192,7 +199,14 @@ export function TraitPicker({
           </div>
         )}
       </div>
-      <NotesRadar radar={traits.radar} />
+      <div className="radar-block">
+        <NotesRadar radar={traits.radar} limits={radarLimits(aims, config.level)} />
+        <div className={excess.length > 0 || traits.radar.NOTES < floor ? 'error-text' : 'panel-sub'} role="status">
+          {excess.map((e) => `${e.axis} ${e.value} は、Lv.${config.level} の上限の目安 ${e.limit} を超えています。`).join('')}
+          {traits.radar.NOTES < floor && `NOTES ${traits.radar.NOTES} は、Lv.${config.level} の下限の目安 ${floor} より薄めです。`}
+          {excess.length === 0 && traits.radar.NOTES >= floor && `Lv.${config.level} の想定内（点線は上限の目安）`}
+        </div>
+      </div>
     </div>
   );
 }

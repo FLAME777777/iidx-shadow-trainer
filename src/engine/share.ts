@@ -379,7 +379,7 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
     jackMode,
     scratchRate: Number(clampNum(obj.scratchRate, 0, 0.85, d.scratchRate).toFixed(2)),
     cnEnabled: Boolean(obj.cnEnabled),
-    cnRate: Number(clampNum(obj.cnRate, 0.02, 0.25, d.cnRate).toFixed(2)),
+    cnRate: Number(clampNum(obj.cnRate, 0, 0.25, d.cnRate).toFixed(3)),
     reliefLevel,
     handBalance: Number(clampNum(obj.handBalance, -1, 1, d.handBalance).toFixed(2)),
     seed: Math.round(clampNum(obj.seed, 0, 2_147_483_647, d.seed)),
@@ -394,13 +394,16 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
     cnStyle,
     cnMaxHolds,
     ...(obj.jackRun === 'long' ? { jackRun: 'long' as const } : {}),
+    ...(typeof obj.scratchEase === 'number' && obj.scratchEase < 1
+      ? { scratchEase: Math.max(0.3, obj.scratchEase) }
+      : {}),
     ...(obj.cnLength === 'long' || obj.cnLength === 'short' ? { cnLength: obj.cnLength } : {}),
     ...(obj.hcn === 'some' || obj.hcn === 'all' ? { hcn: obj.hcn } : {}),
     // longScratch は、BSS と MSS をまとめて切っていたころの項目
     ...(obj.bss === 'off' || obj.longScratch === 'off' ? { bss: 'off' as const } : {}),
     ...(obj.mss === 'off' || obj.longScratch === 'off' ? { mss: 'off' as const } : {}),
     zureDivision,
-    zureRate: Number(clampNum(obj.zureRate, 0.05, 0.5, d.zureRate).toFixed(2)),
+    zureRate: Number(clampNum(obj.zureRate, 0.05, 0.5, d.zureRate).toFixed(3)),
     soflanType,
     soflanMinBpm: Math.round(clampNum(obj.soflanMinBpm, 60, 300, d.soflanMinBpm)),
     soflanMaxBpm: Math.round(clampNum(obj.soflanMaxBpm, 60, 340, d.soflanMaxBpm)),

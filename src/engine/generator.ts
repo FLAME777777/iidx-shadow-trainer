@@ -210,6 +210,7 @@ export function applyLevelScaling(
   const preset = presetId ? TRAINING_PRESETS.find((p) => p.id === presetId) : undefined;
   const merged: GeneratorConfig = preset ? { ...prev, ...preset.patch } : { ...prev };
   delete merged.rensaraOverlay;
+  delete merged.scratchEase;
 
   const isRensara = merged.mode === 'scratch' && merged.scratchStyle === 'rensara';
   const pace = isRensara ? rensaraPace(merged, level) : undefined;
@@ -748,8 +749,8 @@ function resolveSoflanMeasureBpm(
   const span = Math.max(1, maxB - minB);
 
   if (config.soflanType === 'step-up') {
-    // 混合では、番が回ってきた小節だけで低速から上げきる
-    if (config.mode === 'mix') return Math.round((minB + (span * (localMeasureIndex % 4)) / 3) / 5) * 5;
+    // 混合では、番が回ってくるたびに低速・高速・基本のどれか1つ。1回の番の中で上げきると、変化が毎分25回を超える
+    if (config.mode === 'mix') return [minB, maxB, config.bpm][Math.floor(localMeasureIndex / 8) % 3];
     const pos = localMeasureIndex % 32;
     // 後ろの16小節は、低速に落ちて戻るだけ。毎回高速まで上げると、変化の回数が実譜面より多くなる
     if (pos >= 16) return pos >= 21 && pos < 25 ? minB : config.bpm;
@@ -1610,7 +1611,7 @@ function generateChunkMeasures(
               : 16;
       const stepB = 4 / subDiv;
       let burstRemain = 0;
-      const scratchAmount = atLevel(SCRATCH_AMOUNT, config.level);
+      const scratchAmount = atLevel(SCRATCH_AMOUNT, config.level) * (config.scratchEase ?? 1);
 
       for (let s = 0; s < subDiv; s++) {
         const beat = measureStartBeat + s * stepB;
@@ -1964,7 +1965,7 @@ export function generateChart(rawConfig: GeneratorConfig): ChartData {
     config.mode === 'soflan' ||
     (config.mode === 'mix' && config.mixModes.includes('soflan'));
   // 段階加速は基本の速さに戻るので、表示も基本の速さに合わせる。最高速に合わせると、基本の所が遅く見える
-  const hasBaseSpeed = config.mode === 'soflan' && config.soflanType === 'step-up';
+  const hasBaseSpeed = config.soflanType === 'step-up';
   const referenceBpm = usesSoflan && !hasBaseSpeed ? Math.max(soflanMinBpm, soflanMaxBpm) : bpm;
   const initialBpm =
     config.mode === 'soflan'
