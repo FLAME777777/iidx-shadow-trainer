@@ -394,7 +394,7 @@ export default function App() {
     };
   }, [baseChart, settings.placement, settings.placementSeed]);
 
-  // BMS の難易度表の初期セットは、初めて起動したときに裏で読み込む
+  // 選んである難易度表の足りないものを読み、古い表を更新する。選ぶ前は何も読まない
   useEffect(startSeedingTables, []);
 
   useEffect(() => {

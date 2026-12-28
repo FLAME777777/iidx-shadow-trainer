@@ -2770,3 +2770,38 @@
   background: #1d4ed8;
   color: #f8fafc;
 }
+
+/* 難易度表を選ぶ画面 */
+.table-group {
+  margin: 0;
+  padding: 4px 12px 8px;
+  border: 1px solid #1f2937;
+  border-radius: 8px;
+}
+
+.table-group legend {
+  padding: 0 6px;
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.table-choice {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  gap: 8px;
+  align-items: start;
+  padding: 5px 0;
+  font-size: 14px;
+}
+
+.table-choice .panel-sub {
+  display: block;
+}
+
+.table-choice.off {
+  color: #94a3b8;
+}
+
+.table-choice a {
+  color: #7dd3fc;
+}

@@ -1,14 +1,40 @@
 import { getAll, putAll, withStores } from './bmsDb';
-import { DEFAULT_TABLES, loadTable } from './difficultyTable';
+import { loadTable } from './difficultyTable';
 import type { DifficultyTable } from './difficultyTable';
+import { TABLE_PRESETS } from './tablePresets';
 
-/** 初期セットを読み終えた URL。消した表を、次の起動で勝手に戻さないために持つ */
-const SEEDED = 'seededUrls';
+/** 利用者がリストから選んだ表の URL。まだ選んでいないうちは、値がない */
+const CHOICE = 'tableChoice';
 
 export const listTables = (): Promise<DifficultyTable[]> => getAll<DifficultyTable>('tables');
 export const saveTable = (table: DifficultyTable): Promise<void> => putAll('tables', [table]);
-export const removeTable = (source: string): Promise<undefined> =>
-  withStores('tables', 'readwrite', (tx) => tx.objectStore('tables').delete(source));
+/** 表を外す。選んだ表からも外すので、次の起動で勝手に戻らない */
+export const removeTable = (source: string): Promise<void> =>
+  withStores<void>(['tables', 'meta'], 'readwrite', (tx) => {
+    tx.objectStore('tables').delete(source);
+    editChoice(tx, (choice) => choice.filter((url) => url !== source));
+  });
+
+function editChoice(tx: IDBTransaction, edit: (choice: string[]) => string[]): void {
+  const meta = tx.objectStore('meta');
+  const request = meta.get(CHOICE) as IDBRequest<string[] | undefined>;
+  request.onsuccess = () => {
+    if (request.result) meta.put(edit(request.result), CHOICE);
+  };
+}
+
+/** 選んだ表に加える。まだ選んでいない人の「選んでいない」は、そのまま残す */
+export const addToChoice = (url: string): Promise<void> =>
+  withStores<void>('meta', 'readwrite', (tx) => editChoice(tx, (choice) => [...new Set([...choice, url])]));
+
+export const loadChoice = (): Promise<string[] | undefined> => getMeta<string[]>(CHOICE);
+
+/** 選び直しを保存し、選ばれなかったリストの表を消す。利用者が自分で足した表には触らない */
+export const saveChoice = (urls: readonly string[]): Promise<void> =>
+  withStores<void>(['tables', 'meta'], 'readwrite', (tx) => {
+    tx.objectStore('meta').put([...urls], CHOICE);
+    for (const { url } of TABLE_PRESETS) if (!urls.includes(url)) tx.objectStore('tables').delete(url);
+  });
 
 export interface SeedProgress {
   url: string;
@@ -56,16 +82,16 @@ export async function updateOldTables(onProgress: (p: SeedProgress) => void, now
   }
 }
 
-/** まだ読めていない初期セットを1つずつ読む。失敗した表だけ、次の起動でもう一度試す */
-export async function seedDefaultTables(onProgress: (p: SeedProgress) => void): Promise<void> {
-  const seeded = new Set((await getMeta<string[]>(SEEDED)) ?? []);
-  for (const { url } of DEFAULT_TABLES) {
-    if (seeded.has(url)) continue;
+/** 選んだのにまだ読めていない表を1つずつ読む。選ぶ前は何も読まない。失敗した表は、次の起動でもう一度試す */
+export async function loadChosenTables(onProgress: (p: SeedProgress) => void): Promise<void> {
+  const have = new Set((await listTables()).map((t) => t.source));
+  for (const url of (await loadChoice()) ?? []) {
+    if (have.has(url)) continue;
     onProgress({ url, state: 'loading' });
     try {
-      await saveTable(await loadTable(url));
-      seeded.add(url);
-      await withStores('meta', 'readwrite', (tx) => tx.objectStore('meta').put([...seeded], SEEDED));
+      const table = await loadTable(url);
+      // 読んでいる間に選び直されていたら、入れない
+      if ((await loadChoice())?.includes(url)) await saveTable(table);
       onProgress({ url, state: 'done' });
     } catch (e) {
       onProgress({ url, state: 'failed', error: e instanceof Error ? e.message : String(e) });

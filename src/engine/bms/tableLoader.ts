@@ -22,12 +22,15 @@ function post(request: TableRequest): void {
 }
 
 let seedStarted = false;
-/** 起動時に1度だけ呼ぶ。初期セットの足りない表を読み、古くなった表を更新する */
+/** 起動時に1度だけ呼ぶ。選んだ表のうち足りないものを読み、古くなった表を更新する */
 export function startSeedingTables(): void {
   if (seedStarted || typeof Worker === 'undefined') return;
   seedStarted = true;
   post({ kind: 'seed' });
 }
+
+/** 表を選び直したあとに呼ぶ */
+export const loadChosen = (): void => post({ kind: 'seed' });
 
 export const requestTable = (url: string): void => post({ kind: 'load', url });
 

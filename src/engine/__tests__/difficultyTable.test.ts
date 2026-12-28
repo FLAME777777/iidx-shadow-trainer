@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_TABLES, buildTable, headerUrlOf, loadTable, tableFromFiles } from '../bms/difficultyTable';
+import { buildTable, headerUrlOf, loadTable, tableFromFiles } from '../bms/difficultyTable';
 
 const MD5 = 'a'.repeat(32);
 const page = '<html><head><META content="./h.json" name="bmstable"></head></html>';
@@ -64,10 +64,13 @@ describe('難易度表の読み込み', () => {
     expect(headerUrlOf('<meta name="bmstable-alt" content="h.json">', 'https://example.com/')).toBeNull();
   });
 
-  it('初期セットは https だけで、自動アクセスしないサイトを含まない', () => {
-    for (const { url } of DEFAULT_TABLES) {
-      expect(url.startsWith('https://')).toBe(true);
-      expect(url).not.toContain('stellabms');
-    }
+  it('記号付きの段を数の順に並べる', () => {
+    const rows = ['dl10', 'subdl1', '保留', 'dl2', 'dl-1'].map((level) => ({ level, title: level }));
+    expect(buildTable('x', {}, rows, 0).levels).toEqual(['dl-1', 'dl2', 'dl10', 'subdl1', '保留']);
+  });
+
+  it('一覧のかわりに HTML が返ってきたら、公開元の不具合だと伝える', async () => {
+    const files = { 'https://example.com/h.json': header, 'https://example.com/d.json': '<!DOCTYPE html><title>エラー</title>' };
+    await expect(loadTable('https://example.com/h.json', site(files))).rejects.toThrow('エラーのページ');
   });
 });
