@@ -63,6 +63,8 @@ interface ActiveRun {
  */
 export class PlaySession {
   public readonly judge = new JudgeEngine();
+  /** 打鍵のたびに呼ぶ。アリーナで、相手に見せるために使う */
+  public onInput: ((sample: InputSample) => void) | null = null;
   private readonly log = new InputLog();
   private readonly getEnv: () => SessionEnvironment;
   private readonly onRun: (bundle: RunBundle) => void;
@@ -170,6 +172,7 @@ export class PlaySession {
 
   public input(sample: InputSample, judged: boolean): void {
     this.log.push(sample, judged, this.judge.getWatermarkMs());
+    this.onInput?.(sample);
     if (judged) {
       this.judge.handleInput(sample.lane, sample.kind, sample.chartMs, sample.perfMs);
     }

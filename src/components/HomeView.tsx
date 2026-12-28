@@ -194,9 +194,36 @@ export function HomeView({
             <div className="hub-cta">プレイ画面へ進む →</div>
           </div>
 
+          <div className="hub-card" onClick={() => setTab('arena')}>
+            <div className="hub-badge">NEW</div>
+            <h2>2. アリーナ</h2>
+            <p>
+              選んだ BMS や生成した譜面を、最大8人が同じ時刻に始めて EX スコアを競います。相手のレーンも見られます。譜面を持っていない人には、部屋から届きます。
+            </p>
+            <div className="hub-cta">アリーナを開く →</div>
+          </div>
+
+          <div className="hub-card upcoming">
+            <div className="hub-badge muted">準備中</div>
+            <h2>3. 段位認定</h2>
+            <p>
+              決まった課題曲を、ゲージを引き継いで続けて遊ぶモードです。コースの中身を決めてから作ります。
+            </p>
+            <div className="hub-cta muted">準備中</div>
+          </div>
+
+          <div className="hub-card" onClick={() => setTab('bms')}>
+            <div className="hub-badge">NEW</div>
+            <h2>4. BMSモード</h2>
+            <p>
+              手元の BMS フォルダを読み込んで、難易度表やノーツレーダーを見ながら選び、そのまま練習できます（曲は鳴りません）。
+            </p>
+            <div className="hub-cta">BMS 選曲を開く →</div>
+          </div>
+
           <div className="hub-card" onClick={() => setTab('analytics')}>
             <div className="hub-badge">BPIM2風 系統分析 ＆ 7選メニュー</div>
-            <h2>2. 系統別分析・弱点対策</h2>
+            <h2>5. 系統別分析・弱点対策</h2>
             <p>
               完走履歴から12系統別の得意・不得意バーグラフを自動算出し、苦手系統や「悩み別おすすめメニュー7選」からワンクリックで対策譜面を開始できます。
             </p>
@@ -205,7 +232,7 @@ export function HomeView({
 
           <div className="hub-card" onClick={() => setTab('saved')}>
             <div className="hub-badge">ローカル保存 ＆ コード共有</div>
-            <h2>3. 保存済み・共有譜面</h2>
+            <h2>6. 保存済み・共有譜面</h2>
             <p>
               お気に入り譜面の保存リストや、サーバー不要の共有コード（{SHARE_PREFIX}...）から設定・配置・速度倍率をまとめて再現できます。
             </p>
@@ -214,34 +241,16 @@ export function HomeView({
 
           <div className="hub-card" onClick={() => setTab('config')}>
             <div className="hub-badge">カスタマイズ</div>
-            <h2>4. 全体コンフィグ</h2>
+            <h2>7. 全体コンフィグ</h2>
             <p>
               1P/2P切替、PHOENIXWAN設定、壁カバー（SUDDEN+ / LIFT）画像・動画、自作判定画像スキン、色覚配慮パレット・ノーツ配色を行えます。
             </p>
             <div className="hub-cta">設定を開く →</div>
           </div>
 
-          <div className="hub-card upcoming">
-            <div className="hub-badge muted">Phase 3 予定</div>
-            <h2>5. 譜面創作モード</h2>
-            <p>
-              ノーツをドラッグ＆ドロップで直感配置。手元音声ファイルからの自動譜面候補生成にも対応予定です。
-            </p>
-            <div className="hub-cta muted">次期フェーズ（Phase 3）で実装予定</div>
-          </div>
-
-          <div className="hub-card" onClick={() => setTab('bms')}>
-            <div className="hub-badge">NEW</div>
-            <h2>6. BMSモード</h2>
-            <p>
-              手元の BMS フォルダを読み込んで、難易度表やノーツレーダーを見ながら選び、そのまま練習できます（曲は鳴りません）。
-            </p>
-            <div className="hub-cta">BMS 選曲を開く →</div>
-          </div>
-
           <div className="hub-card" onClick={() => setTab('recommend')}>
             <div className="hub-badge">NEW</div>
-            <h2>7. リコメンド</h2>
+            <h2>8. リコメンド</h2>
             <p>
               beatoraja・LR2 のプレイ記録から今の地力と得意・不得意を推定し、ランプを更新できそうな BMS 譜面を選びます。
             </p>
@@ -250,21 +259,22 @@ export function HomeView({
 
           <div className="hub-card" onClick={() => setTab('rival')}>
             <div className="hub-badge">NEW</div>
-            <h2>8. ライバル</h2>
+            <h2>9. ライバル</h2>
             <p>
               記録のカードを渡し合って、ランプ・スコア・傾向別に比べます。生成した譜面を送って、同じ譜面で勝負もできます。
             </p>
             <div className="hub-cta">ライバルを開く →</div>
           </div>
 
-          <div className="hub-card" onClick={() => setTab('arena')}>
-            <div className="hub-badge">NEW</div>
-            <h2>9. アリーナ</h2>
+          <div className="hub-card upcoming">
+            <div className="hub-badge muted">Phase 3 予定</div>
+            <h2>10. 譜面創作モード</h2>
             <p>
-              同じ譜面を同じ時刻に始めて、点数を競います（最大8人）。譜面は全員の手元で作るので、曲のファイルは要りません。
+              ノーツをドラッグ＆ドロップで直感配置。手元音声ファイルからの自動譜面候補生成にも対応予定です。
             </p>
-            <div className="hub-cta">アリーナを開く →</div>
+            <div className="hub-cta muted">次期フェーズ（Phase 3）で実装予定</div>
           </div>
+
         </div>
       )}
 
