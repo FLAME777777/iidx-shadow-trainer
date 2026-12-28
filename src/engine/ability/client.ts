@@ -21,9 +21,10 @@ function start(): Worker {
   return w;
 }
 
-export function askAbility<K extends QueryName>(query: K, options: QueryOptions<K>, revision: string): Promise<QueryResult<K>> {
+export function askAbility<K extends QueryName>(query: K, options: QueryOptions<K>, revision: number): Promise<QueryResult<K>> {
   worker ??= start();
-  const request: AbilityRequest = { id: ++serial, revision, now: Date.now(), query, options };
+  // 日が変わったら、記録の古さが変わるので推定し直す
+  const request: AbilityRequest = { id: ++serial, revision: `${revision}|${new Date().toDateString()}`, now: Date.now(), query, options };
   return new Promise<QueryResult<K>>((resolve, reject) => {
     waiting.set(request.id, { resolve, reject });
     worker!.postMessage(request);

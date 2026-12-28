@@ -1,0 +1,82 @@
+import { difficultyLabel } from '../engine/ability/difficulty';
+import type { Diagnosis, TraitDiagnosis } from '../engine/ability/diagnosis';
+import { BMS_AXIS_LABELS } from '../engine/bms/bmsRadar';
+
+const signed = (v: number): string => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`;
+const percent = (p: number): string => `${Math.round(p * 100)}%`;
+
+function OffsetBar({ trait, limit }: { trait: TraitDiagnosis; limit: number }) {
+  const x = (v: number) => 50 + (Math.max(-limit, Math.min(limit, v)) / limit) * 50;
+  const [zero, end] = [50, x(trait.steps)];
+  return (
+    <span className="offset-bar" aria-hidden="true">
+      <i className="offset-zero" />
+      <i
+        className={`offset-fill ${trait.steps >= 0 ? 'good' : 'bad'}`}
+        style={{ left: `${Math.min(zero, end)}%`, width: `${Math.abs(end - zero)}%` }}
+      />
+      <i className="offset-range" style={{ left: `${x(trait.steps - trait.marginSteps)}%`, right: `${100 - x(trait.steps + trait.marginSteps)}%` }} />
+    </span>
+  );
+}
+
+function TraitRow({ trait, limit }: { trait: TraitDiagnosis; limit: number }) {
+  const measured = trait.state === 'measured';
+  return (
+    <details className="offset-row">
+      <summary>
+        <span className="offset-name">{BMS_AXIS_LABELS[trait.axis]}</span>
+        {measured ? <OffsetBar trait={trait} limit={limit} /> : <span className="offset-bar panel-sub">推定中</span>}
+        <span className="offset-value">{measured ? `${signed(trait.steps)}段` : '—'}</span>
+        <span className="panel-sub offset-count">{trait.attempts} 回</span>
+      </summary>
+      <div className="offset-detail">
+        {measured ? (
+          <span>
+            誤差の範囲 {signed(trait.steps - trait.marginSteps)}〜{signed(trait.steps + trait.marginSteps)}段
+            {Math.abs(trait.steps) < trait.marginSteps && '（得意とも苦手とも言い切れない）'}
+          </span>
+        ) : (
+          <span>記録が足りないため、得意か苦手かはまだ分かりません（苦手という意味ではありません）。</span>
+        )}
+        {trait.attempts > 0 && (
+          <span>
+            {BMS_AXIS_LABELS[trait.axis]}の濃い譜面への挑戦 {trait.attempts} 回（180日以内）: この傾向がふつうなら {percent(trait.expected / trait.attempts)} のところ、実際は {percent(trait.cleared / trait.attempts)}
+          </span>
+        )}
+        {trait.examples.map((e) => (
+          <span key={e.chart.key} className="panel-sub">
+            {e.chart.features.levelLabel ?? `≒${difficultyLabel(e.chart.features.difficulty)}`} {e.chart.title} — 予想 {percent(e.otherwise)} の {e.lamp} を{e.cleared ? '達成' : '失敗'}
+          </span>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+/** 総合の地力と、傾向ごとの得意・不得意 */
+export function AbilityPanel({ diagnosis }: { diagnosis: Diagnosis }) {
+  const { lamps, traits, unit } = diagnosis;
+  const limit = Math.max(1, ...traits.filter((t) => t.state === 'measured').map((t) => Math.abs(t.steps) + t.marginSteps));
+  return (
+    <>
+      <h3 className="folder-heading">総合の地力</h3>
+      <p className="panel-sub">初めての譜面でも、半分の確率で取れる難しさ。ランプごとに別々に推定しています。</p>
+      <div className="lamp-tiles">
+        {lamps.map((l) => (
+          <div key={l.lamp} className="lamp-tile">
+            <span className="panel-sub">{l.lamp}</span>
+            <strong>{l.label ?? '推定中'}</strong>
+            <span className="panel-sub">{l.label ? `±${l.marginSteps.toFixed(1)}段` : '記録が足りません'}</span>
+          </div>
+        ))}
+      </div>
+      <h3 className="folder-heading">傾向ごとの得意・不得意</h3>
+      <p className="panel-sub">
+        その傾向が目立つ譜面で、地力が{unit}の何段ぶん変わるか。右（青）が得意、左（赤）が苦手、白い線は誤差の範囲。行を押すと根拠が出ます。
+      </p>
+      <div>{traits.map((t) => <TraitRow key={t.axis} trait={t} limit={limit} />)}</div>
+      <p className="panel-sub">段数は ☆・★ の難易度表の目盛りです。sl・st での表示は、もとになる表が用意されてから足します。</p>
+    </>
+  );
+}

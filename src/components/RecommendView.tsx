@@ -9,6 +9,7 @@ import type { BmsRadarAxis } from '../engine/bms/bmsRadar';
 import { randomSeed } from '../engine/prng';
 import { useAbility } from '../useAbility';
 import { useLibraryStatus } from '../useBmsLibrary';
+import { AbilityPanel } from './AbilityPanel';
 import { BmsFolderButton } from './BmsFolderButton';
 import { BmsPlayImport } from './BmsPlayImport';
 
@@ -16,6 +17,7 @@ const FOLDERS = [
   { id: 'fifty', label: 'リコメンド50選', note: '今遊んだら、ランプを更新できる見込みが 45〜85% の譜面' },
   { id: 'recover', label: '下埋め・回収', note: '今なら 85% より高い見込みで取れるのに、90日以上そのままの譜面' },
   { id: 'surprise', label: '逆リコメンド', note: '実績と予測の差が大きい譜面。武器と弱点の手がかり' },
+  { id: 'ability', label: '地力と得意・不得意', note: 'プレイ記録から推定した、今の実力' },
   { id: 'trait', label: '傾向別ランダム', note: '届く難しさに絞ってから、傾向の濃い譜面を 20 譜面くじ引き' },
 ] as const;
 type FolderId = (typeof FOLDERS)[number]['id'];
@@ -101,6 +103,10 @@ function SurpriseFolder() {
   return <Answered answer={useAbility('surprise', null)}>{(groups) => <SurpriseList groups={groups} />}</Answered>;
 }
 
+function AbilityFolder() {
+  return <Answered answer={useAbility('diagnosis', null)}>{(d) => <AbilityPanel diagnosis={d} />}</Answered>;
+}
+
 function TraitFolder({ includeMissing }: { includeMissing: boolean }) {
   const [axis, setAxis] = useState<BmsRadarAxis>('jack');
   const [seed, setSeed] = useState(randomSeed);
@@ -169,6 +175,7 @@ export function RecommendView() {
       </div>
       <p className="panel-sub">{FOLDERS.find((f) => f.id === folder)!.note}</p>
       {folder === 'surprise' && <SurpriseFolder />}
+      {folder === 'ability' && <AbilityFolder />}
       {folder === 'trait' && <TraitFolder includeMissing={includeMissing} />}
       {(folder === 'fifty' || folder === 'recover') && <PlainFolder key={folder} query={folder} includeMissing={includeMissing} />}
     </div>

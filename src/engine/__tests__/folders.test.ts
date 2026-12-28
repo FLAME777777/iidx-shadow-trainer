@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildProfile } from '../ability/candidates';
 import type { Profile, ProfileInput } from '../ability/candidates';
 import { TARGET_RANGE, SLOT_COUNTS, describeTrait, recommendFifty, recoverFolder, surpriseFolder, traitFolder } from '../ability/folders';
+import { diagnose } from '../ability/diagnosis';
 import { TARGET_LAMPS, lampRank } from '../bms/bmsPlay';
 import type { BmsLamp, BmsPlay } from '../bms/bmsPlay';
 import type { DifficultyTable } from '../bms/difficultyTable';
@@ -78,6 +79,29 @@ describe('リコメンド50選', () => {
     const none = buildProfile({ ...input, charts: [] });
     expect(recommendFifty(none)).toHaveLength(0);
     expect(recommendFifty(none, { includeMissing: true })).toHaveLength(50);
+  });
+});
+
+describe('得意・不得意の表示', () => {
+  it('得意・苦手・まだ分からないを分け、根拠を付ける', () => {
+    const d = diagnose(profile);
+    const trait = (axis: string) => d.traits.find((t) => t.axis === axis)!;
+    expect(d.unit).toBe('☆');
+    expect(trait('SCRATCH')).toMatchObject({ state: 'measured' });
+    expect(trait('SCRATCH').steps).toBeGreaterThan(0);
+    expect(trait('jack').steps).toBeLessThan(0);
+    expect(trait('jack').cleared).toBeLessThan(trait('jack').expected);
+    expect(trait('jack').examples.length).toBeGreaterThan(0);
+    expect(trait('jack').examples.every((e) => !e.cleared)).toBe(true);
+    // 濃い譜面を1度も遊んでいない傾向は、苦手ではなく推定中
+    expect(trait('gachi')).toMatchObject({ state: 'estimating', attempts: 0 });
+    expect(d.lamps.find((l) => l.lamp === 'HARD')!.label).toMatch(/^☆1[01]\./);
+  });
+
+  it('記録がなければ、すべて推定中', () => {
+    const d = diagnose(buildProfile({ ...input, plays: [] }));
+    expect(d.lamps.every((l) => l.label === null)).toBe(true);
+    expect(d.traits.every((t) => t.state === 'estimating')).toBe(true);
   });
 });
 
