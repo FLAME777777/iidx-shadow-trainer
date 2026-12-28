@@ -1,5 +1,5 @@
-import { useMemo, useState, useSyncExternalStore } from 'react';
-import { addBmsFiles, bmsSongs, loadOwnChart } from '../bmsSongs';
+import { useState, useSyncExternalStore } from 'react';
+import { bmsSongs, loadOwnChart } from '../bmsSongs';
 import { ARENA_PLACEMENTS, HASH_PREFIX, MAX_PLAYERS } from '../engine/arena/protocol';
 import type { ArenaChart, RoomChart } from '../engine/arena/protocol';
 import type { BmsSong } from '../engine/bms/bmsFile';
@@ -8,13 +8,12 @@ import type { PlacementOption, PlaySettings, SavedChartItem } from '../engine/ty
 import { cleanName, loadProfile, saveProfile } from '../engine/versus/profile';
 import type { Arena } from '../useArena';
 import { StandingsTable } from './ArenaStandings';
+import { BmsPicker } from './BmsPicker';
 import { PLACEMENT_LABELS } from './placementOptions';
+import { GAUGE_LABELS, TIMING_LABELS } from './ruleLabels';
 
 const SERVER_KEY = storageKey('arena-server');
 const DEFAULT_SERVER = (import.meta.env.VITE_ARENA_URL as string | undefined) ?? 'localhost:8787';
-const GAUGES = { normal: 'NORMAL', hard: 'HARD', 'ex-hard': 'EX-HARD' } as const;
-const TIMINGS = { easy: 'EASY', normal: 'NORMAL', hard: 'HARD' } as const;
-const SHOWN = 50;
 
 export type ArenaSpec = Omit<ArenaChart, 'chartHash'>;
 
@@ -77,46 +76,8 @@ function ChartLine({ chart, status }: { chart: RoomChart; status: keyof typeof C
         <>生成した譜面 Lv.{source.config.level} ／ {source.config.bpm} BPM ／ {source.config.measures} 小節 <span className="panel-sub">Seed {source.config.seed}</span></>
       )}
       <div className="panel-sub">
-        ゲージ {GAUGES[chart.gaugeType]} ／ 判定 {TIMINGS[chart.judgeTiming]}{source.kind === 'bms' && ` ／ ${CHART_NOTES[status]}`}
+        ゲージ {GAUGE_LABELS[chart.gaugeType]} ／ 判定 {TIMING_LABELS[chart.judgeTiming]}{source.kind === 'bms' && ` ／ ${CHART_NOTES[status]}`}
       </div>
-    </div>
-  );
-}
-
-/** 手元の BMS から対戦する譜面を選ぶ */
-function BmsPicker({ shared, onPick }: { shared: readonly string[]; onPick: (song: BmsSong) => void }) {
-  const songs = useSyncExternalStore(bmsSongs.subscribe, bmsSongs.get);
-  const [query, setQuery] = useState('');
-  const [sharedOnly, setSharedOnly] = useState(false);
-  const common = useMemo(() => new Set(shared), [shared]);
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const isShared = (s: BmsSong) => common.has(s.md5.slice(0, HASH_PREFIX));
-  const found = [...songs.values()]
-    .filter((s) => (!sharedOnly || isShared(s)) && words.every((w) => `${s.title} ${s.artist}`.toLowerCase().includes(w)))
-    .sort((a, b) => a.title.localeCompare(b.title, 'ja'));
-  return (
-    <div>
-      <div className="bms-tools">
-        <span>BMS から選ぶ</span>
-        <label className="btn btn-sm">
-          フォルダを読み込む
-          <input type="file" hidden ref={(el) => el?.setAttribute('webkitdirectory', '')} onChange={(e) => void addBmsFiles([...(e.target.files ?? [])])} />
-        </label>
-        {songs.size > 0 && <input type="search" value={query} placeholder="曲名・アーティスト" aria-label="曲名・アーティストで絞り込み" onChange={(e) => setQuery(e.target.value)} />}
-        {common.size > 0 && <label className="panel-sub"><input type="checkbox" checked={sharedOnly} onChange={(e) => setSharedOnly(e.target.checked)} /> 全員が持っている譜面だけ</label>}
-      </div>
-      {songs.size > 0 && (
-        <div className="arena-songs">
-          {found.slice(0, SHOWN).map((s) => (
-            <button key={s.md5} className="bms-row" onClick={() => onPick(s)}>
-              <span className="bms-level">{s.level || '-'}</span>
-              <span>{s.title}</span>
-              <span className="panel-sub">{s.artist}{isShared(s) && ' ／ 全員が所持'}</span>
-            </button>
-          ))}
-          {found.length > SHOWN && <p className="panel-sub">ほか {found.length - SHOWN} 譜面。絞り込むと表示されます。</p>}
-        </div>
-      )}
     </div>
   );
 }

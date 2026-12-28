@@ -1,0 +1,287 @@
+import { chartOfSource, cleanArenaSource, placedHash, placeChart } from '../arena/chart';
+import { ARENA_PLACEMENTS } from '../arena/protocol';
+import type { ArenaSource } from '../arena/protocol';
+import { hash64Hex } from '../chartHash';
+import { STORAGE_NAMESPACE } from '../identity';
+import { isJudgeTiming } from '../judge';
+import { GENERATOR_VERSION } from '../limits';
+import { parseBundle, serializeBundle } from '../runArchive';
+import type { RunBundle, RunRecord } from '../runTypes';
+import { sanitizeGeneratorConfig } from '../share';
+import type { ChartData, GaugeType, JudgeTiming, PlacementOption } from '../types';
+import { cleanName, isPlayerId } from './profile';
+import type { PlayerProfile } from './profile';
+import { verifyRun } from './verifyRun';
+
+const FORMAT = `${STORAGE_NAMESPACE}/tournament`;
+const ENTRY_FORMAT = `${STORAGE_NAMESPACE}/tournament-entry`;
+const VERSION = 1;
+export const MAX_SONGS = 4;
+export const PERIOD_DAYS = [1, 3, 7, 14] as const;
+export const DEFAULT_DAYS = 7;
+const DAY_MS = 86_400_000;
+const MAX_DATE = 8.64e15;
+const ID_LENGTH = 10;
+
+export interface TournamentSong {
+  source: ArenaSource;
+  /** 配置をかける前の譜面のハッシュ */
+  chartHash: string;
+}
+
+export interface TournamentRules {
+  gaugeType: GaugeType;
+  judgeTiming: JudgeTiming;
+  /** 使ってよい配置。アシスト扱いのものは、開催者も選べない */
+  placements: PlacementOption[];
+}
+
+export interface TournamentSpec {
+  title: string;
+  host: PlayerProfile;
+  startsAt: number;
+  endsAt: number;
+  rules: TournamentRules;
+  songs: TournamentSong[];
+  /** 生成した譜面は、版が違うと同じものを作れない */
+  generator: string;
+}
+
+/** id は中身から決まる。課題曲や期間を書き換えると、別の大会になる */
+export interface Tournament extends TournamentSpec {
+  id: string;
+}
+
+export interface SongResult {
+  exScore: number;
+  bp: number;
+  lamp: string;
+  placement: PlacementOption;
+  playedAt: number;
+  /** 打鍵から採点し直して確かめたか。譜面が手元になければ確かめられない */
+  verified: boolean;
+  notes: string[];
+}
+
+export interface TournamentEntry {
+  player: PlayerProfile;
+  /** 課題曲と同じ順。まだ遊んでいなければ null */
+  results: (SongResult | null)[];
+}
+
+/** 課題曲の配置前の譜面。BMS が手元になければ null */
+export type BaseOf = (song: TournamentSong) => Promise<ChartData | null>;
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isTime = (v: unknown): v is number => typeof v === 'number' && v > 0 && v < MAX_DATE;
+
+function idOf(spec: TournamentSpec): string {
+  const { title, host, startsAt, endsAt, rules, songs, generator } = spec;
+  return hash64Hex(JSON.stringify([title, host.id, host.name, startsAt, endsAt, rules.gaugeType, rules.judgeTiming, rules.placements, songs.map((s) => [s.chartHash, s.source]), generator]))
+    .slice(0, ID_LENGTH)
+    .toUpperCase();
+}
+
+/** 中身を確かめて作り直す。画面からも、届いたファイルからも、必ずここを通す */
+function cleanSpec(raw: Record<string, unknown>): TournamentSpec {
+  const { host, rules, songs, startsAt, endsAt } = raw;
+  if (!isObject(host) || !isPlayerId(host.id) || !isObject(rules) || !Array.isArray(songs)) throw new Error('大会の内容が読めません');
+  const title = cleanName(raw.title);
+  if (title === '') throw new Error('大会の名前を決めてください');
+  if (songs.length < 1 || songs.length > MAX_SONGS) throw new Error(`課題曲は1〜${MAX_SONGS}曲にしてください`);
+  if (!isTime(startsAt) || !isTime(endsAt) || endsAt <= startsAt) throw new Error('開催期間が読めません');
+  const { gaugeType, judgeTiming, placements } = rules;
+  if (gaugeType !== 'normal' && gaugeType !== 'hard' && gaugeType !== 'ex-hard') throw new Error('ゲージの指定が読めません');
+  if (!isJudgeTiming(judgeTiming)) throw new Error('判定幅の指定が読めません');
+  const allowed = ARENA_PLACEMENTS.filter((p) => Array.isArray(placements) && placements.includes(p));
+  if (allowed.length === 0) throw new Error('使ってよい配置を1つ以上選んでください');
+  const cleaned = songs.map((s: unknown): TournamentSong => {
+    if (!isObject(s) || typeof s.chartHash !== 'string' || !/^[0-9a-f]{16}$/.test(s.chartHash)) throw new Error('課題曲が読めません');
+    return { source: cleanArenaSource(s.source), chartHash: s.chartHash };
+  });
+  if (new Set(cleaned.map((s) => s.chartHash)).size !== cleaned.length) throw new Error('同じ譜面が2回入っています');
+  return {
+    title, host: { id: host.id, name: cleanName(host.name) || '名前なし' }, startsAt, endsAt,
+    rules: { gaugeType, judgeTiming, placements: allowed }, songs: cleaned, generator: typeof raw.generator === 'string' ? raw.generator.slice(0, 20) : '',
+  };
+}
+
+/** 譜面から課題曲を作る */
+export const songOf = (source: ArenaSource, base: ChartData): TournamentSong => ({ source, chartHash: placedHash(base, 'regular', 1) });
+
+export function createTournament(spec: Omit<TournamentSpec, 'endsAt' | 'generator'> & { days: number }): Tournament {
+  const { days, ...rest } = spec;
+  const cleaned = cleanSpec({ ...rest, endsAt: rest.startsAt + days * DAY_MS, generator: GENERATOR_VERSION });
+  return { ...cleaned, id: idOf(cleaned) };
+}
+
+export const serializeTournament = (t: Tournament): string => JSON.stringify({ format: FORMAT, version: VERSION, ...t });
+
+function parseFile(text: string, format: string, name: string): Record<string, unknown> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    raw = null;
+  }
+  if (!isObject(raw) || raw.format !== format) throw new Error(`${name}ではありません`);
+  if (raw.version !== VERSION) throw new Error(`新しい版の${name}です。アプリを更新してください`);
+  return raw;
+}
+
+export function parseTournament(text: string): Tournament {
+  const raw = parseFile(text, FORMAT, '大会ファイル');
+  const spec = cleanSpec(raw);
+  const id = idOf(spec);
+  if (raw.id !== id) throw new Error('大会ファイルの中身が、大会IDと合いません');
+  return { ...spec, id };
+}
+
+/** 生成した課題曲は設定から作り、BMS は手元から探す。中身が課題曲と違えば使わない */
+export async function songBase({ source, chartHash }: TournamentSong, findOwn: (source: Extract<ArenaSource, { kind: 'bms' }>) => Promise<ChartData | null>): Promise<ChartData | null> {
+  const base = source.kind === 'generated' ? chartOfSource(source) : await findOwn(source);
+  return base && placedHash(base, 'regular', 1) === chartHash ? base : null;
+}
+
+const bpOf = (r: RunRecord): number => r.digest.counts.BAD + r.digest.counts.POOR;
+
+/** 規約に合わない点。空なら大会の記録として使える。譜面が合うかは別に確かめる */
+export function ruleProblems({ rules, startsAt, endsAt }: Tournament, r: RunRecord): string[] {
+  const out: string[] = [];
+  const [from, to] = [Date.parse(r.startedAt), Date.parse(r.endedAt)];
+  if (!(from >= startsAt && to <= endsAt)) out.push('開催期間の外のプレイです');
+  if (r.outcome !== 'full') out.push('最後まで通していません');
+  if (r.initialRate !== 1) out.push('等倍ではありません');
+  if (r.controls.length > 0) out.push('途中で止めたり、設定を変えたりしています');
+  if (r.initialGaugeType !== rules.gaugeType) out.push('ゲージが違います');
+  if ((r.judgeTiming?.id ?? 'normal') !== rules.judgeTiming) out.push('判定幅が違います');
+  if (!rules.placements.includes(r.placement)) out.push('使えない配置です');
+  return out;
+}
+
+const configKey = (raw: unknown): string => JSON.stringify(sanitizeGeneratorConfig(raw));
+
+/** 課題曲ごとの、自分のいちばん良い記録 */
+export function bestRuns(t: Tournament, runs: readonly RunRecord[]): (RunRecord | null)[] {
+  const legal = runs.filter((r) => ruleProblems(t, r).length === 0);
+  return t.songs.map(({ source }) => {
+    const key = source.kind === 'generated' ? configKey(source.config) : '';
+    const mine = legal.filter((r) => (source.kind === 'bms' ? r.source?.md5 === source.md5 : !r.source && r.versions.generator === t.generator && configKey(r.config) === key));
+    return mine.sort((a, b) => b.digest.exScore - a.digest.exScore || bpOf(a) - bpOf(b) || Date.parse(a.startedAt) - Date.parse(b.startedAt))[0] ?? null;
+  });
+}
+
+const resultOf = (r: RunRecord, verified: boolean, notes: string[]): SongResult => ({
+  exScore: r.digest.exScore, bp: bpOf(r), lamp: r.entry.clearLamp, placement: r.placement, playedAt: Date.parse(r.startedAt), verified, notes,
+});
+
+export const ownEntry = (player: PlayerProfile, best: readonly (RunRecord | null)[]): TournamentEntry => ({ player, results: best.map((r) => r && resultOf(r, true, [])) });
+
+/**
+ * 参加ファイル。課題曲ごとのベストを、打鍵ごと入れる。
+ * 譜面は入れない。大会ファイルから作れるし、BMS の譜面をファイルで配ることにもなるため。
+ */
+export async function serializeEntry(t: Tournament, player: PlayerProfile, best: readonly (RunRecord | null)[], load: (r: RunRecord) => Promise<RunBundle | null>, baseOf: BaseOf): Promise<string> {
+  const runs = await Promise.all(best.map(async (r, i) => {
+    if (!r) return null;
+    const bundle = await load(r);
+    if (!bundle) throw new Error('打鍵の記録が残っていません');
+    const base = await baseOf(t.songs[i]);
+    if (base && placedHash(base, r.placement, r.placementSeed) !== r.chartHash) throw new Error('記録の譜面が、課題曲と違います');
+    const { chart: _chart, ...rest } = JSON.parse(serializeBundle(bundle)) as Record<string, unknown>;
+    return rest;
+  }));
+  if (runs.every((r) => r === null)) throw new Error('この大会の記録が、まだありません');
+  return JSON.stringify({ format: ENTRY_FORMAT, version: VERSION, tournament: t.id, player, runs });
+}
+
+/** 届いた記録1つを、課題曲の譜面で採点し直す。認められなければ例外 */
+export function checkRun(t: Tournament, raw: unknown, base: ChartData): SongResult {
+  const record = isObject(raw) && isObject(raw.record) ? (raw.record as unknown as RunRecord) : null;
+  if (!record || !t.rules.placements.includes(record.placement) || !Number.isInteger(record.placementSeed)) throw new Error('記録が読めません');
+  const { leadInBeats, bpmTimeline, notes, barLines } = placeChart(base, record.placement, record.placementSeed);
+  const hash = placedHash(base, record.placement, record.placementSeed);
+  const bundle = parseBundle({ ...(raw as object), chart: { hash, leadInBeats, bpmTimeline, notes, ...(barLines ? { barLines } : {}) } });
+  const check = verifyRun(bundle);
+  const problems = [...ruleProblems(t, bundle.record), ...check.problems];
+  if (problems.length > 0) throw new Error(problems.join('、'));
+  return resultOf(bundle.record, true, check.notes);
+}
+
+const count = (v: unknown): number => {
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 1e6) throw new Error('記録が読めません');
+  return v;
+};
+
+/** 譜面が手元にないときは、書かれた点数をそのまま読み、確かめていないと印を付ける */
+function declared(t: Tournament, raw: unknown): SongResult {
+  const r = isObject(raw) && isObject(raw.record) ? (raw.record as unknown as RunRecord) : null;
+  try {
+    if (!r || ruleProblems(t, r).length > 0) throw new Error();
+    const lamp = String(r.entry.clearLamp).slice(0, 20);
+    return { exScore: count(r.digest.exScore), bp: count(bpOf(r)), lamp, placement: r.placement, playedAt: Date.parse(r.startedAt), verified: false, notes: [] };
+  } catch {
+    throw new Error('記録が読めないか、大会のルールに合いません');
+  }
+}
+
+export async function parseEntry(text: string, t: Tournament, baseOf: BaseOf): Promise<TournamentEntry> {
+  const raw = parseFile(text, ENTRY_FORMAT, '参加ファイル');
+  if (raw.tournament !== t.id) throw new Error('別の大会の参加ファイルです');
+  const { player, runs } = raw;
+  if (!isObject(player) || !isPlayerId(player.id) || !Array.isArray(runs) || runs.length !== t.songs.length) throw new Error('参加ファイルが壊れています');
+  const results: (SongResult | null)[] = [];
+  for (const [i, run] of runs.entries()) {
+    if (run === null) results.push(null);
+    else {
+      const base = await baseOf(t.songs[i]);
+      try {
+        results.push(base ? checkRun(t, run, base) : declared(t, run));
+      } catch (e) {
+        throw new Error(`${i + 1}曲目の記録を認められません（${e instanceof Error ? e.message : String(e)}）`, { cause: e });
+      }
+    }
+  }
+  return { player: { id: player.id, name: cleanName(player.name) || '名前なし' }, results };
+}
+
+const better = (a: SongResult, b: SongResult): SongResult => {
+  const gap = a.exScore - b.exScore || b.bp - a.bp;
+  return gap === 0 ? (a.verified ? a : b) : gap > 0 ? a : b;
+};
+
+/** 同じ人の記録は、曲ごとに良い方を残す。確かめた記録があれば、確かめていないものは使わない */
+export function mergeEntry(entries: readonly TournamentEntry[], next: TournamentEntry): TournamentEntry[] {
+  const prev = entries.find((e) => e.player.id === next.player.id);
+  if (!prev) return [...entries, next];
+  const results = next.results.map((r, i) => {
+    const old = prev.results[i];
+    if (!r || !old) return r ?? old;
+    if (r.verified !== old.verified) return r.verified ? r : old;
+    return better(r, old);
+  });
+  return entries.map((e) => (e === prev ? { player: next.player, results } : e));
+}
+
+export interface Standing extends TournamentEntry {
+  rank: number;
+  exScore: number;
+  bp: number;
+  verified: boolean;
+}
+
+/** 順位は EX スコアの合計。同点なら BP の合計が少ない方。それも同じなら同じ順位 */
+export function standings(entries: readonly TournamentEntry[]): Standing[] {
+  const sum = (e: TournamentEntry, key: 'exScore' | 'bp') => e.results.reduce((s, r) => s + (r?.[key] ?? 0), 0);
+  // 遊んでいない曲があると BP は少なくなるので、遊んだ曲数を先に見る
+  const played = (e: TournamentEntry) => e.results.filter(Boolean).length;
+  const compare = (a: TournamentEntry, b: TournamentEntry) => sum(b, 'exScore') - sum(a, 'exScore') || played(b) - played(a) || sum(a, 'bp') - sum(b, 'bp');
+  const sorted = entries.filter((e) => played(e) > 0).sort(compare);
+  return sorted.map((e) => ({
+    ...e,
+    rank: sorted.findIndex((o) => compare(o, e) === 0) + 1,
+    exScore: sum(e, 'exScore'),
+    bp: sum(e, 'bp'),
+    verified: e.results.every((r) => r === null || r.verified),
+  }));
+}

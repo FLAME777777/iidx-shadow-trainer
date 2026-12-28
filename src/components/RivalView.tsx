@@ -15,6 +15,7 @@ import type { RivalReport, Tally } from '../engine/versus/rivalCard';
 import { loadChallenges, removeChallenge, removeRival, saveChallenge, saveRival } from '../engine/versus/rivalStore';
 import { useAbility } from '../useAbility';
 import { useLibraryStatus } from '../useBmsLibrary';
+import { FileButton } from './FileButton';
 
 const RECENT_RUNS = 20;
 
@@ -29,24 +30,6 @@ function download(text: string, name: string): void {
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const date = (v: number | string): string => new Date(v).toLocaleDateString('ja-JP');
-
-function FileButton({ label, onFile, primary }: { label: string; onFile: (file: File) => void; primary?: boolean }) {
-  return (
-    <label className={`btn btn-sm ${primary ? 'btn-primary' : ''}`}>
-      {label}
-      <input
-        type="file"
-        accept=".json,application/json"
-        hidden
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) onFile(file);
-          e.target.value = '';
-        }}
-      />
-    </label>
-  );
-}
 
 function Score({ label, tally }: { label: string; tally: Tally }) {
   return (
