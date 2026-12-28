@@ -18,7 +18,7 @@ const clockText = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floo
 const percent = (v: number) => `${Math.round(v * 100)}%`;
 
 function DifficultyChart({ analysis, data }: { analysis: SongAnalysis; data: BmsChartData }) {
-  const { curve, sections } = analysis;
+  const { curve, sections, rests } = analysis;
   const [at, setAt] = useState<number | null>(null);
   const start = curve[0].timeMs;
   const xMax = curve.at(-1)!.timeMs - start;
@@ -26,7 +26,7 @@ function DifficultyChart({ analysis, data }: { analysis: SongAnalysis; data: Bms
   const inside = sections.findIndex((s) => point.timeMs >= s.fromMs && point.timeMs < s.toMs);
   const speeds = data.timeline.filter((s) => !s.stop && s.timeMs <= curve.at(-1)!.timeMs);
   const bpm = speeds.findLast((s) => s.timeMs <= point.timeMs + 1)?.bpm ?? speeds[0].bpm;
-  const bands = sections.map((s, i) => ({ from: s.fromMs - start, to: s.toMs - start, label: `${i + 1}` }));
+  const bands = sections.map((s, i) => ({ from: s.fromMs - start, to: s.toMs - start, label: `${i + 1}` })).concat(rests.map((r) => ({ from: r.fromMs - start, to: r.toMs - start, label: '休', quiet: true })));
   const text = `${clockText(point.timeMs - start)} 難しさ ${point.total.toFixed(1)} 密度 ${point.loads.density.toFixed(1)} BPM ${Math.round(bpm)}`;
   const common = { xMax, at, onScrub: setAt, step: 1000, valueText: text, bands };
   const steps = speeds.flatMap((s, i) => {
@@ -43,7 +43,7 @@ function DifficultyChart({ analysis, data }: { analysis: SongAnalysis; data: Bms
           { id: 'total', label: '複合の難しさ', color: CHART_COLORS.mine, points: curve.map((p) => ({ x: p.timeMs - start, y: p.total })) },
           { id: 'density', label: '密度（ノーツ／秒）', color: CHART_COLORS.best, points: curve.map((p) => ({ x: p.timeMs - start, y: p.loads.density })), secondary: true },
         ]}
-        readout={at === null ? <span className="panel-sub">なぞると、その時点の値が出ます。帯は難所です</span> : <><span>{clockText(point.timeMs - start)}</span><span>難しさ <strong>{point.total.toFixed(1)}</strong></span><span>密度 <strong>{point.loads.density.toFixed(1)}</strong></span>{inside >= 0 && <span>難所 {inside + 1}</span>}</>}
+        readout={at === null ? <span className="panel-sub">なぞると、その時点の値が出ます。番号の帯は難所、「休」の帯は休憩としてドリルから外した所です</span> : <><span>{clockText(point.timeMs - start)}</span><span>難しさ <strong>{point.total.toFixed(1)}</strong></span><span>密度 <strong>{point.loads.density.toFixed(1)}</strong></span>{inside >= 0 && <span>難所 {inside + 1}</span>}</>}
       />
       {new Set(speeds.map((s) => s.bpm)).size > 1 && (
         <ScrubChart
@@ -68,7 +68,7 @@ function SectionItem({ index, section, start, data }: { index: number; section: 
   return (
     <li>
       <strong>難所 {index + 1}</strong> {section.fromBar}〜{section.toBar} 小節（{clockText(section.fromMs - start)} から {((section.toMs - section.fromMs) / 1000).toFixed(1)} 秒）難しさ {section.score.toFixed(1)}
-      {section.technical && <span className="panel-sub">　密度ではなく技術で選んだ所</span>}
+      {section.kind !== 'peak' && <span className="panel-sub">　{section.kind === 'skill' ? '密度ではなく技術で選んだ所' : '山ではないが、休みなく続く所'}</span>}
       <ul className="weak-retry">
         {section.reasons.map((r) => (
           <li key={r.load}>
@@ -154,6 +154,18 @@ export function SongPractice({ data, source, onPlay }: SongPracticeProps) {
       <ol className="song-sections">
         {analysis.sections.map((s, i) => <SectionItem key={s.fromBeat} index={i} section={s} start={start} data={data} />)}
       </ol>
+      <details>
+        <summary>休憩として外した所（{analysis.rests.length}）と、難所の間の谷（{analysis.valleys.length}）</summary>
+        <ul className="weak-retry">
+          {analysis.rests.map((r) => (
+            <li key={r.fromBar}>{r.fromBar}〜{r.toBar} 小節（{((r.toMs - r.fromMs) / 1000).toFixed(1)} 秒）: 負荷が曲の中央値の {percent(r.level)}。外した</li>
+          ))}
+          {analysis.valleys.map((v) => (
+            <li key={`v${v.fromBar}`}>{v.fromBar}〜{v.toBar} 小節（{v.seconds.toFixed(1)} 秒）: 負荷が前後の難所の {percent(v.level)}。{{ kept: '手が休まらないので残した', rested: '手が休まるので外した', split: '手は休まらないが、つなぐと長すぎるので分けた' }[v.outcome]}</li>
+          ))}
+        </ul>
+        <span className="panel-sub">1秒あたりの負荷が {analysis.calm.toFixed(1)} 以下の小節が3秒以上続くと、休憩とみなします</span>
+      </details>
       <details>
         <summary>曲全体の負荷の内訳</summary>
         <ul className="weak-retry">

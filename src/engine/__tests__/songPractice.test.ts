@@ -21,9 +21,9 @@ const analysis = analyzeSong(data);
 const blueprint = makeBlueprint(data, { songId: 'a', chartId: 'a'.repeat(32), title: '曲', artist: '', level: '' }, LOCAL_FILE, analysis);
 
 describe('曲の解析', () => {
-  it('難所は小節の境目にそろい、重ならず、4つまで', () => {
+  it('難所は小節の境目にそろい、重ならず、5つまで', () => {
     expect(analysis.sections.length).toBeGreaterThan(0);
-    expect(analysis.sections.length).toBeLessThanOrEqual(4);
+    expect(analysis.sections.length).toBeLessThanOrEqual(5);
     analysis.sections.forEach((s, i) => {
       expect([data.bars.includes(s.fromBeat), data.bars.includes(s.toBeat)]).toEqual([true, true]);
       if (i > 0) expect(s.fromBeat).toBeGreaterThanOrEqual(analysis.sections[i - 1].toBeat);
@@ -113,5 +113,39 @@ describe('似すぎの検査', () => {
   it('ほぼ同時のノーツは1つのまとまりにする', () => {
     const n = (t: number, l: number) => ({ id: 0, t, timeMs: t * 400, l, type: 0 as const });
     expect(stepsOf([n(0, 1), n(0.05, 3), n(0.25, 5), n(0.25, 0)]).map((x) => [x.mask, x.spreadMs])).toEqual([[5, 20], [16, 0]]);
+  });
+});
+
+describe('休憩の切り分け', () => {
+  /** 小節ごとの打鍵の間隔（拍）と BPM から、1曲を組み立てる */
+  const build = (plan: { bars: number; step: number; bpm?: number }[]): BmsChartData => {
+    const timeline: BmsChartData['timeline'] = [];
+    const notes: BmsChartData['notes'] = [];
+    let [beat, ms] = [0, 0];
+    for (const { bars, step, bpm = 150 } of plan) {
+      timeline.push({ beat, bpm, timeMs: ms });
+      for (let t = 0; t < bars * 4; t += step) notes.push({ id: notes.length + 1, t: beat + t, timeMs: ms + (t * 60_000) / bpm, l: ((notes.length * 3) % 7) + 1, type: 0 });
+      beat += bars * 4;
+      ms += (bars * 4 * 60_000) / bpm;
+    }
+    return { timeline, bars: Array.from({ length: beat / 4 + 1 }, (_, i) => i * 4), notes };
+  };
+  const overlaps = (s: { fromBar: number; toBar: number }, from: number, to: number) => s.fromBar <= to && s.toBar >= from;
+
+  it('難所の直後の単発地帯は、休憩として外す', () => {
+    const { sections, rests } = analyzeSong(build([{ bars: 16, step: 0.5 }, { bars: 6, step: 0.125 }, { bars: 8, step: 1 }, { bars: 8, step: 0.25 }]));
+    expect(sections.some((s) => overlaps(s, 17, 22))).toBe(true);
+    expect(sections.some((s) => overlaps(s, 23, 30))).toBe(false);
+    expect(rests.some((r) => r.fromBar <= 23 && r.toBar >= 30)).toBe(true);
+  });
+  it('難所の間の短い谷は、手が休まるかどうかで分け、割合を残す', () => {
+    const plan = (step: number) => [{ bars: 16, step: 0.5 }, { bars: 4, step: 0.125 }, { bars: 2, step }, { bars: 4, step: 0.125 }, { bars: 8, step: 0.5 }];
+    expect(analyzeSong(build(plan(1))).valleys).toMatchObject([{ fromBar: 21, toBar: 22, outcome: 'rested' }]);
+    const tired = analyzeSong(build(plan(0.166)));
+    expect(tired.sections.some((s) => s.fromBar <= 20 && s.toBar >= 23)).toBe(true);
+  });
+  it('低速で詰まっている所は、時間あたりで軽くても休憩にしない', () => {
+    const { rests } = analyzeSong(build([{ bars: 20, step: 0.25, bpm: 200 }, { bars: 4, step: 0.125, bpm: 80 }, { bars: 8, step: 0.125, bpm: 200 }]));
+    expect(rests.some((r) => overlaps(r, 21, 24))).toBe(false);
   });
 });

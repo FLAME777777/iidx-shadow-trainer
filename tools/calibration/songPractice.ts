@@ -35,7 +35,11 @@ for (const file of files) {
   songs.push(own);
   if (detail) {
     console.log(`\n# ${name} ${data.notes.length}ノーツ ${analysis.averageDensity.toFixed(1)}/秒 ${analysis.shape} 主役: ${LOAD_LABELS[blueprint.overall.mainLoad]}`);
-    for (const s of analysis.sections) console.log(`  ${s.fromBar}〜${s.toBar}小節 ${((s.toMs - s.fromMs) / 1000).toFixed(1)}秒 難しさ${s.score.toFixed(1)}${s.technical ? '（技術）' : ''} ${s.reasons.map((r) => `${LOAD_LABELS[r.load]} ${r.here.toFixed(1)}(平均${r.usual.toFixed(1)})`).join('・')}`);
+    for (const s of analysis.sections) console.log(`  ${s.fromBar}〜${s.toBar}小節 ${((s.toMs - s.fromMs) / 1000).toFixed(1)}秒 難しさ${s.score.toFixed(1)}${{ peak: '', skill: '（技術）', sustained: '（持続）' }[s.kind]} ${s.reasons.map((r) => `${LOAD_LABELS[r.load]} ${r.here.toFixed(1)}(平均${r.usual.toFixed(1)})`).join('・')}`);
+  }
+  if (detail) {
+    console.log(`  休憩: ${analysis.rests.map((r) => `${r.fromBar}〜${r.toBar}(${pct(r.level, 1)})`).join(' ')}`);
+    console.log(`  谷: ${analysis.valleys.map((v) => `${v.fromBar}〜${v.toBar}(${pct(v.level, 1)}${{ kept: '残', rested: '外', split: '分' }[v.outcome]})`).join(' ')}`);
   }
   for (const strength of STRENGTHS) {
     const made = Array.from({ length: seeds }, (_, s) => practiceFor(blueprint, strength, args.includes('--verify') ? (s + 1) * 104729 + 17 : (s + 1) * 7919, { data, analysis }));
