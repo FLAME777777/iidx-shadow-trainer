@@ -1,10 +1,16 @@
 import type { CaptureTarget, ControllerMapping } from '../engine/types';
 import type { GamepadDebugSnapshot } from '../engine/gamepad';
+import type { KeyboardMapping } from '../engine/keyboard';
+import type { PlaySide } from '../engine/types';
+import { KeyboardPanel } from './KeyboardPanel';
 
 interface ControllerModalProps {
   mapping: ControllerMapping;
   snapshot: GamepadDebugSnapshot;
   captureTarget: CaptureTarget;
+  keyboard: KeyboardMapping;
+  side: PlaySide;
+  onUpdateKeyboard: (next: KeyboardMapping) => void;
   onStartCapture: (target: Exclude<CaptureTarget, null>) => void;
   onCancelCapture: () => void;
   onUpdateMapping: (next: ControllerMapping) => void;
@@ -37,6 +43,9 @@ export function ControllerModal({
   mapping,
   snapshot,
   captureTarget,
+  keyboard,
+  side,
+  onUpdateKeyboard,
   onStartCapture,
   onCancelCapture,
   onUpdateMapping,
@@ -48,7 +57,7 @@ export function ControllerModal({
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
-            <h2 className="panel-title">PHOENIXWAN / コントローラー設定</h2>
+            <h2 className="panel-title">コントローラー・キーボード設定</h2>
             <div className="panel-sub" style={{ marginTop: 4 }}>
               接続状態:{' '}
               {snapshot.name ? (
@@ -184,10 +193,10 @@ export function ControllerModal({
           </div>
         </div>
 
+        <KeyboardPanel mapping={keyboard} side={side} connected={snapshot.name !== null} onChange={onUpdateKeyboard} />
+
         <div className="modal-footer">
-          <span className="panel-sub">
-            キーボード操作：Z S X D C F V（1〜7鍵） / Shift（皿） / Space（再生・停止）
-          </span>
+          <span />
           <div className="inline-row">
             <button className="btn btn-sm" onClick={onResetDefault}>
               標準割り当てに戻す

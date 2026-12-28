@@ -58,6 +58,8 @@ import { PROGRESS_MS } from './engine/arena/protocol';
 import { computeChartHash } from './engine/chartHash';
 import { useArena } from './useArena';
 import { FrameLog } from './engine/frameLog';
+import { KeyboardInput, codeName, loadKeyboard, saveKeyboard } from './engine/keyboard';
+import type { KeyboardActions, KeyboardMapping } from './engine/keyboard';
 import { loadFrameReports, saveFrameReport } from './engine/frameReports';
 import { FrameReportNote } from './components/FrameReportNote';
 import { buildPlayChart } from './engine/playChart';
@@ -199,18 +201,6 @@ const RATE_PRESETS = [0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0];
 const LONG_CHART_MEASURES = 128;
 const MEASURE_PRESETS = [16, 32, 64, 128, 256, 512, 1024];
 const DEFAULT_LANE_WIDTH = 360;
-
-const KEYBOARD_LANE_MAP: Record<string, number> = {
-  ShiftLeft: 0,
-  ShiftRight: 0,
-  KeyZ: 1,
-  KeyS: 2,
-  KeyX: 3,
-  KeyD: 4,
-  KeyC: 5,
-  KeyF: 6,
-  KeyV: 7,
-};
 
 const DAILY_PRACTICE_KEY = storageKey('daily-practice-v1');
 
@@ -610,6 +600,13 @@ export default function App() {
   settingsRef.current = settings;
   const viewRef = useRef(view);
   viewRef.current = view;
+  const [keyboardMapping, setKeyboardMapping] = useState(loadKeyboard);
+  const keyboardMappingRef = useRef(keyboardMapping);
+  keyboardMappingRef.current = keyboardMapping;
+  const updateKeyboard = useCallback((next: KeyboardMapping) => {
+    setKeyboardMapping(next);
+    saveKeyboard(next);
+  }, []);
   const showControllerModalRef = useRef(showControllerModal);
   showControllerModalRef.current = showControllerModal;
   const showCalibrationModalRef = useRef(showCalibrationModal);
@@ -1512,8 +1509,31 @@ export default function App() {
   }, [showControllerModal]);
 
   useEffect(() => {
+    const keyboard = new KeyboardInput();
+    /** 叩いた時刻。イベントの時刻を使うので、処理が遅れても判定はずれない */
+    let perfMs = 0;
+    const isPlayingNow = () => Boolean(audioRef.current?.isPlaying()) && audioRef.current!.getCountdownMs() <= 0;
+    const actions: KeyboardActions = {
+      lane: (lane, kind) => {
+        controllerRef.current?.setKeyboardLane(lane, kind === 'press');
+        if (viewRef.current !== 'play' || showCalibrationModalRef.current || overlayRef.current || !isPlayingNow()) return;
+        if (kind === 'press') actionsRef.current.bumpDailyPress();
+        session.input(
+          { lane, kind, source: 'keyboard', chartMs: toJudgeMs(getAudibleChartMs(perfMs)), perfMs, quantMs: 0 },
+          settingsRef.current.judgeEnabled
+        );
+      },
+      toggleSudden: () => actionsRef.current.updateWhiteCover({ suddenEnabled: !settingsRef.current.suddenEnabled }, true),
+      toggleFhs: () => actionsRef.current.toggleFhsMode(),
+      adjustHiSpeed: (direction) => actionsRef.current.adjustHiSpeedByStep(direction),
+      moveCover: (steps) => {
+        const { suddenEnabled, suddenPlus, lift } = settingsRef.current;
+        actionsRef.current.updateWhiteCover(suddenEnabled ? { suddenPlus: suddenPlus + steps } : { lift: lift - steps }, true);
+      },
+    };
     const releaseAllKeyboardLanes = () => {
-      for (let lane = 0; lane <= 7; lane++) controllerRef.current?.setKeyboardLane(lane, false);
+      perfMs = performance.now();
+      keyboard.releaseAll(actions);
     };
     const onVisibilityChange = () => {
       if (document.hidden) {
@@ -1526,7 +1546,7 @@ export default function App() {
         if (e.code === 'Escape') actionsRef.current.closeOverlay();
         return;
       }
-      if (viewRef.current !== 'play' || showCalibrationModalRef.current) return;
+      if (viewRef.current !== 'play' || showCalibrationModalRef.current || showControllerModalRef.current) return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLSelectElement ||
@@ -1543,55 +1563,19 @@ export default function App() {
         setSettings((s) => ({ ...s, theaterMode: false }));
         return;
       }
-      const lane = KEYBOARD_LANE_MAP[e.code];
-      if (lane !== undefined) {
-        controllerRef.current?.setKeyboardLane(lane, true);
-        if (
-          !e.repeat &&
-          audioRef.current?.isPlaying() &&
-          audioRef.current.getCountdownMs() <= 0
-        ) {
-          const perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
-          actionsRef.current.bumpDailyPress();
-          session.input(
-            {
-              lane,
-              kind: 'press',
-              source: 'keyboard',
-              chartMs: toJudgeMs(getAudibleChartMs(perfMs)),
-              perfMs,
-              quantMs: 0,
-            },
-            settingsRef.current.judgeEnabled
-          );
-        }
-      }
+      const mapping = keyboardMappingRef.current;
+      if (controllerRef.current?.isConnected() && !mapping.always) return;
+      // 止まっている間の Enter は、選んでいるボタンを押すために残す
+      if (e.code === 'Enter' && !audioRef.current?.isPlaying() && e.target instanceof HTMLButtonElement) return;
+      perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
+      // Ctrl も皿に使う。Ctrl＋S や Ctrl＋D でブラウザの機能が出ないように止める
+      const playing = audioRef.current?.isPlaying();
+      if ((e.ctrlKey || e.metaKey) && !playing) return;
+      if (keyboard.down(e.code, e.repeat, perfMs, mapping.sides[settingsRef.current.side], actions)) e.preventDefault();
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      const lane = KEYBOARD_LANE_MAP[e.code];
-      if (lane !== undefined) {
-        controllerRef.current?.setKeyboardLane(lane, false);
-        if (
-          viewRef.current === 'play' &&
-          !showCalibrationModalRef.current &&
-          !overlayRef.current &&
-          audioRef.current?.isPlaying() &&
-          audioRef.current.getCountdownMs() <= 0
-        ) {
-          const perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
-          session.input(
-            {
-              lane,
-              kind: 'release',
-              source: 'keyboard',
-              chartMs: toJudgeMs(getAudibleChartMs(perfMs)),
-              perfMs,
-              quantMs: 0,
-            },
-            settingsRef.current.judgeEnabled
-          );
-        }
-      }
+      perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
+      keyboard.up(e.code, actions);
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -4269,7 +4253,7 @@ export default function App() {
           <span>
             Controller:{' '}
             <strong>
-              {connectedGamepad ?? '未接続（PHOENIXWAN接続後に任意のボタンを押すと自動認識）'}
+              {connectedGamepad ?? 'なし（キーボードで遊べます。つないでボタンを押すと、そちらに切り替わります）'}
             </strong>
           </span>
           <button
@@ -4285,6 +4269,16 @@ export default function App() {
             {frameReports.length > 0 && !isPlaying && <FrameReportNote reports={frameReports} />}
           </span>
         </div>
+        {!connectedGamepad || keyboardMapping.always ? (
+          <div className="shortcut-chips">
+            <span><span className="kbd">{keyboardMapping.sides[settings.side].keys.map(codeName).join(' ')}</span>1〜7鍵</span>
+            <span><span className="kbd">{keyboardMapping.sides[settings.side].scratch.map(codeName).join('・')}</span>皿</span>
+            <span><span className="kbd">Space</span>再生/停止</span>
+            <span><span className="kbd">Enter 2回</span>SUD+切替</span>
+            <span><span className="kbd">Enter+鍵盤</span>HS</span>
+            <span><span className="kbd">Enter+上下</span>カバーの高さ</span>
+          </div>
+        ) : (
         <div className="shortcut-chips">
           <span>
             <span className="kbd">停止中+皿</span>設定スクロール
@@ -4306,6 +4300,7 @@ export default function App() {
             <span className="kbd">E3</span>再生/停止
           </span>
         </div>
+        )}
       </footer>
 
       {showControllerModal && (
@@ -4313,6 +4308,9 @@ export default function App() {
           mapping={mapping}
           snapshot={debugSnapshot}
           captureTarget={captureTarget}
+          keyboard={keyboardMapping}
+          side={settings.side}
+          onUpdateKeyboard={updateKeyboard}
           onStartCapture={(target) => {
             setCaptureTarget(target);
             controllerRef.current?.startCapture(target);

@@ -2805,3 +2805,24 @@
 .table-choice a {
   color: #7dd3fc;
 }
+
+/* キーボードの割り当て */
+.key-binds {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(64px, 1fr));
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.key-binds .btn {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: center;
+}
+
+@media (max-width: 800px) {
+  .key-binds {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
