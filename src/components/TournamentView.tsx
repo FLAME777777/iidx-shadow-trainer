@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { loadOwnChart } from '../bmsSongs';
+import { loadOwnChart, sourceOfSong } from '../bmsSongs';
 import { chartOfSource } from '../engine/arena/chart';
 import { ARENA_PLACEMENTS } from '../engine/arena/protocol';
 import type { ArenaSource } from '../engine/arena/protocol';
@@ -10,11 +10,12 @@ import { GENERATOR_VERSION } from '../engine/limits';
 import { downloadBlob } from '../engine/resultImage';
 import { loadRunBundle } from '../engine/runStore';
 import type { RunRecord } from '../engine/runTypes';
-import type { ChartData, ChartSource, GaugeType, JudgeTiming, PlacementOption, PlaySettings, SavedChartItem } from '../engine/types';
+import type { ChartData, ChartSource, GaugeType, GeneratorConfig, JudgeTiming, PlacementOption, PlaySettings, SavedChartItem } from '../engine/types';
+import { nextDraw } from '../engine/versus/draws';
 import { cleanName, loadProfile, saveProfile } from '../engine/versus/profile';
 import { loadTournaments, removeTournament, saveTournament } from '../engine/versus/rivalStore';
 import type { StoredTournament } from '../engine/versus/rivalStore';
-import { DEFAULT_DAYS, MAX_SONGS, PERIOD_DAYS, bestRuns, createTournament, mergeEntry, ownEntry, parseEntry, parseTournament, serializeEntry, serializeTournament, songBase, songOf, standings } from '../engine/versus/tournament';
+import { DEFAULT_DAYS, MAX_SONGS, PERIOD_DAYS, bestRuns, createTournament, mergeEntry, needsDraw, ownEntry, parseEntry, parseTournament, serializeEntry, serializeTournament, songBase, songOf, standings } from '../engine/versus/tournament';
 import type { TournamentSong } from '../engine/versus/tournament';
 import { BmsPicker } from './BmsPicker';
 import { FileButton } from './FileButton';
@@ -25,13 +26,21 @@ const save = (text: string, name: string): void => downloadBlob(new Blob([text],
 const when = (ms: number): string => new Date(ms).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 const findOwn = async (source: ChartSource): Promise<ChartData | null> => {
-  const data = await loadOwnChart(source.md5);
+  const data = await loadOwnChart(source);
   return data && bmsToChart(data, source);
 };
 const baseOf = (song: TournamentSong): Promise<ChartData | null> => songBase(song, findOwn);
 
 const songName = (source: ArenaSource): string =>
   source.kind === 'bms' ? `${source.level ? `[${source.level}] ` : ''}${source.title}` : `生成した譜面 Lv.${source.config.level} ${source.config.bpm} BPM（Seed ${source.config.seed}）`;
+
+/** 並びを自分で決められない大会の挑戦中 */
+export interface TournamentAttempt {
+  /** 挑戦している譜面。これ以外に移ったら、挑戦は終わり */
+  target: ChartData | GeneratorConfig;
+  /** 次の配置の Seed を引く */
+  draw: () => number;
+}
 
 interface TournamentViewProps {
   /** 今のトレーニング設定 */
@@ -41,6 +50,9 @@ interface TournamentViewProps {
   onPlayBms: (chart: ChartData) => void;
   onLoadSavedChart: (item: SavedChartItem) => void;
   onUpdateSettings: (updater: (prev: PlaySettings) => PlaySettings) => void;
+  onAttempt: (attempt: TournamentAttempt | null) => void;
+  /** 大会の設定に切り替える前に、いまの設定を取っておく */
+  onBorrowSetup: () => void;
 }
 
 type Run = (task: () => Promise<ReactNode>) => Promise<void>;
@@ -62,6 +74,7 @@ function CreateForm({ current, settings, run, onCreated }: { current: ArenaSourc
   const [gaugeType, setGauge] = useState<GaugeType>(settings.gaugeType);
   const [judgeTiming, setTiming] = useState<JudgeTiming>(settings.judgeTiming);
   const [placements, setPlacements] = useState<PlacementOption[]>([...ARENA_PLACEMENTS]);
+  const [freeOrder, setFreeOrder] = useState(false);
   const [songs, setSongs] = useState<TournamentSong[]>([]);
 
   const add = (song: TournamentSong) => {
@@ -70,8 +83,7 @@ function CreateForm({ current, settings, run, onCreated }: { current: ArenaSourc
     setSongs([...songs, song]);
   };
   const addBms = (picked: BmsSong) => run(async () => {
-    const { md5, title: name, artist, level } = picked;
-    const source: ChartSource = { kind: 'bms', md5, title: name, artist, level };
+    const source = await sourceOfSong(picked);
     const base = await findOwn(source);
     if (!base) throw new Error('この譜面を読めません');
     add(songOf(source, base));
@@ -85,7 +97,7 @@ function CreateForm({ current, settings, run, onCreated }: { current: ArenaSourc
   const create = () => run(async () => {
     const host = loadProfile();
     if (host.name === '') throw new Error('先に、名前を決めてください');
-    const tournament = createTournament({ title, host, startsAt: Date.now(), days, rules: { gaugeType, judgeTiming, placements }, songs });
+    const tournament = createTournament({ title, host, startsAt: Date.now(), days, rules: { gaugeType, judgeTiming, placements, freeOrder }, songs });
     await onCreated({ id: tournament.id, tournament, entries: [] });
     save(serializeTournament(tournament), `tournament-${tournament.id}.json`);
     setTitle('');
@@ -109,6 +121,8 @@ function CreateForm({ current, settings, run, onCreated }: { current: ArenaSourc
         isOn={(p) => placements.includes(p)}
         onPick={(p) => setPlacements(placements.includes(p) ? placements.filter((x) => x !== p) : [...placements, p])}
       />
+      <Pills label="並びの指定（Random Trainer）" options={[0, 1]} text={(v) => (v ? '認める' : '認めない')} isOn={(v) => (v === 1) === freeOrder} onPick={(v) => setFreeOrder(v === 1)} />
+      <div className="panel-sub">認めない大会では、RANDOM などの配置は挑戦のたびに自動で決まり、同じ配置をもう一度遊んだ記録は数えません。</div>
       <div>課題曲（{songs.length} / {MAX_SONGS}）</div>
       <ol className="weak-retry">
         {songs.map((s) => (
@@ -124,7 +138,7 @@ function CreateForm({ current, settings, run, onCreated }: { current: ArenaSourc
   );
 }
 
-function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, onPlayBms, onLoadSavedChart, onUpdateSettings }: Omit<TournamentViewProps, 'current'> & {
+function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, onPlayBms, onLoadSavedChart, onUpdateSettings, onAttempt, onBorrowSetup }: Omit<TournamentViewProps, 'current'> & {
   stored: StoredTournament;
   now: number;
   run: Run;
@@ -133,7 +147,7 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
 }) {
   const { tournament: t, entries } = stored;
   const me = loadProfile();
-  const best = useMemo(() => bestRuns(t, runs), [t, runs]);
+  const best = useMemo(() => bestRuns(t, runs, me.id), [t, runs, me.id]);
   // 自分の記録は保存せず、いつも手元の履歴から出す
   const table = standings([...entries.filter((e) => e.player.id !== me.id), ownEntry({ id: me.id, name: me.name || 'あなた' }, best)]);
   const open = now >= t.startsAt && now < t.endsAt;
@@ -143,9 +157,13 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
     const base = await baseOf(song);
     if (!base) throw new Error(song.source.kind === 'bms' ? 'この譜面が手元にありません。「BMS 選曲」でフォルダを読み込んでください' : 'アプリの版が違うため、同じ譜面を作れません');
     const placement = t.rules.placements.includes(settings.placement) ? settings.placement : t.rules.placements[0];
-    onUpdateSettings((s) => ({ ...s, placement, gaugeType: t.rules.gaugeType, judgeTiming: t.rules.judgeTiming, playbackRate: 1, judgeEnabled: true }));
+    const draw = needsDraw(t, placement) ? () => nextDraw(t.id, song.chartHash, me.id) : null;
+    const seed = draw?.();
+    onBorrowSetup();
+    onUpdateSettings((s) => ({ ...s, placement, ...(seed === undefined ? {} : { placementSeed: seed }), gaugeType: t.rules.gaugeType, judgeTiming: t.rules.judgeTiming, playbackRate: 1, judgeEnabled: true }));
     if (song.source.kind === 'bms') onPlayBms(base);
-    else onLoadSavedChart({ id: t.id, title: t.title, comment: '', createdAt: new Date(t.startsAt).toISOString(), config: song.source.config, placement, playbackRate: 1 });
+    else onLoadSavedChart({ id: t.id, title: t.title, comment: '', createdAt: new Date(t.startsAt).toISOString(), config: song.source.config, placement, ...(seed === undefined ? {} : { placementSeed: seed }), playbackRate: 1 });
+    onAttempt(draw && { target: song.source.kind === 'bms' ? base : song.source.config, draw });
     return null;
   });
   const exportEntry = () => run(async () => {
@@ -172,6 +190,7 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
       </div>
       <div className="panel-sub">
         ゲージ {GAUGE_LABELS[t.rules.gaugeType]} ／ 判定幅 {TIMING_LABELS[t.rules.judgeTiming]} ／ 等倍 ／ 配置 {t.rules.placements.map((p) => PLACEMENT_LABELS[p]).join('・')}
+        {t.rules.freeOrder === undefined ? '（並びの指定を制限しない、前の版の大会）' : t.rules.freeOrder ? '（並びの指定を認める）' : '（並びは挑戦ごとに自動で決まる）'}
       </div>
       {stale && <div className="error-text">この大会は、違う版のアプリで開かれました。生成した課題曲では、同じ譜面を作れないことがあります。</div>}
       <ol className="weak-retry">
@@ -195,7 +214,7 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
                   <td>{e.player.name}</td>
                   <td>{e.exScore}</td>
                   <td>{e.bp}</td>
-                  {e.results.map((r, i) => <td key={t.songs[i].chartHash}>{r ? `${r.exScore}（${PLACEMENT_LABELS[r.placement]}）` : '—'}</td>)}
+                  {e.results.map((r, i) => <td key={t.songs[i].chartHash}>{r ? `${r.exScore}（${PLACEMENT_LABELS[r.placement]}${r.draw ? ` ${r.draw}回目` : ''}）` : '—'}</td>)}
                   <td title={e.results.flatMap((r) => r?.notes ?? []).join('、')}>{!e.verified ? '自己申告' : e.results.some((r) => r?.notes.length) ? '要確認' : '採点済み'}</td>
                 </tr>
               ))}

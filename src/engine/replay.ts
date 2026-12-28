@@ -88,7 +88,7 @@ export class ReplayPlayer {
   }
 
   /** chartMs（判定に使う時刻）までの打鍵を流す。perfMs は、判定の表示が始まる時刻になる */
-  public advance(chartMs: number, perfMs: number): void {
+  public advance(chartMs: number, perfMs: number, onPress?: (lane: number, chartMs: number) => void): void {
     const { inputs, record } = this.bundle;
     for (;;) {
       this.applyControls(perfMs);
@@ -96,6 +96,7 @@ export class ReplayPlayer {
       const i = this.nextInput++;
       this.settle(inputs.watermarkMs[i], perfMs);
       this.activeLanes[inputs.lane[i]] = inputs.kind[i] === 0;
+      if (inputs.kind[i] === 0) onPress?.(inputs.lane[i], inputs.chartMs[i]);
       if (inputs.judged[i]) {
         this.engine.handleInput(inputs.lane[i], inputs.kind[i] === 0 ? 'press' : 'release', inputs.chartMs[i], perfMs);
       }

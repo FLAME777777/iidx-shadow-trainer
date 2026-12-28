@@ -113,6 +113,10 @@ export class ControllerManager {
     this.mapping = initialMapping;
   }
 
+  public isConnected(): boolean {
+    return this.connectedName !== null;
+  }
+
   public setMapping(mapping: ControllerMapping): void {
     this.mapping = mapping;
     this.prevScratchValue = null;

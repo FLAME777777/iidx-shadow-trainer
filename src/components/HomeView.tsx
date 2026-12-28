@@ -30,6 +30,7 @@ import type { Arena } from '../useArena';
 import { RivalView } from './RivalView';
 import { FirstTableChoice } from './TableChooser';
 import { TournamentView } from './TournamentView';
+import type { TournamentAttempt } from './TournamentView';
 import { NoteDesignPanel } from './NoteDesignPanel';
 
 export type HomeTab = 'hub' | 'bms' | 'recommend' | 'rival' | 'arena' | 'tournament' | 'analytics' | 'saved' | 'config';
@@ -56,6 +57,8 @@ interface HomeViewProps {
   onLoadSharedChart: (decoded: DecodedShareResult) => void;
   onDeleteSavedChart: (id: string) => void;
   onUpdateSettings: (updater: (prev: PlaySettings) => PlaySettings) => void;
+  onTournamentAttempt: (attempt: TournamentAttempt | null) => void;
+  onBorrowSetup: () => void;
   onOpenControllerModal: () => void;
   onUploadCoverMedia: (slot: 'sudden' | 'lift', e: ChangeEvent<HTMLInputElement>) => void;
   onClearCoverMedia: (slot: 'sudden' | 'lift') => void;
@@ -84,6 +87,8 @@ export function HomeView({
   onLoadSharedChart,
   onDeleteSavedChart,
   onUpdateSettings,
+  onTournamentAttempt,
+  onBorrowSetup,
   onOpenControllerModal,
   onUploadCoverMedia,
   onClearCoverMedia,
@@ -272,7 +277,7 @@ export function HomeView({
             <div className="hub-badge">NEW</div>
             <h2>9. リコメンド</h2>
             <p>
-              beatoraja・LR2 のプレイ記録から今の地力と得意・不得意を推定し、ランプを更新できそうな BMS 譜面を選びます。
+              beatoraja・LR2 のプレイ記録や IIDX のスコアデータ（CSV）から、今の地力と得意・不得意を推定し、ランプを更新できそうな譜面を選びます。
             </p>
             <div className="hub-cta">リコメンドを開く →</div>
           </div>
@@ -311,9 +316,11 @@ export function HomeView({
           onPlayBms={onPlayBms}
           onLoadSavedChart={onLoadSavedChart}
           onUpdateSettings={onUpdateSettings}
+          onAttempt={onTournamentAttempt}
+          onBorrowSetup={onBorrowSetup}
         />
       )}
-      {tab === 'recommend' && <RecommendView onLaunchSpec={onLaunchSpec} />}
+      {tab === 'recommend' && <RecommendView runs={completeRuns} onLaunchSpec={onLaunchSpec} />}
 
       {tab === 'analytics' && (
         <AnalyticsView

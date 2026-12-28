@@ -209,7 +209,12 @@ export interface BpmSegment {
 /** 生成したのではない譜面の出どころ */
 export interface ChartSource {
   kind: 'bms';
+  /** 譜面を指す鍵。記録・難易度表・ほかのプレイヤーの成績と、これで結びつける */
   md5: string;
+  /** ファイルの中身の確認用。譜面を受け渡すときだけ、計算できれば付ける */
+  sha256?: string;
+  /** 曲の特徴から合成した練習譜面。もとにした譜面の鍵 */
+  practiceOf?: string;
   title: string;
   artist: string;
   level: string;
@@ -371,6 +376,12 @@ export interface PlaySettings {
   keySoundPreset: KeySoundPreset;
   scratchSoundPreset: ScratchSoundPreset;
   handclapVolume: number;
+  /** BMS の曲とキー音を鳴らす */
+  bmsSoundEnabled: boolean;
+  /** press は叩いた瞬間、auto は譜面どおり */
+  bmsKeyMode: 'press' | 'auto';
+  bmsBgmVolume: number;
+  bmsKeyVolume: number;
   audioOffsetMs: number;
   judgeOffsetMs: number;
   autoLatencyCompensation: boolean;

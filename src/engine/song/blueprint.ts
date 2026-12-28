@@ -1,0 +1,190 @@
+import type { BmsChartData } from '../bms/bmsChart';
+import { noteUnits, speedPointsFromBpm } from '../chartTraits';
+import type { NoteUnit } from '../chartTraits';
+import { analyzeSong, loadIn } from './analyzeSong';
+import type { HardSection, Load, SongAnalysis } from './analyzeSong';
+import { SONG_ENGINE_VERSION, popcount, stepsOf, within } from './steps';
+
+/**
+ * 曲の特徴だけを抜き出したもの。ここから新しい譜面を合成する。
+ * **レーンの番号も、個々のノーツの時刻も入れない**。割合・回数・長さだけを、丸めて持つ。
+ * 元の譜面には戻せない（同じ Blueprint になる譜面は無数にある）。
+ */
+export interface Blueprint {
+  format: 'song-blueprint';
+  version: 1;
+  /** 解析の版。元データのハッシュとの組で、作り直しが要るかを決める */
+  engine: string;
+  /** 元の譜面のハッシュ。どの譜面の特徴かを指すだけで、中身は分からない */
+  chart: { songId: string; chartId: string; title: string; artist: string; level: string };
+  provenance: Provenance;
+  overall: { seconds: number; density: number; peak: number; shape: string; mainLoad: Load };
+  /** 4小節ごとの特徴 */
+  blocks: Profile[];
+  /** 難所。1つの特徴に、いくつ分の小節かを付ける */
+  hard: (Profile & { bars: number; position: number; reasons: Load[]; score: number; /** 区間の中だけで見た、1秒あたりの負荷 */ load: number; flow: number[] })[];
+}
+
+/** データの出どころ。分からないものは、いちばん狭い扱いにする */
+export interface Provenance {
+  /** どこから手に入れたか */
+  obtained: 'local-file' | 'bundled';
+  note: string;
+  license: 'unknown' | 'permitted';
+  /** 解析してよい範囲。local は、この端末の中だけ */
+  analysis: 'local' | 'any';
+  /** 作った練習譜面を、保存・配布してよいか */
+  output: { save: boolean; distribute: boolean };
+}
+export const LOCAL_FILE: Provenance = {
+  obtained: 'local-file', note: '利用者が端末から読み込んだファイル', license: 'unknown', analysis: 'local', output: { save: true, distribute: false },
+};
+
+export interface Profile {
+  /** 1拍あたりのノーツ数 */
+  notesPerBeat: number;
+  /** 1〜7鍵の同時押しの割合 */
+  sizes: number[];
+  /** 1拍の中のリズムの種類と割合。grid 等分のうち count か所で叩く。どこで叩くかは持たない */
+  rhythms: { grid: number; count: number; share: number }[];
+  /** 拍の頭で叩く割合 */
+  onBeat: number;
+  /** 直前のまとまりと同じ鍵を含む割合・1つおきに同じ鍵を含む割合 */
+  repeat: number;
+  alternate: number;
+  /** 配置の種類ごとの、ノーツの割合 */
+  units: Partial<Record<NoteUnit, number>>;
+  /** 軸の鍵を叩く間隔（拍）。軸がなければ 0 */
+  axisBeats: number;
+  /** 同じ鍵を続けて叩く最大の回数と、いちばん短い間隔（ms） */
+  jackMax: number;
+  jackMs: number;
+  scratch: { perBeat: { count: number; share: number }[]; withKeys: number; minMs: number };
+  cn: { rate: number; beats: { length: number; share: number }[]; maxHeld: number };
+  micro: { rate: number; gapsMs: number[] };
+  /** 左（1〜3鍵）の割合。RANDOM で変わるので、合わせるのは目安まで */
+  left: number;
+  /** 速さの変わり方。起きた順番や位置は持たない */
+  tempo: { bpm: number; ratios: number[]; stops: number };
+}
+
+const round = (v: number, unit: number): number => Number((Math.round(v / unit) * unit).toFixed(4));
+/** 多い順に並べ、わずかなものは捨てる */
+function shares<K>(values: readonly K[], keep = 0.03): [K, number][] {
+  const counts = new Map<K, number>();
+  for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
+  const kept = [...counts].filter(([, n]) => n / values.length >= keep).sort((a, b) => b[1] - a[1]);
+  const total = kept.reduce((s, [, n]) => s + n, 0);
+  return kept.map(([k, n]) => [k, round(n / total, 0.01)]);
+}
+
+const GRIDS = [1, 2, 3, 4, 6, 8];
+/** その拍の刻み。ズレで刻みから外れたものは、別々の場所に収まるいちばん粗い刻みに寄せて数える */
+const gridOf = (positions: readonly number[]): number =>
+  GRIDS.find((g) => positions.every((p) => Math.abs(p * g - Math.round(p * g)) < 0.02 * g)) ??
+  GRIDS.find((g) => new Set(positions.map((p) => Math.round(p * g))).size === positions.length && positions.every((p) => Math.abs(p - Math.round(p * g) / g) < 0.09)) ?? 8;
+const CN_LENGTHS = [0.25, 0.5, 1, 2, 4];
+const nearest = (list: readonly number[], v: number) => list.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
+const quantile = (sorted: readonly number[], q: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))];
+const KEPT_UNITS: readonly NoteUnit[] = ['jack', 'axis', 'stairs', 'slope', 'trill', 'gachi', 'chord', 'delay', 'randa', 'microJack', 'rensara'];
+
+export function profileOf(data: BmsChartData, fromBeat: number, toBeat: number, units = noteUnits(data.notes, speedPointsFromBpm(data.timeline))): Profile {
+  const notes = within(data.notes, fromBeat, toBeat);
+  const steps = stepsOf(notes);
+  const beats = Math.max(1, Math.round(toBeat - fromBeat));
+  const positions: number[][] = Array.from({ length: beats }, () => []);
+  for (const s of steps) {
+    const at = s.beat - fromBeat;
+    // 拍の頭のわずかな誤差で、前の拍に入れない
+    const beat = Math.min(beats - 1, Math.floor(at + 0.01));
+    positions[beat]?.push(Math.max(0, at - beat));
+  }
+  const scratches = notes.filter((n) => n.l === 0);
+  const perBeat = new Array<number>(beats).fill(0);
+  for (const s of scratches) perBeat[Math.min(beats - 1, Math.floor(s.t - fromBeat + 0.01))]++;
+  const scratchGaps = scratches.slice(1).map((s, i) => s.timeMs - scratches[i].timeMs);
+  const axisGaps: number[] = [];
+  let [jackMax, jackMs] = [1, 1000];
+  for (let lane = 1; lane <= 7; lane++) {
+    let run = 1;
+    const own = notes.filter((n) => n.l === lane);
+    own.slice(1).forEach((n, i) => {
+      const gap = n.timeMs - own[i].timeMs;
+      if (gap >= 140 && gap <= 420 && units.get(n.id)?.includes('axis')) axisGaps.push(round(n.t - own[i].t, 0.25));
+      jackMs = Math.min(jackMs, gap);
+      run = gap < 230 ? run + 1 : 1;
+      jackMax = Math.max(jackMax, run);
+    });
+  }
+  const held = notes.filter((n) => n.type === 1);
+  const maxHeld = held.reduce((m, n) => Math.max(m, held.filter((h) => h.timeMs <= n.timeMs && h.endTimeMs! > n.timeMs).length), 0);
+  const micro = steps.filter((s) => s.spreadMs > 0).map((s) => s.spreadMs).sort((a, b) => a - b);
+  const segments = data.timeline.filter((s) => s.beat < toBeat);
+  const base = segments.findLast((s) => !s.stop && s.beat <= fromBeat + 1e-6) ?? data.timeline[0];
+  const inside = segments.filter((s) => s.beat > fromBeat + 1e-6);
+  const moving = inside.filter((s, i) => !s.stop && Math.abs(s.bpm / ((inside.slice(0, i).findLast((x) => !x.stop) ?? base).bpm) - 1) > 0.01);
+  const keys = steps.length || 1;
+  const side = notes.filter((n) => n.l !== 0 && n.l !== 4);
+  const count = (u: NoteUnit) => notes.reduce((s, n) => s + (units.get(n.id)?.includes(u) ? 1 : 0), 0) / Math.max(1, notes.length);
+  return {
+    notesPerBeat: round(notes.length / beats, 0.05),
+    sizes: [1, 2, 3, 4, 5, 6, 7].map((k) => round(steps.filter((s) => popcount(s.mask) === k).length / keys, 0.01)),
+    rhythms: shares(positions.map((p) => (p.length === 0 ? '1:0' : `${gridOf(p)}:${p.length}`))).map(([k, share]) => ({ grid: Number(k.split(':')[0]), count: Number(k.split(':')[1]), share })),
+    onBeat: round(positions.filter((p) => p.some((x) => x < 0.02)).length / Math.max(1, positions.filter((p) => p.length > 0).length), 0.05),
+    repeat: round(steps.slice(1).filter((s, i) => s.mask & steps[i].mask).length / keys, 0.02),
+    alternate: round(steps.slice(2).filter((s, i) => s.mask & steps[i].mask).length / keys, 0.02),
+    units: Object.fromEntries(KEPT_UNITS.map((u) => [u, round(count(u), 0.02)] as const).filter(([, v]) => v > 0)),
+    axisBeats: axisGaps.length === 0 ? 0 : shares(axisGaps, 0)[0][0],
+    jackMax,
+    jackMs: round(jackMs, 5),
+    scratch: {
+      perBeat: shares(perBeat).map(([c, share]) => ({ count: c, share })),
+      withKeys: round(scratches.filter((s) => steps.some((k) => Math.abs(k.timeMs - s.timeMs) < 20)).length / Math.max(1, scratches.length), 0.05),
+      minMs: round(Math.min(1000, ...scratchGaps), 5),
+    },
+    cn: {
+      rate: round(held.length / Math.max(1, notes.length), 0.01),
+      beats: held.length === 0 ? [] : shares(held.map((n) => nearest(CN_LENGTHS, n.end! - n.t))).map(([length, share]) => ({ length, share })),
+      maxHeld,
+    },
+    micro: { rate: round(micro.length / keys, 0.02), gapsMs: micro.length === 0 ? [] : [0.1, 0.5, 0.9].map((q) => round(quantile(micro, q), 2)) },
+    left: round(side.filter((n) => n.l < 4).length / Math.max(1, side.length), 0.05),
+    tempo: { bpm: round(base.bpm, 0.5), ratios: moving.map((s) => round(s.bpm / base.bpm, 0.05)).sort((a, b) => a - b).slice(0, 16), stops: inside.filter((s) => s.stop).length },
+  };
+}
+
+const BLOCK_BARS = 4;
+
+export function makeBlueprint(data: BmsChartData, chart: Blueprint['chart'], provenance: Provenance, analysis: SongAnalysis = analyzeSong(data)): Blueprint {
+  const units = noteUnits(data.notes, speedPointsFromBpm(data.timeline));
+  const lastBeat = data.notes.at(-1)!.t;
+  const bars = data.bars.filter((b) => b <= lastBeat);
+  const blocks: Profile[] = [];
+  for (let i = 0; i < bars.length; i += BLOCK_BARS) blocks.push(profileOf(data, bars[i], data.bars.find((b) => b >= (bars[i + BLOCK_BARS] ?? lastBeat + 1)) ?? lastBeat + 1, units));
+  // 全体の平均との差がいちばん大きい負荷を、この曲の主役とする。物量は、ほかに目立つものがないときだけ
+  const gains = new Map<Load, number>();
+  for (const s of analysis.sections) for (const r of s.reasons) gains.set(r.load, (gains.get(r.load) ?? 0) + (r.here - r.usual) * (r.load === 'density' || r.load === 'chord' ? 0.4 : 1));
+  const mainLoad = [...gains].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'density';
+  const total = analysis.curve.at(-1)!.timeMs - analysis.curve[0].timeMs || 1;
+  return {
+    format: 'song-blueprint', version: 1, engine: SONG_ENGINE_VERSION, chart, provenance,
+    overall: { seconds: Math.round(analysis.seconds), density: round(analysis.averageDensity, 0.1), peak: round(analysis.peaks.one, 1), shape: analysis.shape, mainLoad },
+    blocks,
+    hard: analysis.sections.map((s) => ({
+      ...profileOf(data, s.fromBeat, s.toBeat, units),
+      bars: Math.max(1, Math.round((s.toBeat - s.fromBeat) / 4)),
+      position: round((s.fromMs - analysis.curve[0].timeMs) / total, 0.05),
+      reasons: s.reasons.map((r) => r.load),
+      score: round(s.score, 0.1),
+      load: round(loadIn(data, s.fromBeat, s.toBeat), 0.1),
+      flow: flowOf(data, s),
+    })),
+  };
+}
+
+/** 難所の中での、密度の推移。4拍ごとの平均に対する比 */
+function flowOf(data: BmsChartData, { fromBeat, toBeat }: Pick<HardSection, 'fromBeat' | 'toBeat'>): number[] {
+  const count = Math.max(1, Math.round((toBeat - fromBeat) / 4));
+  const inside = within(data.notes, fromBeat, toBeat);
+  return Array.from({ length: count }, (_, i) => round(within(inside, fromBeat + i * 4, fromBeat + (i + 1) * 4).length / Math.max(1, inside.length / count), 0.1));
+}

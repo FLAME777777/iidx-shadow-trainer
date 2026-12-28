@@ -9,6 +9,7 @@ import { downloadBlob, fileStamp } from '../engine/resultImage';
 import type { RunBundle } from '../engine/runTypes';
 import type { CoverMediaAsset, JudgeKind, JudgeLiveSnapshot, JudgeSkinAsset, PlaySettings } from '../engine/types';
 import { Live, useLiveStore } from '../liveStore';
+import { soundOf, useBmsSound } from '../useBmsSound';
 
 interface ReplayViewProps {
   bundle: RunBundle;
@@ -32,6 +33,9 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
   const [engine] = useState(() => new HandclapEngine());
   const startMs = record.start.kind === 'start' ? 0 : record.start.chartMs;
   const endMs = record.outcome === 'full' || record.outcome === 'partial' ? chart.totalDurationMs : Math.min(chart.totalDurationMs, (record.finalWatermarkMs ?? 0) + 1000);
+  const engineRef = useRef<HandclapEngine | null>(engine);
+  const soundStatus = useLiveStore(() => '');
+  useBmsSound(engineRef, soundOf(record.source), settings, soundStatus);
   const [playing, setPlaying] = useState(false);
   const [rate, setRate] = useState(record.initialRate);
   const [recording, setRecording] = useState(false);
@@ -76,7 +80,7 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
       ctx.setTransform(canvas.width / box.width, 0, 0, canvas.height / box.height, 0, 0);
       const now = performance.now();
       const ms = engine.getCurrentTimeMs();
-      if (engine.isPlaying() && engine.getCountdownMs() <= 0) player.advance(ms - record.settings.judgeOffsetMs, now);
+      if (engine.isPlaying() && engine.getCountdownMs() <= 0) player.advance(ms - record.settings.judgeOffsetMs, now, (lane, at) => engine.pressKeySound(lane, at));
       const judge = player.judge.getSnapshot();
       const hs = computeHiSpeed(Math.max(1, Math.round(chart.referenceBpm * v.rate)), v.settings.greenNumber, computeEffectiveWhite(v.settings));
       renderPlayfield(ctx, box.width, box.height, chart, v.settings, hs, ms, v.rate, engine.getCountdownMs(), player.activeLanes, v.suddenMedia, v.liftMedia, judge, v.judgeSkins, now, judge.fullComboAtPerfMs);
@@ -155,6 +159,7 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
             <button className="btn btn-sm" onClick={onClose}>閉じる</button>
           </div>
           {record.source && <strong>{record.source.title}</strong>}
+          <Live store={soundStatus}>{(text) => <span className="panel-sub">{text}</span>}</Live>
           <p className="panel-sub">{new Date(record.startedAt).toLocaleString('ja-JP')} のプレイ</p>
           <Live store={judgeStore}>{(j) => (
             <dl className="replay-facts">

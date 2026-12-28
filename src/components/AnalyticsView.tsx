@@ -12,6 +12,7 @@ import type { RunRecord } from '../engine/runTypes';
 import type { RunHistory } from '../useRunHistory';
 import { PLACEMENT_LABELS } from './placementOptions';
 import { BackupPanel } from './BackupPanel';
+import { RefitStatsPanel } from './RefitStatsPanel';
 import { WeaknessPanel } from './WeaknessPanel';
 
 interface AnalyticsViewProps {
@@ -212,6 +213,7 @@ export function AnalyticsView({
       </div>
 
       <BackupPanel runHistory={runHistory} />
+      <RefitStatsPanel />
 
       {/* 4. 最近の完走履歴（直近20件） */}
       <div className="panel">

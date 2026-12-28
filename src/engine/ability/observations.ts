@@ -5,6 +5,16 @@ import { traitsForOption } from './difficulty';
 import type { ChartFeatures } from './difficulty';
 import type { AbilitySettings } from './settings';
 
+/**
+ * その結果が、記録のどこから来たか。
+ * - measured … そのまま記録にあるもの（取ったランプと、ゲージの分かる失敗）
+ * - implied … 補ったもの。上のランプを取ったので、下のランプも取れるとみなした
+ * - guessed … 推定した失敗。ゲージが分からず、同じころに狙っていたランプから判断した
+ * - bp … 推定した失敗。狙ったかは分からないが、BP が多すぎて取れない
+ */
+export type Origin = 'measured' | 'implied' | 'guessed' | 'bp';
+export const ORIGINS: readonly Origin[] = ['measured', 'implied', 'guessed', 'bp'];
+
 /** 1つの譜面の1つのランプに、挑んだ結果 */
 export interface Observation {
   chart: string;
@@ -13,17 +23,19 @@ export interface Observation {
   playedAt: number | null;
   /** 古さなどを反映する前の強さ */
   strength: number;
-  /** 挑んだ記録はなく、BP から取れなかったと判断したもの */
-  inferred: boolean;
+  origin: Origin;
   difficulty: number;
   difficultySd: number;
   traits: BmsRadarValues | null;
 }
 
+/** held … このプレイより前から持っていたランプ。分かっていれば、このとき取ったとは数えない */
+export type DatedPlay = BmsPlay & { held?: BmsPlay['lamp'] };
+
 export interface PlayedChart {
   key: string;
   features: ChartFeatures;
-  plays: readonly BmsPlay[];
+  plays: readonly DatedPlay[];
   /** 記録にノーツ数がないときに使う */
   noteCount?: number;
 }
@@ -125,17 +137,20 @@ export function toObservations(charts: readonly PlayedChart[], settings: Ability
       for (const lamp of TARGET_LAMPS) {
         const target = lampRank(lamp);
         const cleared = rank >= target;
+        if (cleared && play.held !== undefined && lampRank(play.held) >= target) continue;
         const tried = lamp === goal || (!cleared && (play.gauge === null || lamp === 'FULL COMBO') && attempted(lamp, features.difficulty, playedAt));
         const rate = bpRate(play, chart);
         const inferred = !cleared && !tried && settings.bpWeight > 0 && rate !== null && rate > limits[lamp];
         if (!cleared && !tried && !inferred) continue;
+        // 狙ったと言い切れない失敗は弱める。BP が多すぎるものは、狙っていても取れなかったと言える
+        const guess = tried && lamp !== goal ? Math.max(settings.guessedWeight, rate !== null && rate > limits[lamp] ? settings.bpWeight : 0) : 1;
         out.push({
           chart: key,
           lamp,
           cleared,
           playedAt,
-          strength: inferred ? settings.bpWeight : cleared && rank > target ? settings.impliedWeight : 1,
-          inferred,
+          strength: inferred ? settings.bpWeight : cleared && rank > target ? settings.impliedWeight : guess,
+          origin: inferred ? 'bp' : cleared ? (rank > target ? 'implied' : 'measured') : lamp === goal ? 'measured' : 'guessed',
           difficulty: features.difficulty,
           difficultySd: features.difficultySd,
           traits: features.traits && traitsForOption(features.traits, play.option),

@@ -1,6 +1,6 @@
 import type { DifficultyTable, TableEntry } from '../bms/difficultyTable';
 import { BMS_RADAR_AXES } from '../bms/bmsRadar';
-import type { BmsRadarAxis, BmsRadarValues } from '../bms/bmsRadar';
+import type { BmsRadarValues } from '../bms/bmsRadar';
 import type { BmsOption } from '../bms/bmsPlay';
 import { BAND_CENTERS, BAND_MEDIANS, RADAR_TO_DIFFICULTY, TRAIT_SCALES } from './calibration';
 import { FITTED_SYMBOLS, entriesOf, fitTableScale, scaleValue } from './tableScale';
@@ -48,7 +48,7 @@ const TABLE_SD = 0.3;
 const RADAR_SD = 0.8;
 const UNKNOWN_SD = 3;
 /** 傾向の濃さの上限。外れた1譜面が推定を引っぱらないようにする */
-const TRAIT_LIMIT = 3;
+export const TRAIT_LIMIT = 3;
 
 export const logValue = (v: number): number => Math.log1p(Math.max(0, v));
 
@@ -63,13 +63,13 @@ export function predictDifficulty(radar: BmsRadarValues): number {
   return Math.min(22, Math.max(1, d));
 }
 
-function medianAt(axis: BmsRadarAxis, d: number): number {
-  const values = BAND_MEDIANS[axis];
-  const last = BAND_CENTERS.length - 1;
-  if (d <= BAND_CENTERS[0]) return values[0];
-  if (d >= BAND_CENTERS[last]) return values[last];
-  const i = BAND_CENTERS.findIndex((c) => c > d) - 1;
-  const t = (d - BAND_CENTERS[i]) / (BAND_CENTERS[i + 1] - BAND_CENTERS[i]);
+/** 難しさの帯ごとの中央値を、間を直線でつないで読む */
+export function medianAt(centers: readonly number[], values: readonly number[], d: number): number {
+  const last = centers.length - 1;
+  if (d <= centers[0]) return values[0];
+  if (d >= centers[last]) return values[last];
+  const i = centers.findIndex((c) => c > d) - 1;
+  const t = (d - centers[i]) / (centers[i + 1] - centers[i]);
   return values[i] * (1 - t) + values[i + 1] * t;
 }
 
@@ -77,7 +77,7 @@ function medianAt(axis: BmsRadarAxis, d: number): number {
 export function traitDeviations(radar: BmsRadarValues, difficulty: number): BmsRadarValues {
   return Object.fromEntries(
     BMS_RADAR_AXES.map((axis) => {
-      const z = (logValue(radar[axis]) - medianAt(axis, difficulty)) / TRAIT_SCALES[axis];
+      const z = (logValue(radar[axis]) - medianAt(BAND_CENTERS, BAND_MEDIANS[axis], difficulty)) / TRAIT_SCALES[axis];
       return [axis, Math.min(TRAIT_LIMIT, Math.max(-TRAIT_LIMIT, z))];
     })
   ) as BmsRadarValues;

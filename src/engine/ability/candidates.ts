@@ -5,6 +5,7 @@ import type { ChartAnalysis } from '../bms/playStore';
 import type { RivalCard } from '../versus/rivalCard';
 import { chartFeatures, levelIndex, predictDifficulty } from './difficulty';
 import type { ChartFeatures } from './difficulty';
+import type { Domain } from './domains';
 import type { TableScale } from './tableScale';
 import { clearProbability, fitAbility } from './model';
 import type { Ability } from './model';
@@ -34,6 +35,7 @@ export interface Candidate {
 }
 
 export interface Profile {
+  domain: Domain;
   now: number;
   ability: Ability;
   /** 傾向を使わずに推定したもの。「総合の地力だけなら」の比較に使う */
@@ -54,6 +56,9 @@ export interface ProfileInput {
   now: number;
   settings?: AbilitySettings;
 }
+
+export const chanceOf = (ability: Ability, features: ChartFeatures, chart: string): Record<TargetLamp, number> =>
+  Object.fromEntries(TARGET_LAMPS.map((l) => [l, clearProbability(ability, l, features, { chart })])) as Record<TargetLamp, number>;
 
 export function buildProfile({ plays, charts, analyses, tables, rivals = [], now, settings = DEFAULT_ABILITY_SETTINGS }: ProfileInput): Profile {
   const { index: levels, scales } = levelIndex(tables, new Map(analyses.map((a) => [a.md5, predictDifficulty(a.radar)])));
@@ -100,10 +105,10 @@ export function buildProfile({ plays, charts, analyses, tables, rivals = [], now
       playCount: h?.playCount ?? 0,
       lastPlayedAt: h?.lastPlayedAt ?? null,
       lastOption: h?.lastOption ?? null,
-      chance: Object.fromEntries(TARGET_LAMPS.map((l) => [l, clearProbability(ability, l, features, { chart: key })])) as Record<TargetLamp, number>,
+      chance: chanceOf(ability, features, key),
     });
   }
-  return { now, ability, overallOnly, observations, candidates, rivals: [...rivals], scales };
+  return { domain: 'bms', now, ability, overallOnly, observations, candidates, rivals: [...rivals], scales };
 }
 
 /** まだ取っていないランプ */

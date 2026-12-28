@@ -1,13 +1,14 @@
 import { chartFromNotes } from './engine/chartFromNotes';
 import { formatTags } from './components/ChartTraits';
 import { PLACEMENT_LABELS } from './components/placementOptions';
-import { LOW_REFRESH_WARN_HZ } from './engine/limits';
+import { GENERATOR_VERSION, LOW_REFRESH_WARN_HZ } from './engine/limits';
 import { configBandLabel, configLevelLabel } from './engine/levels';
 import { analyzePlay, scoreCurve } from './engine/playAnalysis';
 import type { BestRun } from './engine/playAnalysis';
 import { laneOrderOf } from './engine/playChart';
 import { replayRun } from './engine/replay';
 import { computeResultSummary } from './engine/resultStats';
+import { bestSummary, runsOfSong, songKeyOfChart } from './engine/runIndex';
 import { loadRunBundle } from './engine/runStore';
 import type { RunBundle, RunOutcome, RunRecord } from './engine/runTypes';
 import { analyzeGenerated } from './engine/traitGenerator';
@@ -66,33 +67,31 @@ export function resultOfRun(bundle: RunBundle, best: BestRun | null): PlayResult
   });
 }
 
-/** 同じ譜面を同じ判定幅で通した中で、EX スコアが最も高い記録。同点なら先に出したほう */
-export function findBestRun(runs: readonly RunRecord[], chartHash: string, judgeTiming: string, beforeId?: string): RunRecord | null {
-  const before = beforeId === undefined ? undefined : runs.find((r) => r.id === beforeId)?.startedAt;
-  return runs
-    .filter((r) => r.chartHash === chartHash && r.outcome === 'full' && (r.judgeTiming?.id ?? 'normal') === judgeTiming)
-    .filter((r) => r.id !== beforeId && (before === undefined || r.startedAt < before))
-    .reduce<RunRecord | null>((top, r) => {
-      if (!top || r.digest.exScore > top.digest.exScore) return r;
-      return r.digest.exScore === top.digest.exScore && r.startedAt < top.startedAt ? r : top;
-    }, null);
-}
-
-/** 配置が違っても、元が同じ譜面なら同じ曲とみなす */
-export function findBestOfSong(runs: readonly RunRecord[], { source, config }: ChartData): RunRecord | null {
-  const key = source ? '' : JSON.stringify(config);
-  return runs
-    .filter((r) => r.outcome === 'full' && r.initialRate === 1 && r.controls.length === 0 && (source ? r.source?.md5 === source.md5 : !r.source && JSON.stringify(r.config) === key))
+/** 横に並べて流す自己ベスト。配置が違っても、元が同じ譜面なら同じ曲とみなす */
+export const findBestOfSong = (runs: readonly RunRecord[], chart: ChartData): RunRecord | null =>
+  runsOfSong(runs, songKeyOfChart(chart, GENERATOR_VERSION))
+    .filter((r) => r.initialRate === 1 && r.controls.length === 0)
     .reduce<RunRecord | null>((top, r) => (!top || r.digest.exScore > top.digest.exScore ? r : top), null);
+
+/** 計算し終えた、スコアの伸び方。打鍵の読み直しと採点し直しは、1つの記録につき1回で済ませる */
+const curves = new Map<string, BestRun['curve']>();
+const MAX_CURVES = 50;
+
+async function curveOf(record: RunRecord): Promise<BestRun['curve'] | null> {
+  const known = curves.get(record.id);
+  if (known) return known;
+  const bundle = await loadRunBundle(record);
+  if (!bundle) return null;
+  const curve = scoreCurve(replayRun(bundle).getRecords());
+  if (curves.size >= MAX_CURVES) curves.delete(curves.keys().next().value!);
+  curves.set(record.id, curve);
+  return curve;
 }
 
-export async function loadBestRun(record: RunRecord | null): Promise<BestRun | null> {
-  const bundle = record && (await loadRunBundle(record));
-  if (!bundle) return null;
-  return {
-    runId: bundle.record.id,
-    playedAt: bundle.record.startedAt,
-    exScore: bundle.record.digest.exScore,
-    curve: scoreCurve(replayRun(bundle).getRecords()),
-  };
+export async function loadBestRun(...args: Parameters<typeof bestSummary>): Promise<BestRun | null> {
+  const best = bestSummary(...args);
+  const curve = best && (await curveOf(best.record));
+  if (!best || !curve) return null;
+  const { record, clearLamp, missCount } = best;
+  return { runId: record.id, playedAt: record.startedAt, exScore: record.digest.exScore, curve, clearLamp, missCount };
 }

@@ -61,8 +61,8 @@ describe('リコメンド50選', () => {
     const slot = (name: string) => items.filter((i) => i.slot === name);
     expect(slot('strength')).toHaveLength(SLOT_COUNTS.strength);
     expect(slot('weakness')).toHaveLength(SLOT_COUNTS.weakness);
-    expect(slot('strength').every((i) => i.traits.some((t) => describeTrait(t, i.chart).startsWith('皿が濃く、得意')))).toBe(true);
-    expect(slot('weakness').every((i) => i.traits.some((t) => describeTrait(t, i.chart).startsWith('縦連が濃く、苦手')))).toBe(true);
+    expect(slot('strength').every((i) => i.traits.some((t) => describeTrait(t, i.chart, 'bms').startsWith('皿が濃く、得意')))).toBe(true);
+    expect(slot('weakness').every((i) => i.traits.some((t) => describeTrait(t, i.chart, 'bms').startsWith('縦連が濃く、苦手')))).toBe(true);
   });
 
   it('同じ日なら同じ、日が変われば違う顔ぶれになる', () => {

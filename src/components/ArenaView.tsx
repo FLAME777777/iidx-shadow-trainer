@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from 'react';
-import { bmsSongs, loadOwnChart } from '../bmsSongs';
+import { bmsSongs, loadOwnChart, sourceOfSong } from '../bmsSongs';
 import { ARENA_PLACEMENTS, HASH_PREFIX, MAX_PLAYERS } from '../engine/arena/protocol';
 import type { ArenaChart, RoomChart } from '../engine/arena/protocol';
 import type { BmsSong } from '../engine/bms/bmsFile';
@@ -62,7 +62,7 @@ const CHART_NOTES = {
   none: '',
   loading: '譜面を用意しています…',
   own: '手元の譜面を使います',
-  received: '譜面を持っていないので、部屋から受け取りました（保存はせず、部屋を出ると消えます）',
+  received: '譜面を持っていないので、部屋から受け取りました（遊ぶと、ノーツの並びがリプレイ用にこの端末の記録へ残ります）',
   failed: 'この譜面を用意できませんでした',
 } as const;
 
@@ -107,10 +107,9 @@ export function ArenaView({ arena, current, savedCharts, settings }: ArenaViewPr
   const proposeBms = async (song: BmsSong) => {
     setProblem(null);
     try {
-      const data = await loadOwnChart(song.md5);
+      const data = await loadOwnChart(song);
       if (!data) throw new Error('この譜面を読めません');
-      const { md5, title, artist, level } = song;
-      client.proposeChart({ ...current, source: { kind: 'bms', md5, title, artist, level } }, data);
+      client.proposeChart({ ...current, source: await sourceOfSong(song) }, data);
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
     }
@@ -187,7 +186,7 @@ export function ArenaView({ arena, current, savedCharts, settings }: ArenaViewPr
                 </button>
                 {isHost && <button className="btn btn-sm btn-primary" disabled={!everyoneReady} onClick={() => client.send({ type: 'start' })}>対戦を始める</button>}
               </div>
-              <p className="panel-sub">始まると、ゲージ・判定幅は部屋の設定に、速度は等倍に変わります。途中で止めたり、別のタブに移ったりすると棄権になります。</p>
+              <p className="panel-sub">始まると、ゲージ・判定幅は部屋の設定に、速度は等倍に変わり、終わると自分の設定に戻ります。途中で止めると棄権です。別のタブに移っても曲は止まらず、その間のノーツは見逃しになります。</p>
 
               <details>
                 <summary>全員が持っている BMS を探す</summary>

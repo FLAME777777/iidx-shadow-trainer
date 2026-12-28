@@ -49,15 +49,17 @@ describe('CN の拘束', () => {
     expect(adjacent).toBe(0);
   });
 
-  it('レベルとともに拘束が増え、Lv.16 でも実譜面の範囲に収まる', () => {
-    const steps = ([1, 6, 11, 16] as const).map((level) => average(level));
+  it('レベルとともに拘束が増え、CN の時間が減る Lv.16 も ☆12 S+ の範囲に収まる', () => {
+    const steps = ([1, 6, 11] as const).map((level) => average(level));
     for (let i = 1; i < steps.length; i++) {
       expect(steps[i].taps).toBeGreaterThan(steps[i - 1].taps * 1.2);
       expect(steps[i].adjacent).toBeGreaterThan(steps[i - 1].adjacent);
     }
-    // ☆12 A+〜S の CN 譜面の上位1割
-    expect(steps[3].taps).toBeLessThan(4.9);
-    expect(steps[3].adjacent).toBeLessThan(79);
+    // ☆12 S+ の CN 譜面の10〜90%点は 0.6〜2.4 と 4〜33。CN の時間が A+〜S より短い
+    const top = average(16);
+    expect(top.taps).toBeGreaterThan(0.6);
+    expect(top.taps).toBeLessThan(2.7);
+    expect(top.adjacent).toBeLessThan(33);
   });
 
   it('ほかの傾向と組み合わせても、Lv.1 の拘束は軽い', () => {

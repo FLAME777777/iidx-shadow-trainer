@@ -6,9 +6,12 @@ import { STORAGE_NAMESPACE } from '../identity';
 import { isJudgeTiming } from '../judge';
 import { GENERATOR_VERSION } from '../limits';
 import { parseBundle, serializeBundle } from '../runArchive';
+import { replayRun } from '../replay';
+import { determineClearLamp } from '../resultStats';
 import type { RunBundle, RunRecord } from '../runTypes';
 import { sanitizeGeneratorConfig } from '../share';
 import type { ChartData, GaugeType, JudgeTiming, PlacementOption } from '../types';
+import { drawNumber, isDrawn } from './draws';
 import { cleanName, isPlayerId } from './profile';
 import type { PlayerProfile } from './profile';
 import { verifyRun } from './verifyRun';
@@ -34,6 +37,11 @@ export interface TournamentRules {
   judgeTiming: JudgeTiming;
   /** 使ってよい配置。アシスト扱いのものは、開催者も選べない */
   placements: PlacementOption[];
+  /**
+   * 配置の並びを自分で決めてよいか（Random Trainer）。当たり配置で粘れてしまうので、ふだんは認めない。
+   * この決まりができる前に開いた大会には値がなく、制限しない。
+   */
+  freeOrder?: boolean;
 }
 
 export interface TournamentSpec {
@@ -61,6 +69,8 @@ export interface SongResult {
   /** 打鍵から採点し直して確かめたか。譜面が手元になければ確かめられない */
   verified: boolean;
   notes: string[];
+  /** 何回目に引いた配置か。正規・ミラーや、並びを決めてよい大会ではなし */
+  draw?: number;
 }
 
 export interface TournamentEntry {
@@ -77,7 +87,7 @@ const isTime = (v: unknown): v is number => typeof v === 'number' && v > 0 && v 
 
 function idOf(spec: TournamentSpec): string {
   const { title, host, startsAt, endsAt, rules, songs, generator } = spec;
-  return hash64Hex(JSON.stringify([title, host.id, host.name, startsAt, endsAt, rules.gaugeType, rules.judgeTiming, rules.placements, songs.map((s) => [s.chartHash, s.source]), generator]))
+  return hash64Hex(JSON.stringify([title, host.id, host.name, startsAt, endsAt, rules.gaugeType, rules.judgeTiming, rules.placements, songs.map((s) => [s.chartHash, s.source]), generator, ...(rules.freeOrder === undefined ? [] : [rules.freeOrder])]))
     .slice(0, ID_LENGTH)
     .toUpperCase();
 }
@@ -90,7 +100,7 @@ function cleanSpec(raw: Record<string, unknown>): TournamentSpec {
   if (title === '') throw new Error('大会の名前を決めてください');
   if (songs.length < 1 || songs.length > MAX_SONGS) throw new Error(`課題曲は1〜${MAX_SONGS}曲にしてください`);
   if (!isTime(startsAt) || !isTime(endsAt) || endsAt <= startsAt) throw new Error('開催期間が読めません');
-  const { gaugeType, judgeTiming, placements } = rules;
+  const { gaugeType, judgeTiming, placements, freeOrder } = rules;
   if (gaugeType !== 'normal' && gaugeType !== 'hard' && gaugeType !== 'ex-hard') throw new Error('ゲージの指定が読めません');
   if (!isJudgeTiming(judgeTiming)) throw new Error('判定幅の指定が読めません');
   const allowed = ARENA_PLACEMENTS.filter((p) => Array.isArray(placements) && placements.includes(p));
@@ -102,7 +112,7 @@ function cleanSpec(raw: Record<string, unknown>): TournamentSpec {
   if (new Set(cleaned.map((s) => s.chartHash)).size !== cleaned.length) throw new Error('同じ譜面が2回入っています');
   return {
     title, host: { id: host.id, name: cleanName(host.name) || '名前なし' }, startsAt, endsAt,
-    rules: { gaugeType, judgeTiming, placements: allowed }, songs: cleaned, generator: typeof raw.generator === 'string' ? raw.generator.slice(0, 20) : '',
+    rules: { gaugeType, judgeTiming, placements: allowed, ...(typeof freeOrder === 'boolean' ? { freeOrder } : {}) }, songs: cleaned, generator: typeof raw.generator === 'string' ? raw.generator.slice(0, 20) : '',
   };
 }
 
@@ -111,7 +121,7 @@ export const songOf = (source: ArenaSource, base: ChartData): TournamentSong => 
 
 export function createTournament(spec: Omit<TournamentSpec, 'endsAt' | 'generator'> & { days: number }): Tournament {
   const { days, ...rest } = spec;
-  const cleaned = cleanSpec({ ...rest, endsAt: rest.startsAt + days * DAY_MS, generator: GENERATOR_VERSION });
+  const cleaned = cleanSpec({ ...rest, rules: { ...rest.rules, freeOrder: rest.rules.freeOrder === true }, endsAt: rest.startsAt + days * DAY_MS, generator: GENERATOR_VERSION });
   return { ...cleaned, id: idOf(cleaned) };
 }
 
@@ -145,7 +155,18 @@ export async function songBase({ source, chartHash }: TournamentSong, findOwn: (
 
 const bpOf = (r: RunRecord): number => r.digest.counts.BAD + r.digest.counts.POOR;
 
-/** 規約に合わない点。空なら大会の記録として使える。譜面が合うかは別に確かめる */
+/** この大会で、引いた配置を使う決まりか */
+export const needsDraw = ({ rules }: Tournament, placement: PlacementOption): boolean => rules.freeOrder === false && isDrawn(placement);
+
+/** 何回目に引いた配置か。引く決まりなのに、引いた配置でなければ例外 */
+function drawOf(t: Tournament, song: TournamentSong, playerId: string, r: RunRecord): { draw?: number } {
+  if (!needsDraw(t, r.placement)) return {};
+  const draw = drawNumber(t.id, song.chartHash, playerId, r.placementSeed);
+  if (draw === null) throw new Error('この大会で引いた配置ではありません（並びの指定や、前の配置の使い回しは認めていません）');
+  return { draw };
+}
+
+/** 規約に合わない点。空なら大会の記録として使える。譜面と配置の引き方は別に確かめる */
 export function ruleProblems({ rules, startsAt, endsAt }: Tournament, r: RunRecord): string[] {
   const out: string[] = [];
   const [from, to] = [Date.parse(r.startedAt), Date.parse(r.endedAt)];
@@ -161,12 +182,26 @@ export function ruleProblems({ rules, startsAt, endsAt }: Tournament, r: RunReco
 
 const configKey = (raw: unknown): string => JSON.stringify(sanitizeGeneratorConfig(raw));
 
+/** 同じ配置を2回以上通したら、最初の1回だけを残す */
+function firstOfEachDraw(t: Tournament, song: TournamentSong, playerId: string, runs: readonly RunRecord[]): RunRecord[] {
+  const seen = new Set<string>();
+  return [...runs].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt)).filter((r) => {
+    if (!needsDraw(t, r.placement)) return true;
+    const key = `${r.placement}/${r.placementSeed}`;
+    if (seen.has(key) || drawNumber(t.id, song.chartHash, playerId, r.placementSeed) === null) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /** 課題曲ごとの、自分のいちばん良い記録 */
-export function bestRuns(t: Tournament, runs: readonly RunRecord[]): (RunRecord | null)[] {
+export function bestRuns(t: Tournament, runs: readonly RunRecord[], playerId: string): (RunRecord | null)[] {
   const legal = runs.filter((r) => ruleProblems(t, r).length === 0);
-  return t.songs.map(({ source }) => {
+  return t.songs.map((song) => {
+    const { source } = song;
     const key = source.kind === 'generated' ? configKey(source.config) : '';
-    const mine = legal.filter((r) => (source.kind === 'bms' ? r.source?.md5 === source.md5 : !r.source && r.versions.generator === t.generator && configKey(r.config) === key));
+    const same = legal.filter((r) => (source.kind === 'bms' ? r.source?.md5 === source.md5 : !r.source && r.versions.generator === t.generator && configKey(r.config) === key));
+    const mine = firstOfEachDraw(t, song, playerId, same);
     return mine.sort((a, b) => b.digest.exScore - a.digest.exScore || bpOf(a) - bpOf(b) || Date.parse(a.startedAt) - Date.parse(b.startedAt))[0] ?? null;
   });
 }
@@ -196,7 +231,7 @@ export async function serializeEntry(t: Tournament, player: PlayerProfile, best:
 }
 
 /** 届いた記録1つを、課題曲の譜面で採点し直す。認められなければ例外 */
-export function checkRun(t: Tournament, raw: unknown, base: ChartData): SongResult {
+export function checkRun(t: Tournament, song: TournamentSong, playerId: string, raw: unknown, base: ChartData): SongResult {
   const record = isObject(raw) && isObject(raw.record) ? (raw.record as unknown as RunRecord) : null;
   if (!record || !t.rules.placements.includes(record.placement) || !Number.isInteger(record.placementSeed)) throw new Error('記録が読めません');
   const { leadInBeats, bpmTimeline, notes, barLines } = placeChart(base, record.placement, record.placementSeed);
@@ -204,8 +239,11 @@ export function checkRun(t: Tournament, raw: unknown, base: ChartData): SongResu
   const bundle = parseBundle({ ...(raw as object), chart: { hash, leadInBeats, bpmTimeline, notes, ...(barLines ? { barLines } : {}) } });
   const check = verifyRun(bundle);
   const problems = [...ruleProblems(t, bundle.record), ...check.problems];
+  if (check.offSpeed) problems.push('譜面の進む速さが、等倍と合いません');
+  if (bundle.inputs.judged.some((j) => j === 0)) problems.push('判定を切って叩いた打鍵があります');
   if (problems.length > 0) throw new Error(problems.join('、'));
-  return resultOf(bundle.record, true, check.notes);
+  const lamp = determineClearLamp(replayRun(bundle).getSnapshot(), true);
+  return { ...resultOf(bundle.record, true, check.notes), lamp, ...drawOf(t, song, playerId, bundle.record) };
 }
 
 const count = (v: unknown): number => {
@@ -214,12 +252,12 @@ const count = (v: unknown): number => {
 };
 
 /** 譜面が手元にないときは、書かれた点数をそのまま読み、確かめていないと印を付ける */
-function declared(t: Tournament, raw: unknown): SongResult {
+function declared(t: Tournament, song: TournamentSong, playerId: string, raw: unknown): SongResult {
   const r = isObject(raw) && isObject(raw.record) ? (raw.record as unknown as RunRecord) : null;
   try {
     if (!r || ruleProblems(t, r).length > 0) throw new Error();
     const lamp = String(r.entry.clearLamp).slice(0, 20);
-    return { exScore: count(r.digest.exScore), bp: count(bpOf(r)), lamp, placement: r.placement, playedAt: Date.parse(r.startedAt), verified: false, notes: [] };
+    return { exScore: count(r.digest.exScore), bp: count(bpOf(r)), lamp, placement: r.placement, playedAt: Date.parse(r.startedAt), verified: false, notes: [], ...drawOf(t, song, playerId, r) };
   } catch {
     throw new Error('記録が読めないか、大会のルールに合いません');
   }
@@ -236,7 +274,7 @@ export async function parseEntry(text: string, t: Tournament, baseOf: BaseOf): P
     else {
       const base = await baseOf(t.songs[i]);
       try {
-        results.push(base ? checkRun(t, run, base) : declared(t, run));
+        results.push(base ? checkRun(t, t.songs[i], player.id, run, base) : declared(t, t.songs[i], player.id, run));
       } catch (e) {
         throw new Error(`${i + 1}曲目の記録を認められません（${e instanceof Error ? e.message : String(e)}）`, { cause: e });
       }

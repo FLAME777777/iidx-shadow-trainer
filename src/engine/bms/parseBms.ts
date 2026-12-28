@@ -2,7 +2,7 @@ import type { SpeedPoint } from '../chartTraits';
 import type { BpmSegment, ChartNote } from '../types';
 
 /**
- * BMS の譜面部分だけを読む（7鍵のみ、音声は扱わない）。
+ * BMS の譜面と、音の番号を読む（7鍵のみ）。音のファイルそのものは扱わない。
  * 同じファイルなら必ず同じ結果になるように、#RANDOM は常に 1 とする。
  */
 
@@ -14,7 +14,16 @@ export interface ParsedBms {
   timeline: BpmSegment[];
   /** 小節線の拍の位置 */
   bars: number[];
+  sound: BmsSoundMap;
   warnings: string[];
+}
+
+/** どの音を、いつ・どのノーツで鳴らすか */
+export interface BmsSoundMap {
+  /** 音の番号から、書かれているファイル名へ */
+  files: ReadonlyMap<string, string>;
+  bgm: { timeMs: number; id: string }[];
+  keys: ReadonlyMap<number, string>;
 }
 
 const LANE: Record<string, number> = { '6': 0, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '8': 6, '9': 7 };
@@ -36,10 +45,25 @@ interface RowEvent {
   id: string;
 }
 
+/**
+ * BGM の時刻。ノーツの時刻の計算には混ぜない（足し算の区切りが変わると端数が動き、同じ譜面と見なせなくなる）。
+ * STOP と同じ位置の音は、止まる前に鳴る。
+ */
+function timesOf(events: { pos: number; id: string }[], timeline: readonly BpmSegment[]): BmsSoundMap['bgm'] {
+  let i = 0;
+  return events
+    .sort((a, b) => a.pos - b.pos)
+    .map(({ pos, id }) => {
+      while (i + 1 < timeline.length && timeline[i + 1].beat < pos) i++;
+      return { id, timeMs: timeline[i].timeMs + ((pos - timeline[i].beat) * 60_000) / timeline[i].bpm };
+    });
+}
+
 export function parseBms(text: string): ParsedBms {
   const headers: Record<string, string> = {};
   const defs: Record<string, number> = {};
   const lines: { measure: number; channel: string; data: string }[] = [];
+  const wavs: [string, string][] = [];
   const warnings: string[] = [];
   const active: boolean[] = [];
 
@@ -66,6 +90,11 @@ export function parseBms(text: string): ParsedBms {
       defs[`${def[1].toUpperCase().replace('EXBPM', 'BPM')}${def[2]}`] = Number(def[3]);
       continue;
     }
+    const wav = /^#WAV([0-9A-Z]{2})\s+(.+)$/i.exec(line);
+    if (wav) {
+      wavs.push([wav[1], wav[2].trim()]);
+      continue;
+    }
     const header = /^#([A-Z]+)\s+(.*)$/i.exec(line);
     if (header) headers[header[1].toUpperCase()] = header[2].trim();
   }
@@ -82,6 +111,7 @@ export function parseBms(text: string): ParsedBms {
     defs[`${kind}${id}`] ?? defs[`${kind}${id.toUpperCase()}`] ?? defs[`${kind}${id.toLowerCase()}`];
 
   const events: RowEvent[] = [];
+  const bgmAt: { pos: number; id: string }[] = [];
   for (const { measure, channel, data } of lines) {
     if (channel === '02') continue;
     if (/^[2-4][1-9]$|^6[1-9]$/.test(channel) && channel[0] !== '3' && channel[0] !== '4') {
@@ -92,6 +122,10 @@ export function parseBms(text: string): ParsedBms {
       const id = data.slice(i * 2, i * 2 + 2);
       if (id === '00') continue;
       const pos = starts[measure] + (i / cells) * lengths[measure] * 4;
+      if (channel === '01') {
+        bgmAt.push({ pos, id: normalizeId(id) });
+        continue;
+      }
       const add = (order: number, kind: RowEvent['kind'], value: number, lane = -1) =>
         events.push({ pos, order, kind, value, lane, id: normalizeId(id) });
       if (channel === '03') add(0, 'bpm', parseInt(id, 16));
@@ -118,6 +152,7 @@ export function parseBms(text: string): ParsedBms {
     else timeline.push(seg);
   };
   const notes: ChartNote[] = [];
+  const noteSounds: string[] = [];
   const openLn = new Map<number, ChartNote>();
   const lastByLane = new Map<number, ChartNote>();
   const lnObj = headers.LNOBJ ? normalizeId(headers.LNOBJ) : null;
@@ -140,9 +175,14 @@ export function parseBms(text: string): ParsedBms {
         continue;
       }
       const previous = lastByLane.get(e.lane);
-      if (previous && Math.abs(previous.timeMs - timeMs) < 0.01) continue; // 同じ位置の重複定義
+      if (previous && Math.abs(previous.timeMs - timeMs) < 0.01) {
+        // 同じ位置の重複定義。叩けないので、音は BGM として鳴らす
+        bgmAt.push({ pos: beat, id: e.id });
+        continue;
+      }
       lastByLane.set(e.lane, note);
       notes.push(note);
+      noteSounds.push(e.id);
       continue;
     }
     if (!Number.isFinite(e.value)) {
@@ -175,6 +215,11 @@ export function parseBms(text: string): ParsedBms {
   notes.forEach((n, i) => {
     n.id = i + 1;
   });
+  const sound: BmsSoundMap = {
+    files: new Map(wavs.map(([id, file]) => [normalizeId(id), file])),
+    bgm: timesOf(bgmAt, timeline),
+    keys: new Map(noteSounds.map((id, i) => [i + 1, id])),
+  };
   const lastBeat = notes.reduce((max, n) => Math.max(max, n.end ?? n.t), 0);
-  return { headers, notes, speeds, timeline, bars: starts.filter((s) => s <= lastBeat + 4), warnings: [...new Set(warnings)] };
+  return { headers, notes, speeds, timeline, bars: starts.filter((s) => s <= lastBeat + 4), sound, warnings: [...new Set(warnings)] };
 }

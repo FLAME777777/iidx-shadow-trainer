@@ -10,12 +10,16 @@ export interface AbilitySettings {
    * 上の2つだけだと、失敗が先に消えて成功ばかりが残り、見込みが高く出すぎる
    */
   recentHalfLifeDays: number;
+  /** 最近の実績で水準を合わせ直すか。false は、当たり具合を比べるときだけ使う */
+  recenter: boolean;
   /** 日時のない記録（LR2 など）の効き目 */
   undatedWeight: number;
   /** 上のランプを取ったとき、下のランプも取れるとみなす強さ。HARD を取っても NORMAL を取れるとは限らない */
   impliedWeight: number;
   /** ゲージが分からない記録で、そのランプを狙っていたとみなす割合 */
   attemptShare: number;
+  /** そうして狙っていたとみなした失敗の効き目 */
+  guessedWeight: number;
   /** 狙ったか分からないが、BP の多さから取れなかったと言えるランプの効き目。0 なら使わない */
   bpWeight: number;
   /** 難易度1あたりの、達成しやすさの変わり方（ロジットの傾き）と、その確かさ */
@@ -43,9 +47,11 @@ export const DEFAULT_ABILITY_SETTINGS: AbilitySettings = {
   successHalfLifeDays: 270,
   failureHalfLifeDays: 45,
   recentHalfLifeDays: 30,
+  recenter: true,
   undatedWeight: 0.3,
   impliedWeight: 0.5,
   attemptShare: 0.1,
+  guessedWeight: 1,
   bpWeight: 0.5,
   slope: 1,
   slopeSd: 0.3,
@@ -59,3 +65,6 @@ export const DEFAULT_ABILITY_SETTINGS: AbilitySettings = {
   dropAbandoned: true,
   chartSd: 0.7,
 };
+
+/** IIDX の CSV 用。変えた所と理由は docs/iidx-ability.md */
+export const IIDX_ABILITY_SETTINGS: AbilitySettings = { ...DEFAULT_ABILITY_SETTINGS, guessedWeight: 0.5 };

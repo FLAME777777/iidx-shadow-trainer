@@ -90,7 +90,7 @@ describe('記録の読み方', () => {
 
   it('狙ったか分からなくても、BP が多すぎるプレイだけは弱い失敗として数える', () => {
     const o = observe([chart('a', features(15), [play('EASY', 1, 'easy', { bp: 70 })]), chart('b', features(15), [play('EASY', 1, 'easy', { bp: 30 })])]);
-    expect(o.filter((x) => x.lamp === 'HARD').map((x) => [x.chart, x.cleared, x.inferred, x.strength])).toEqual([['a', false, true, 0.5]]);
+    expect(o.filter((x) => x.lamp === 'HARD').map((x) => [x.chart, x.cleared, x.origin, x.strength])).toEqual([['a', false, 'bp', 0.5]]);
   });
 
   it('成功はゆっくり、失敗は速く古びる。日時がない記録は弱い', () => {

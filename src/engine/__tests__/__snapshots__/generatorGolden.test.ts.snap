@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`生成結果の固定 (generator 1.19.0) > 12系統 × 代表レベル × 縦連制御 1`] = `
+exports[`生成結果の固定 (generator 1.20.0) > 12系統 × 代表レベル × 縦連制御 1`] = `
 {
   "axis/Lv1/standard": "6f0378d1cc97a127",
   "axis/Lv1/strict": "6f0378d1cc97a127",
@@ -32,9 +32,9 @@ exports[`生成結果の固定 (generator 1.19.0) > 12系統 × 代表レベル 
   "cn/Lv10/standard": "4cbef75fa7bbfe92",
   "cn/Lv10/strict": "4cbef75fa7bbfe92",
   "cn/Lv10/wild": "4cbef75fa7bbfe92",
-  "cn/Lv16/standard": "3d8408143f115bf1",
-  "cn/Lv16/strict": "3d8408143f115bf1",
-  "cn/Lv16/wild": "3d8408143f115bf1",
+  "cn/Lv16/standard": "cd504b6d0a242c34",
+  "cn/Lv16/strict": "cd504b6d0a242c34",
+  "cn/Lv16/wild": "cd504b6d0a242c34",
   "cn/Lv5/standard": "de03083538c044c5",
   "cn/Lv5/strict": "de03083538c044c5",
   "cn/Lv5/wild": "de03083538c044c5",
@@ -140,16 +140,16 @@ exports[`生成結果の固定 (generator 1.19.0) > 12系統 × 代表レベル 
   "zure/Lv10/standard": "d3fb6eee8f0303c1",
   "zure/Lv10/strict": "d3fb6eee8f0303c1",
   "zure/Lv10/wild": "d3fb6eee8f0303c1",
-  "zure/Lv16/standard": "63833b89c027835d",
-  "zure/Lv16/strict": "63833b89c027835d",
-  "zure/Lv16/wild": "63833b89c027835d",
+  "zure/Lv16/standard": "78440a59d4e48086",
+  "zure/Lv16/strict": "78440a59d4e48086",
+  "zure/Lv16/wild": "78440a59d4e48086",
   "zure/Lv5/standard": "39c9d903778cc469",
   "zure/Lv5/strict": "39c9d903778cc469",
   "zure/Lv5/wild": "39c9d903778cc469",
 }
 `;
 
-exports[`生成結果の固定 (generator 1.19.0) > 17プリセットと8種ドリル 1`] = `
+exports[`生成結果の固定 (generator 1.20.0) > 17プリセットと8種ドリル 1`] = `
 {
   "all-mix": "1a2cdb028592e37f",
   "axis-trill": "2d186d4cb3b6ee78",
@@ -179,7 +179,7 @@ exports[`生成結果の固定 (generator 1.19.0) > 17プリセットと8種ド�
 }
 `;
 
-exports[`生成結果の固定 (generator 1.19.0) > 配置10種（無限モードの追記込み） 1`] = `
+exports[`生成結果の固定 (generator 1.20.0) > 配置10種（無限モードの追記込み） 1`] = `
 {
   "all-scratch": "edeaece551a799c7",
   "alt-mirror": "6f698b0e564a95f0",

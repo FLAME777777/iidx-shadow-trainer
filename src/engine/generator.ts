@@ -5,7 +5,7 @@ import type { LevelSpan } from './levels';
 import { SLOPE_GAP_MS } from './chartTraits';
 import { createRng } from './prng';
 import { BMS_CN_UNIFORM, bmsCnBpm, bmsCnDensity, bmsCnLoadAt, bmsCnMaxHolds, isBmsCn } from './cnBms';
-import { RELAY_GAP_BEATS, cnLengths, cnLoadAt, cnTapStep, startsCnAt } from './cnDesign';
+import { RELAY_GAP_BEATS, cnLengths, cnLoadAt, cnTapStep, breatherAt, isPlainHalf, startsCnAt } from './cnDesign';
 import { applyLongNotes } from './longNotes';
 import { overlayRensara } from './rensaraOverlay';
 import { PHRASE_MEASURES, buildRensaraMeasure, rensaraPace, runBeats } from './rensaraPhrase';
@@ -690,6 +690,10 @@ const ENDURANCE_WAVE = [
 ];
 /** CN の始点・終点のすぐ後とみなす時間 */
 const CN_EDGE_MS = 110;
+/** CN のある区間とない区間に分ける所での、小節ごとの起伏の深さ */
+const CN_SPLIT_WAVE = 0.45;
+/** CN のない区間の量。CN に邪魔されず全部置けるので、そのままだと山が実譜面を超える */
+const CN_PLAIN_SCALE = 0.86;
 /** 山とみなす起伏の高さ */
 const PEAK_WAVE = 1.35;
 /** Lv.11 までの乱打の、山の高さと谷の深さの割合。山は打鍵の偶然の偏りが加わるので、ほかの系統より低くする */
@@ -710,8 +714,8 @@ const ZURE_SHARE_PER_RATE = 1.5;
 const ZURE_DENSITY_SCALE = 1.27;
 /** ズレの混ぜ具合。全体のノーツに占める割合のつもりで決める */
 const ZURE_RATE: LevelSpan = [0.05, 0.18];
-/** Lv.13 からさらに足す分。密度はもう ☆12 S+ の上端なので、ズレの量で難しくする */
-const ZURE_TOP_RATE = 0.03;
+/** Lv.13 からの差し引き。ズレの割合は、ディレイの譜面とみなせる15%を少し上回るだけにする。実譜面の最大は9% */
+const ZURE_TOP_RATE = -0.02;
 /** ズレの譜面で、2つ前の打鍵と同じ鍵へ戻しにいく確率。できた譜面では、戻る割合が10〜15%になる */
 const ZURE_TURN_CHANCE = 0.16;
 /** 乱打に混ぜる、直前と同じ鍵盤も選べる打鍵の割合。実譜面の乱打の縦連率は、中央値でほぼ0% */
@@ -1413,6 +1417,11 @@ function generateChunkMeasures(
       const tapGuardMs = Math.min(config.sranGuardMs, stepMs * 0.9);
       let lastStartMs = -Infinity;
       const startsCn = isMixed || startsCnAt(config.level, cnMeasure);
+      const breather = isMixed ? 1 : breatherAt(config.level, cnMeasure);
+// CN のない区間を持つ16小節では、起伏は区間の切り替えで付くので、小節ごとの起伏を浅くする
+      const isSplitCycle = !isMixed && isPlainHalf(config.level, cnMeasure | 8);
+      const cnWave = isSplitCycle ? 1 + (barWave - 1) * CN_SPLIT_WAVE : barWave;
+      const freeWave = isSplitCycle && isPlainHalf(config.level, cnMeasure) ? CN_PLAIN_SCALE * cnWave : cnWave;
 
       for (let s = 0; s < 16; s++) {
         const beat = measureStartBeat + s * 0.25;
@@ -1473,7 +1482,7 @@ function generateChunkMeasures(
         let count: number;
         if (held.length > 0) {
           const chord = rng() < load.holdChord ? 2 : 1;
-          count = rng() < (cnDensity * barWave * load.holdTaps * stepSec) / (1 + load.holdChord) ? chord : 0;
+          count = rng() < (cnDensity * cnWave * load.holdTaps * stepSec) / (1 + load.holdChord) ? chord : 0;
           if (rng() >= load.tight) {
             // 押さえている鍵の隣を空け、押さえている鍵の片側だけを叩く
             const side = freeKeys.filter((k) => held.every((h) => Math.abs(h - k) > 1));
@@ -1484,7 +1493,7 @@ function generateChunkMeasures(
         } else {
           const expected = Math.max(
             0,
-            cnDensity * barWave * load.freeTaps * stepSec + (tapEvery === 1 ? chordShape(s, chordAmount) : 0)
+            cnDensity * freeWave * breather * load.freeTaps * stepSec + (tapEvery === 1 ? chordShape(s, chordAmount) : 0)
           );
           count = Math.min(randaMaxSimul, Math.floor(expected) + (rng() < expected % 1 ? 1 : 0));
         }
@@ -1790,7 +1799,9 @@ function generateChunkMeasures(
 
       // ズレは全体に散らさず、2小節単位で固める
       // 密度を下げた分だけズレも減らし、ノーツに占める割合を保つ
-      const zureEase = config.mode === 'zure' && contrast === 0 ? atLevel(ZURE_EASE, config.level) : 1;
+      // Lv.13 で一段に濃くならないよう、濃淡の広げ具合に合わせて戻す
+      const ease = atLevel(ZURE_EASE, config.level);
+      const zureEase = config.mode === 'zure' ? ease + (1 - ease) * contrast : 1;
       const zureTarget = (config.zureRate * zureEase) / ZURE_SHARE_PER_RATE;
       const localRate = Math.max(ZURE_LOCAL_RATE, zureTarget);
       const duty = Math.min(1, zureTarget / localRate);

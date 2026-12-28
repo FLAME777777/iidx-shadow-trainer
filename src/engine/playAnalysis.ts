@@ -1,5 +1,5 @@
 import { computeDjLevel } from './judge';
-import type { BpmSegment, ChartNote, JudgeKind, JudgeRecord } from './types';
+import type { BpmSegment, ChartNote, ClearLamp, JudgeKind, JudgeRecord } from './types';
 
 export const JUDGE_ORDER: readonly JudgeKind[] = ['PGREAT', 'GREAT', 'GOOD', 'BAD', 'POOR'];
 const EX: Record<JudgeKind, number> = { PGREAT: 2, GREAT: 1, GOOD: 0, BAD: 0, POOR: 0 };
@@ -48,6 +48,9 @@ export interface BestRun {
   playedAt: string;
   exScore: number;
   curve: CurvePoint[];
+  /** ランプとミスは、スコアとは別のプレイの記録でもよい */
+  clearLamp: ClearLamp;
+  missCount: number;
 }
 
 export interface PlayAnalysis {
@@ -91,6 +94,16 @@ export function scoreCurve(records: readonly JudgeRecord[]): CurvePoint[] {
     else curve.push(next);
   }
   return curve;
+}
+
+/** いちばん近い段の境目との差。「AAA-20」は、AAA まであと20点 */
+export function scoreGap(exScore: number, max: number): string {
+  if (max <= 0) return '';
+  const borders = [['E', 2], ['D', 3], ['C', 4], ['B', 5], ['A', 6], ['AA', 7], ['AAA', 8], ['MAX', 9]] as const;
+  const [name, gap] = borders
+    .map(([grade, n]) => [grade, exScore - Math.ceil((max * n) / 9)] as const)
+    .reduce((a, b) => (Math.abs(b[1]) <= Math.abs(a[1]) ? b : a));
+  return `${name}${gap < 0 ? '-' : '+'}${Math.abs(gap)}`;
 }
 
 /** その時刻までに取っていた EX スコア */

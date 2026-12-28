@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { laneOfCode, loadKeyboard } from '../engine/keyboard';
 import type { MutableRefObject } from 'react';
 import type { HandclapEngine } from '../engine/audio';
 import {
@@ -164,19 +165,8 @@ export function CalibrationModal({
         return;
       }
       if (!runningRef.current) return;
-      if (
-        e.code === 'Space' ||
-        e.code === 'Enter' ||
-        e.code === 'ShiftLeft' ||
-        e.code === 'ShiftRight' ||
-        e.code === 'KeyZ' ||
-        e.code === 'KeyS' ||
-        e.code === 'KeyX' ||
-        e.code === 'KeyD' ||
-        e.code === 'KeyC' ||
-        e.code === 'KeyF' ||
-        e.code === 'KeyV'
-      ) {
+      const { sides } = loadKeyboard();
+      if (e.code === 'Space' || e.code === 'Enter' || laneOfCode(sides['1P'], e.code) !== null || laneOfCode(sides['2P'], e.code) !== null) {
         e.preventDefault();
         const perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
         handleTap('keyboard', perfMs, 0);

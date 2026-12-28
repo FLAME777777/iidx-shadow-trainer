@@ -19,8 +19,12 @@ import { RensaraStylePicker } from './components/RensaraStylePicker';
 import { BestLane } from './components/BestLane';
 import { OpponentLane } from './components/OpponentLane';
 import { RandomTrainer } from './components/RandomTrainer';
+import type { TournamentAttempt } from './components/TournamentView';
 import { ReplayView } from './components/ReplayView';
+import { BmsSoundSettings } from './components/BmsSoundSettings';
 import { ResultView } from './components/ResultView';
+import { soundOf, useBmsSound } from './useBmsSound';
+import type { ResultTab } from './components/ResultView';
 import { SavedRunResult } from './components/SavedRunResult';
 import { ScorePace } from './components/ScorePace';
 import type { ScratchKeysSetting } from './components/ScratchKeysPicker';
@@ -58,6 +62,9 @@ import { PROGRESS_MS } from './engine/arena/protocol';
 import { computeChartHash } from './engine/chartHash';
 import { useArena } from './useArena';
 import { FrameLog } from './engine/frameLog';
+import { KeyboardInput, codeName, loadKeyboard, saveKeyboard } from './engine/keyboard';
+import type { KeyboardActions, KeyboardMapping } from './engine/keyboard';
+import { loadFrameReports, saveFrameReport } from './engine/frameReports';
 import { FrameReportNote } from './components/FrameReportNote';
 import { buildPlayChart } from './engine/playChart';
 import { densestSection } from './engine/arrange';
@@ -100,7 +107,10 @@ import {
 } from './engine/renderer';
 import type { RunBundle, RunOutcome, RunRecord } from './engine/runTypes';
 import type { BestRun } from './engine/playAnalysis';
-import { buildPlayResult, findBestOfSong, findBestRun, loadBestRun } from './playResult';
+import { pickBorrowed } from './ownSetup';
+import type { OwnSetup } from './ownSetup';
+import { songKeyOfChart } from './engine/runIndex';
+import { buildPlayResult, findBestOfSong, loadBestRun } from './playResult';
 import {
   DEFAULT_GENERATOR_CONFIG,
   encodeShareCode,
@@ -109,6 +119,7 @@ import {
   savePlaySettings,
   saveSavedCharts,
 } from './engine/share';
+import { tallied } from './engine/refitStats';
 import { analyzeGenerated, configForTraits, reseedForTraits } from './engine/traitGenerator';
 import { createWarmUpSteps } from './engine/warmUp';
 import { Live, useLiveStore } from './liveStore';
@@ -199,18 +210,6 @@ const LONG_CHART_MEASURES = 128;
 const MEASURE_PRESETS = [16, 32, 64, 128, 256, 512, 1024];
 const DEFAULT_LANE_WIDTH = 360;
 
-const KEYBOARD_LANE_MAP: Record<string, number> = {
-  ShiftLeft: 0,
-  ShiftRight: 0,
-  KeyZ: 1,
-  KeyS: 2,
-  KeyX: 3,
-  KeyD: 4,
-  KeyC: 5,
-  KeyF: 6,
-  KeyV: 7,
-};
-
 const DAILY_PRACTICE_KEY = storageKey('daily-practice-v1');
 
 function todayKey(): string {
@@ -249,6 +248,10 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ControlTab>('generator');
   /** 選曲から始めた BMS。null なら、下の設定から生成した譜面を流す */
   const [bmsChart, setBmsChart] = useState<ChartData | null>(null);
+  const [attempt, setAttempt] = useState<TournamentAttempt | null>(null);
+  /** アリーナ・大会の設定に切り替える前の、自分の設定。終わったら戻す */
+  const [ownSetup, setOwnSetup] = useState<OwnSetup | null>(null);
+  const [matchNotice, setMatchNotice] = useState<string | null>(null);
   const [genConfig, setGenConfigOnly] = useState<GeneratorConfig>(() => ({
     ...DEFAULT_GENERATOR_CONFIG,
   }));
@@ -317,6 +320,7 @@ export default function App() {
   const [replayBundle, setReplayBundle] = useState<RunBundle | null>(null);
   /** 履歴から開いた、保存済みの記録 */
   const [savedRun, setSavedRun] = useState<RunRecord | null>(null);
+  const [savedTab, setSavedTab] = useState<ResultTab>('result');
   /** 今の譜面の自己ベスト */
   const [bestRun, setBestRun] = useState<BestRun | null>(null);
   const bestRunRef = useRef(bestRun);
@@ -343,7 +347,7 @@ export default function App() {
 
   /** 直前のプレイのコマの乱れ */
   const [frameLog] = useState(() => new FrameLog());
-  const [frameReport, setFrameReport] = useState<ReturnType<FrameLog['report']>>(null);
+  const [frameReports, setFrameReports] = useState(loadFrameReports);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const controlSectionRef = useRef<HTMLElement | null>(null);
   const audioRef = useRef<HandclapEngine | null>(null);
@@ -358,7 +362,9 @@ export default function App() {
   const arena = useArena();
   const { client: arenaClient, state: arenaState } = arena;
   /** 今の対戦。null なら対戦中ではない */
-  const matchRef = useRef<{ chartHash: string; started: boolean } | null>(null);
+  const matchRef = useRef<{ chartHash: string; started: boolean; hiddenAt?: number } | null>(null);
+  /** 対戦中に画面が裏へ回っている間だけ、元のタブの題名を持つ */
+  const titleRef = useRef<string | null>(null);
   const finishMatchRef = useRef<(bundle: RunBundle) => void>(() => {});
   const sessionRef = useRef<PlaySession | null>(null);
   if (!sessionRef.current) {
@@ -383,6 +389,8 @@ export default function App() {
 
   const generatedChart = useMemo(() => generateChart(genConfig), [genConfig]);
   const baseChart = bmsChart ?? generatedChart;
+  /** 大会の挑戦中に、次の配置を引く。挑戦中でないか、並びが決まっている配置なら null */
+  const drawPlacement = attempt?.target === (bmsChart ?? genConfig) && RANDOM_PLACEMENTS.includes(settings.placement) ? attempt.draw : null;
 
   const { chart, placementProcessor, placement, placementSeed } = useMemo(() => {
     const built = buildPlayChart(baseChart, settings.placement, settings.placementSeed);
@@ -465,8 +473,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    savePlaySettings(settings);
-  }, [settings]);
+    // 部屋や大会の設定で遊んでいる間に閉じても、次に開いたときは自分の設定に戻る
+    savePlaySettings(ownSetup ? { ...settings, ...ownSetup.settings } : settings);
+  }, [settings, ownSetup]);
 
   useEffect(() => {
     saveSavedCharts(savedCharts);
@@ -554,6 +563,14 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [isPlaying, view, setDailyPractice, setContinuousPlaySec]);
 
+  const bmsSoundStatus = useLiveStore(() => '');
+  const bmsSoundPendingRef = useRef(false);
+  useEffect(() => {
+    // リプレイの音と、曲の余韻が重ならないようにする
+    if (replayBundle && !audioRef.current?.isPlaying()) audioRef.current?.pause();
+  }, [replayBundle]);
+  useBmsSound(audioRef, soundOf(bmsChart?.source), settings, bmsSoundStatus, bmsSoundPendingRef);
+
   useEffect(() => {
     session.setGaugeType(settings.gaugeType, audioRef.current?.getCurrentTimeMs() ?? 0);
     setLiveJudge(session.judge.getSnapshot());
@@ -609,6 +626,13 @@ export default function App() {
   settingsRef.current = settings;
   const viewRef = useRef(view);
   viewRef.current = view;
+  const [keyboardMapping, setKeyboardMapping] = useState(loadKeyboard);
+  const keyboardMappingRef = useRef(keyboardMapping);
+  keyboardMappingRef.current = keyboardMapping;
+  const updateKeyboard = useCallback((next: KeyboardMapping) => {
+    setKeyboardMapping(next);
+    saveKeyboard(next);
+  }, []);
   const showControllerModalRef = useRef(showControllerModal);
   showControllerModalRef.current = showControllerModal;
   const showCalibrationModalRef = useRef(showCalibrationModal);
@@ -835,7 +859,7 @@ export default function App() {
     // BMS を選んでいる間に E4 に触れても、生成した譜面に変えない
     if (bmsChart) return;
     const seed = randomSeed();
-    changeChart(() => setGenConfig((c) => reseedForTraits(c, targetTags, seed, wantSlope).config));
+    changeChart(() => setGenConfig((c) => tallied(reseedForTraits(c, targetTags, seed, wantSlope), targetTags).config));
   };
 
   const toggleTargetTag = (tag: TraitTag) => changeChart(() => applyTargetTag(tag));
@@ -855,14 +879,14 @@ export default function App() {
       !next.includes('rensara');
     setGenConfig((c) => {
       const base = dropsScratch ? { ...c, scratchKeys: undefined, scratchOverlap: undefined } : c;
-      return next.length > 0 ? configForTraits(base, base.level, next, slope).config : base;
+      return next.length > 0 ? tallied(configForTraits(base, base.level, next, slope), next).config : base;
     });
   };
 
   const changeSlope = (slope: boolean) => {
     setWantSlope(slope);
     setSelectedPresetId('');
-    setGenConfig((c) => configForTraits(c, c.level, targetTags, slope).config);
+    setGenConfig((c) => tallied(configForTraits(c, c.level, targetTags, slope), targetTags).config);
   };
 
   /** 鍵盤や皿絡みの指定を変える。傾向を選んでいれば、その傾向が出るように作り直す */
@@ -870,7 +894,7 @@ export default function App() {
     setGenConfig((c) => {
       const next = { ...c, ...patch };
       return targetTags.length > 0
-        ? configForTraits(next, next.level, targetTags, wantSlope).config
+        ? tallied(configForTraits(next, next.level, targetTags, wantSlope), targetTags).config
         : next;
     });
   };
@@ -880,7 +904,7 @@ export default function App() {
     setGenConfig((c) => {
       const next = { ...c, rensaraStyles };
       return targetTags.length > 0
-        ? configForTraits(next, next.level, targetTags, wantSlope).config
+        ? tallied(configForTraits(next, next.level, targetTags, wantSlope), targetTags).config
         : applyLevelScaling(next, next.level, selectedPresetId || undefined);
     });
   };
@@ -895,9 +919,23 @@ export default function App() {
     }
   };
 
+  /** いまの設定を取っておく。続けて遊ぶときは、最初に取っておいたものを使う */
+  const borrowSetup = () => setOwnSetup((own) => own ?? { settings: pickBorrowed(settings), genConfig, bmsChart, targetTags, presetId: selectedPresetId });
+  const giveBackSetup = () => {
+    if (!ownSetup) return;
+    setOwnSetup(null);
+    setSettings((s) => ({ ...s, ...ownSetup.settings }));
+    setGenConfig(ownSetup.genConfig);
+    setBmsChart(ownSetup.bmsChart);
+    setTargetTags(ownSetup.targetTags);
+    setSelectedPresetId(ownSetup.presetId);
+    setAttempt(null);
+  };
+
   const retireMatch = () => {
     if (!matchRef.current) return;
     matchRef.current = null;
+    giveBackSetup();
     arenaClient.send({ type: 'retire' });
   };
 
@@ -913,7 +951,10 @@ export default function App() {
     // 対戦は途中から再開できないので、止めたら棄権にする
     retireMatch();
     const engine = audioRef.current;
-    if (!engine?.isPlaying()) return;
+    if (!engine?.isPlaying()) {
+      engine?.pause(); // 曲の余韻だけが残っていることがある
+      return;
+    }
     session.pause(engine.pause());
     setIsPlaying(false);
   };
@@ -929,7 +970,7 @@ export default function App() {
       // 譜面を変えた後の最初の1回だけ、生成と描画の後始末が済むのを待つ
       setIsPreparing(true);
       cancelStartRef.current = whenSteady(
-        () => pendingChangesRef.current === 0,
+        () => pendingChangesRef.current === 0 && !bmsSoundPendingRef.current,
         () => {
           cancelWaitingStart();
           startPlayback();
@@ -1016,7 +1057,11 @@ export default function App() {
     const base = arenaClient.baseChart();
     if (!spec || !base || me?.state !== 'playing' || !me.chartHash || !me.placement) return;
     const { chartHash, placement: myPlacement } = me;
+    matchRef.current = null;
     pausePlayback();
+    borrowSetup();
+    setAttempt(null);
+    setMatchNotice(null);
     matchRef.current = { chartHash, started: false };
     setPlayResult(null);
     setShowCalibrationModal(false);
@@ -1069,14 +1114,15 @@ export default function App() {
   const { completeRuns, bmsRuns: playedBms } = runHistory;
   useEffect(() => {
     let alive = true;
-    const run = chart.config.infinite ? null : findBestRun(chart.source ? playedBms : completeRuns, computeChartHash(chart), settings.judgeTiming);
-    void loadBestRun(run).catch(() => null).then((best) => {
+    const terms = { timing: settings.judgeTiming, rate: settings.playbackRate, placement: settings.placement };
+    const found = baseChart.config.infinite ? Promise.resolve(null) : loadBestRun(baseChart.source ? playedBms : completeRuns, songKeyOfChart(baseChart, GENERATOR_VERSION), terms);
+    void found.catch(() => null).then((best) => {
       if (alive) setBestRun(best);
     });
     return () => {
       alive = false;
     };
-  }, [chart, completeRuns, playedBms, settings.judgeTiming]);
+  }, [baseChart, completeRuns, playedBms, settings.judgeTiming, settings.playbackRate, settings.placement]);
 
   // 配置が違っても、同じ曲の中でいちばん良いプレイを並べる
   const bestOfSong = useMemo(
@@ -1087,6 +1133,7 @@ export default function App() {
   /** 配置を引き直したあと、新しい譜面ができたらすぐに始める */
   const quickStartRef = useRef(false);
   const retrySame = () => {
+    if (drawPlacement) return retryShuffled();
     setPlayResult(null);
     handleReset();
     startPlayback();
@@ -1094,7 +1141,8 @@ export default function App() {
   const retryShuffled = () => {
     setPlayResult(null);
     quickStartRef.current = true;
-    setSettings((s) => ({ ...s, placementSeed: randomSeed() }));
+    const placementSeed = drawPlacement?.() ?? randomSeed();
+    setSettings((s) => ({ ...s, placementSeed }));
   };
   useEffect(() => {
     if (!quickStartRef.current) return;
@@ -1115,7 +1163,11 @@ export default function App() {
   // 再生が止まるたびに、その回のコマの乱れをまとめる
   useEffect(() => {
     if (!isPlaying) return;
-    return () => setFrameReport(frameLog.report());
+    const played = chartRef.current;
+    return () => {
+      const report = frameLog.report();
+      if (report) setFrameReports(saveFrameReport(report, played));
+    };
   }, [isPlaying, frameLog]);
 
   const handleCaptureComplete = (target: Exclude<CaptureTarget, null>, index: number) => {
@@ -1139,11 +1191,17 @@ export default function App() {
     else if (RANDOM_PLACEMENTS.includes(settings.placement)) retryShuffled();
   };
 
+  /** 大会は続けて挑戦するので、戻すのは画面を離れるとき */
+  const closeResult = () => {
+    setPlayResult(null);
+    if (!attempt && room) giveBackSetup();
+  };
+
   /** いちばん手前に開いているものを閉じる */
   const closeOverlay = () => {
     if (replayBundle) return setReplayBundle(null);
     setSavedRun(null);
-    setPlayResult(null);
+    closeResult();
   };
 
   const actionsRef = useRef({
@@ -1341,6 +1399,7 @@ export default function App() {
                 },
                 settingsRef.current.judgeEnabled
               );
+              if (kind === 'press') engine.pressKeySound(lane, toJudgeMs(getAudibleChartMs(perfTimeMs)));
             }
           },
         });
@@ -1394,7 +1453,7 @@ export default function App() {
               setLiveJudge(session.judge.getSnapshot());
               actionsRef.current.openResultModal(outcome);
             }
-            engine.reset();
+            engine.finish();
             setIsPlaying(false);
           }
 
@@ -1507,13 +1566,50 @@ export default function App() {
   }, [showControllerModal]);
 
   useEffect(() => {
+    const keyboard = new KeyboardInput();
+    /** 叩いた時刻。イベントの時刻を使うので、処理が遅れても判定はずれない */
+    let perfMs = 0;
+    const isPlayingNow = () => Boolean(audioRef.current?.isPlaying()) && audioRef.current!.getCountdownMs() <= 0;
+    const actions: KeyboardActions = {
+      lane: (lane, kind) => {
+        controllerRef.current?.setKeyboardLane(lane, kind === 'press');
+        if (viewRef.current !== 'play' || showCalibrationModalRef.current || overlayRef.current || !isPlayingNow()) return;
+        if (kind === 'press') actionsRef.current.bumpDailyPress();
+        session.input(
+          { lane, kind, source: 'keyboard', chartMs: toJudgeMs(getAudibleChartMs(perfMs)), perfMs, quantMs: 0 },
+          settingsRef.current.judgeEnabled
+        );
+        if (kind === 'press') audioRef.current?.pressKeySound(lane, toJudgeMs(getAudibleChartMs(perfMs)));
+      },
+      toggleSudden: () => actionsRef.current.updateWhiteCover({ suddenEnabled: !settingsRef.current.suddenEnabled }, true),
+      toggleFhs: () => actionsRef.current.toggleFhsMode(),
+      adjustHiSpeed: (direction) => actionsRef.current.adjustHiSpeedByStep(direction),
+      moveCover: (steps) => {
+        const { suddenEnabled, suddenPlus, lift } = settingsRef.current;
+        actionsRef.current.updateWhiteCover(suddenEnabled ? { suddenPlus: suddenPlus + steps } : { lift: lift - steps }, true);
+      },
+    };
     const releaseAllKeyboardLanes = () => {
-      for (let lane = 0; lane <= 7; lane++) controllerRef.current?.setKeyboardLane(lane, false);
+      perfMs = performance.now();
+      keyboard.releaseAll(actions);
     };
     const onVisibilityChange = () => {
+      const match = matchRef.current;
       if (document.hidden) {
         releaseAllKeyboardLanes();
-        actionsRef.current.pausePlayback();
+        if (!match) return actionsRef.current.pausePlayback();
+        // 対戦は止めない。打てなかったノーツが見逃しになるだけで、得にはならない
+        match.hiddenAt = performance.now();
+        frameLog.pause();
+        titleRef.current ??= document.title;
+        document.title = '対戦中です。戻ってください';
+      } else {
+        if (titleRef.current !== null) document.title = titleRef.current;
+        titleRef.current = null;
+        if (!match?.hiddenAt) return;
+        const seconds = Math.round((performance.now() - match.hiddenAt) / 1000);
+        match.hiddenAt = undefined;
+        if (match.started) setMatchNotice(`${seconds}秒間、画面が裏に回っていました。その間のノーツは見逃しになります。`);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1521,7 +1617,7 @@ export default function App() {
         if (e.code === 'Escape') actionsRef.current.closeOverlay();
         return;
       }
-      if (viewRef.current !== 'play' || showCalibrationModalRef.current) return;
+      if (viewRef.current !== 'play' || showCalibrationModalRef.current || showControllerModalRef.current) return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLSelectElement ||
@@ -1538,55 +1634,19 @@ export default function App() {
         setSettings((s) => ({ ...s, theaterMode: false }));
         return;
       }
-      const lane = KEYBOARD_LANE_MAP[e.code];
-      if (lane !== undefined) {
-        controllerRef.current?.setKeyboardLane(lane, true);
-        if (
-          !e.repeat &&
-          audioRef.current?.isPlaying() &&
-          audioRef.current.getCountdownMs() <= 0
-        ) {
-          const perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
-          actionsRef.current.bumpDailyPress();
-          session.input(
-            {
-              lane,
-              kind: 'press',
-              source: 'keyboard',
-              chartMs: toJudgeMs(getAudibleChartMs(perfMs)),
-              perfMs,
-              quantMs: 0,
-            },
-            settingsRef.current.judgeEnabled
-          );
-        }
-      }
+      const mapping = keyboardMappingRef.current;
+      if (controllerRef.current?.isConnected() && !mapping.always) return;
+      // 止まっている間の Enter は、選んでいるボタンを押すために残す
+      if (e.code === 'Enter' && !audioRef.current?.isPlaying() && e.target instanceof HTMLButtonElement) return;
+      perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
+      // Ctrl も皿に使う。Ctrl＋S や Ctrl＋D でブラウザの機能が出ないように止める
+      const playing = audioRef.current?.isPlaying();
+      if ((e.ctrlKey || e.metaKey) && !playing) return;
+      if (keyboard.down(e.code, e.repeat, perfMs, mapping.sides[settingsRef.current.side], actions)) e.preventDefault();
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      const lane = KEYBOARD_LANE_MAP[e.code];
-      if (lane !== undefined) {
-        controllerRef.current?.setKeyboardLane(lane, false);
-        if (
-          viewRef.current === 'play' &&
-          !showCalibrationModalRef.current &&
-          !overlayRef.current &&
-          audioRef.current?.isPlaying() &&
-          audioRef.current.getCountdownMs() <= 0
-        ) {
-          const perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
-          session.input(
-            {
-              lane,
-              kind: 'release',
-              source: 'keyboard',
-              chartMs: toJudgeMs(getAudibleChartMs(perfMs)),
-              perfMs,
-              quantMs: 0,
-            },
-            settingsRef.current.judgeEnabled
-          );
-        }
-      }
+      perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
+      keyboard.up(e.code, actions);
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -1602,6 +1662,11 @@ export default function App() {
 
   const handleReset = () => {
     retireMatch();
+    // 大会では、始めた後にやり直すと次の配置になる
+    if (drawPlacement && session.judge.getSnapshot().judgedCount > 0) {
+      const placementSeed = drawPlacement();
+      setSettings((s) => ({ ...s, placementSeed }));
+    }
     audioRef.current?.reset();
     session.restart('start', 0);
     setLiveJudge(session.judge.getSnapshot());
@@ -1624,6 +1689,7 @@ export default function App() {
 
   const handleLeaveToHome = (targetTab: HomeTab = 'hub') => {
     pausePlayback();
+    giveBackSetup();
     setPlayResult(null);
     setHomeInitialTab(targetTab);
     setView('home');
@@ -1734,7 +1800,7 @@ export default function App() {
     setGenConfig((prev) => {
       const next = pick(prev);
       return targetTags.length > 0
-        ? configForTraits({ ...next, seed }, next.level, targetTags, wantSlope).config
+        ? tallied(configForTraits({ ...next, seed }, next.level, targetTags, wantSlope), targetTags).config
         : { ...rescaleLevelKeepingEdits(next, next.level, selectedPresetId || undefined), seed };
     });
   });
@@ -2071,6 +2137,8 @@ export default function App() {
             setSavedCharts((prev) => prev.filter((item) => item.id !== id))
           }
           onUpdateSettings={(updater) => setSettings(updater)}
+          onTournamentAttempt={setAttempt}
+          onBorrowSetup={borrowSetup}
           onOpenControllerModal={() => setShowControllerModal(true)}
           onUploadCoverMedia={(slot, e) => void handleUploadCoverMedia(slot, e)}
           onClearCoverMedia={(slot) => void handleClearCoverMedia(slot)}
@@ -2083,7 +2151,7 @@ export default function App() {
             isTheaterActive ? 'theater' : ''
           }`}
         >
-          <ArenaStandings arena={arena} onRetire={pausePlayback} onReturn={() => handleLeaveToHome('arena')} />
+          <ArenaStandings arena={arena} notice={matchNotice} onRetire={pausePlayback} onReturn={() => handleLeaveToHome('arena')} />
           <section className="play-section">
             <div className="hud-column">
               <div className="hud-box">
@@ -2367,7 +2435,9 @@ export default function App() {
                 <span>
                   <strong>{bmsChart.source.title}</strong> <span className="panel-sub">{bmsChart.source.artist}</span>
                 </span>
-                <span className="panel-sub">曲と演奏音は鳴らず、手拍子と皿の音で流れます。</span>
+                {bmsChart.source.practiceOf && <span className="panel-sub">元の譜面のノーツは使わず、傾向と統計の値だけから新しく合成した練習譜面です。手拍子と皿の音で流れます。</span>}
+                <Live store={bmsSoundStatus}>{(text) => <span className="panel-sub" role="status">{text}</span>}</Live>
+                {!bmsChart.source.practiceOf && <BmsSoundSettings settings={settings} onChange={(patch) => setSettings((s) => ({ ...s, ...patch }))} />}
                 <div className="inline-row">
                   {PLACEMENT_OPTIONS.map((o) => (
                     <button
@@ -2380,7 +2450,8 @@ export default function App() {
                     </button>
                   ))}
                 </div>
-                {settings.placement === 'random' && arena.state.room?.phase !== 'playing' && (
+                {drawPlacement && <div className="panel-sub">大会の挑戦中です。並びは自動で決まり、やり直すたびに次の配置になります。</div>}
+                {settings.placement === 'random' && !drawPlacement && arena.state.room?.phase !== 'playing' && (
                   <RandomTrainer config={chart.config} seed={settings.placementSeed} onSeed={(seed) => setSettings((s) => ({ ...s, placementSeed: seed }))} />
                 )}
                 <div className="inline-row">
@@ -2565,7 +2636,8 @@ export default function App() {
                       </button>
                     ))}
                   </div>
-                  {settings.placement === 'random' && <RandomTrainer config={chart.config} seed={settings.placementSeed} onSeed={(seed) => setSettings((s) => ({ ...s, placementSeed: seed }))} />}
+                  {drawPlacement && <div className="panel-sub">大会の挑戦中です。並びは自動で決まり、やり直すたびに次の配置になります。</div>}
+                  {settings.placement === 'random' && !drawPlacement && <RandomTrainer config={chart.config} seed={settings.placementSeed} onSeed={(seed) => setSettings((s) => ({ ...s, placementSeed: seed }))} />}
                   <div className="inline-row">
                     <span className="panel-sub">速度倍率:</span>
                     {RATE_PRESETS.map((r) => (
@@ -3954,6 +4026,9 @@ export default function App() {
                     </div>
                   </div>
 
+                  <h3 className="analysis-sub">BMS の音</h3>
+                  <BmsSoundSettings settings={settings} onChange={(patch) => setSettings((s) => ({ ...s, ...patch }))} />
+
                   {audioError && <div className="error-text">{audioError}</div>}
 
                   <div className="controls-grid" style={{ marginTop: 12 }}>
@@ -4264,7 +4339,7 @@ export default function App() {
           <span>
             Controller:{' '}
             <strong>
-              {connectedGamepad ?? '未接続（PHOENIXWAN接続後に任意のボタンを押すと自動認識）'}
+              {connectedGamepad ?? 'なし（キーボードで遊べます。つないでボタンを押すと、そちらに切り替わります）'}
             </strong>
           </span>
           <button
@@ -4277,9 +4352,19 @@ export default function App() {
           <span className="panel-sub" style={{ marginLeft: 8 }}>
             約<Live store={diagnosticsStore} pick={(d) => d.estimatedHz}>{(hz) => hz}</Live>Hz / 判定補正{' '}
             {settings.judgeOffsetMs >= 0 ? `+${settings.judgeOffsetMs}` : settings.judgeOffsetMs}ms
-            {frameReport && !isPlaying && <FrameReportNote report={frameReport} chart={chart} />}
+            {frameReports.length > 0 && !isPlaying && <FrameReportNote reports={frameReports} />}
           </span>
         </div>
+        {!connectedGamepad || keyboardMapping.always ? (
+          <div className="shortcut-chips">
+            <span><span className="kbd">{keyboardMapping.sides[settings.side].keys.map(codeName).join(' ')}</span>1〜7鍵</span>
+            <span><span className="kbd">{keyboardMapping.sides[settings.side].scratch.map(codeName).join('・')}</span>皿</span>
+            <span><span className="kbd">Space</span>再生/停止</span>
+            <span><span className="kbd">Enter 2回</span>SUD+切替</span>
+            <span><span className="kbd">Enter+鍵盤</span>HS</span>
+            <span><span className="kbd">Enter+上下</span>カバーの高さ</span>
+          </div>
+        ) : (
         <div className="shortcut-chips">
           <span>
             <span className="kbd">停止中+皿</span>設定スクロール
@@ -4301,6 +4386,7 @@ export default function App() {
             <span className="kbd">E3</span>再生/停止
           </span>
         </div>
+        )}
       </footer>
 
       {showControllerModal && (
@@ -4308,6 +4394,9 @@ export default function App() {
           mapping={mapping}
           snapshot={debugSnapshot}
           captureTarget={captureTarget}
+          keyboard={keyboardMapping}
+          side={settings.side}
+          onUpdateKeyboard={updateKeyboard}
           onStartCapture={(target) => {
             setCaptureTarget(target);
             controllerRef.current?.startCapture(target);
@@ -4367,11 +4456,14 @@ export default function App() {
             rerollChart();
           }}
           onResetBreakTimer={() => setContinuousPlaySec(0)}
-          onClose={() => setPlayResult(null)}
+          onClose={closeResult}
         />
       )}
       {savedRun && (
-        <SavedRunResult key={savedRun.id} record={savedRun} runs={savedRun.source ? runHistory.bmsRuns : runHistory.completeRuns} side={settings.side} onReplay={setReplayBundle} onClose={() => setSavedRun(null)} />
+        <SavedRunResult key={savedRun.id} record={savedRun} runs={savedRun.source ? runHistory.bmsRuns : runHistory.completeRuns} side={settings.side} onReplay={setReplayBundle} onSelect={setSavedRun} startTab={savedTab} onTab={setSavedTab} onClose={() => {
+          setSavedRun(null);
+          setSavedTab('result');
+        }} />
       )}
       {replayBundle && (
         <ReplayView

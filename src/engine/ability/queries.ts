@@ -4,7 +4,7 @@ import { diagnose } from './diagnosis';
 import { buildCard, compareRival, serializeCard } from '../versus/rivalCard';
 import type { PlayerProfile } from '../versus/profile';
 import { traitConfidence } from './model';
-import { CONFIDENT, recommendFifty, recoverFolder, surpriseFolder, traitFolder } from './folders';
+import { CONFIDENT, autoMinLevel, recommendFifty, recoverFolder, surpriseFolder, traitFolder } from './folders';
 import { makePractice, weakPoints } from './practice';
 import type { PracticeStage } from './practice';
 import type { FolderOptions, TraitFolderOptions } from './folders';
@@ -20,6 +20,7 @@ export const QUERIES = {
     owned: p.candidates.filter((c) => c.owned).length,
     analyzed: p.candidates.filter((c) => c.features.traits).length,
     played: p.candidates.filter((c) => c.playCount > 0).length,
+    minLevel: autoMinLevel(p),
   }),
   fifty: (p: Profile, options: FolderOptions) => recommendFifty(p, options),
   recover: (p: Profile, options: FolderOptions) => recoverFolder(p, options),

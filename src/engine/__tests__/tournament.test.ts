@@ -3,9 +3,11 @@ import { placeChart } from '../arena/chart';
 import { generateChart } from '../generator';
 import { PlaySession } from '../playSession';
 import { createRng } from '../prng';
+import { buildDigest, replayRun } from '../replay';
 import type { RunBundle, RunRecord } from '../runTypes';
 import { DEFAULT_GENERATOR_CONFIG, DEFAULT_PLAY_SETTINGS } from '../share';
 import type { ChartData, ChartSource, PlacementOption } from '../types';
+import { drawNumber, drawSeed, nextDraw } from '../versus/draws';
 import { bestRuns, createTournament, mergeEntry, parseEntry, parseTournament, ruleProblems, serializeEntry, serializeTournament, songOf, standings } from '../versus/tournament';
 import type { SongResult, TournamentEntry } from '../versus/tournament';
 
@@ -20,6 +22,7 @@ const BMS_BASE: ChartData = { ...generateChart({ ...CONFIG, seed: 5 }), source: 
 const RULES = { gaugeType: 'normal' as const, judgeTiming: 'normal' as const, placements: ['regular', 'random'] as PlacementOption[] };
 const SPEC = { title: 'ためしの大会', host: HOST, startsAt: NOW - 60_000, days: 7, rules: RULES, songs: [songOf({ kind: 'generated', config: CONFIG }, BASE), songOf(BMS, BMS_BASE)] };
 const T = createTournament(SPEC);
+const seedOf = (i: number, n = 1) => drawSeed(T.id, T.songs[i].chartHash, A.id, n);
 const bases = [BASE, BMS_BASE];
 const baseOf = (own: boolean) => (s: (typeof T.songs)[number]) => Promise.resolve(s.source.kind === 'bms' && !own ? null : bases[T.songs.findIndex((x) => x.chartHash === s.chartHash)]);
 
@@ -41,10 +44,13 @@ function play(base: ChartData, skip: number, placement: PlacementOption = 'rando
   return bundle;
 }
 
-const [good, bad, mirror, bms] = [play(BASE, 9), play(BASE, 3), play(BASE, 20, 'mirror'), play(BMS_BASE, 5)];
-const all = [good, bad, mirror, bms];
+const [good, bad, mirror, bms] = [play(BASE, 9, 'random', seedOf(0)), play(BASE, 3, 'random', seedOf(0, 2)), play(BASE, 20, 'mirror'), play(BMS_BASE, 5, 'random', seedOf(1))];
+/** Random Trainer で決めた並び。引いた配置ではない */
+const chosen = play(BASE, 30, 'random', 7);
+const all = [good, bad, mirror, bms, chosen];
+const replayDigest = (b: RunBundle) => buildDigest(replayRun(b));
 const load = (r: RunRecord) => Promise.resolve(all.find((b) => b.record.id === r.id) ?? null);
-const best = bestRuns(T, all.map((b) => b.record));
+const best = bestRuns(T, all.map((b) => b.record), A.id);
 
 describe('大会', () => {
   it('大会ファイルは往復でき、中身を書き換えると大会IDが合わなくなる', () => {
@@ -95,6 +101,65 @@ describe('大会', () => {
     late.runs[1].record.endedAt = new Date(T.endsAt + 5000).toISOString();
     await expect(parseEntry(JSON.stringify(late), T, baseOf(true))).rejects.toThrow(/2曲目.*期間/);
     await expect(parseEntry(JSON.stringify(late), T, baseOf(false))).rejects.toThrow(/2曲目/);
+  });
+
+  it('ふだんは並びの指定を認めない。同じ配置は最初の1回だけ数える', async () => {
+    expect(T.rules.freeOrder).toBe(false);
+    expect(chosen.record.digest.exScore).toBeGreaterThan(good.record.digest.exScore);
+    expect(best[0]?.id).toBe(good.record.id);
+    const again = { ...chosen.record, id: 'again', placementSeed: seedOf(0), startedAt: new Date(Date.parse(good.record.startedAt) + 60_000).toISOString(), endedAt: new Date(Date.parse(good.record.endedAt) + 60_000).toISOString() };
+    expect(bestRuns(T, [good.record, again], A.id)[0]?.id).toBe(good.record.id);
+
+    const text = await serializeEntry(T, A, [chosen.record, null], load, baseOf(true));
+    await expect(parseEntry(text, T, baseOf(true))).rejects.toThrow(/引いた配置ではありません/);
+    // ほかの人が引いた配置も使えない
+    await expect(parseEntry(await serializeEntry(T, B, [good.record, null], load, baseOf(true)), T, baseOf(true))).rejects.toThrow(/引いた配置ではありません/);
+    expect((await parseEntry(await serializeEntry(T, A, [bad.record, null], load, baseOf(true)), T, baseOf(true))).results[0]?.draw).toBe(2);
+  });
+
+  it('主催者が認めた大会と、決まりができる前の大会では、並びを決めてよい', async () => {
+    const free = createTournament({ ...SPEC, rules: { ...RULES, freeOrder: true } });
+    expect(free.id).not.toBe(T.id);
+    expect(bestRuns(free, [chosen.record], A.id)[0]?.id).toBe(chosen.record.id);
+    const text = await serializeEntry(free, A, [chosen.record, null], load, baseOf(true));
+    expect((await parseEntry(text, free, baseOf(true))).results[0]).toMatchObject({ verified: true });
+    const { freeOrder: _, ...oldRules } = T.rules;
+    expect(bestRuns({ ...T, rules: oldRules }, [chosen.record], A.id)[0]?.id).toBe(chosen.record.id);
+    // 決まりを書き換えると、大会IDが合わない
+    expect(() => parseTournament(JSON.stringify({ ...(JSON.parse(serializeTournament(T)) as object), rules: { ...T.rules, freeOrder: true } }))).toThrow(/大会ID/);
+  });
+
+  it('禁止したオプションや速度の変更は、記録を書き換えても採点し直すときに弾く', async () => {
+    const text = await serializeEntry(T, A, best, load, baseOf(true));
+    const tamper = async (edit: (r: RunBundle) => void) => {
+      const raw = JSON.parse(text) as { runs: RunBundle[] };
+      edit(raw.runs[0]);
+      return parseEntry(JSON.stringify(raw), T, baseOf(true));
+    };
+    const wide = { PGREAT: 150, GREAT: 150, GOOD: 150, BAD: 150 };
+    // 幅を広げ、点数もそれに合わせて書き換えた記録
+    await expect(tamper((r) => {
+      r.record.judgeTiming = { id: 'normal', windows: { tap: wide, tail: wide } };
+      r.record.digest = replayDigest({ ...good, record: { ...good.record, judgeTiming: r.record.judgeTiming } });
+    })).rejects.toThrow(/判定幅の数値/);
+    // 0.8倍で遊び、等倍と書いた記録。実時間の方が長くかかっている
+    await expect(tamper((r) => {
+      r.inputs.perfMs = Array.from(r.inputs.perfMs, (v) => v / 0.8) as unknown as Float64Array;
+    })).rejects.toThrow(/速さが、等倍と合いません/);
+    await expect(tamper((r) => { r.record.initialRate = 0.8; })).rejects.toThrow(/等倍ではありません/);
+    await expect(tamper((r) => { r.record.placement = 'h-random'; })).rejects.toThrow(/記録が読めません/);
+    await expect(tamper((r) => { r.record.initialGaugeType = 'hard'; })).rejects.toThrow();
+    await expect(tamper((r) => { r.record.controls = [{ type: 'rate', rate: 0.5, atInput: 3, watermarkMs: null, chartMs: 0 }]; })).rejects.toThrow(/設定を変えたり/);
+    await expect(tamper((r) => { r.record.config = { ...r.record.config, keyLanes: [1, 2, 3] }; })).rejects.toThrow(/同じ譜面を作れません/);
+    // ランプは書いてある値を使わず、採点し直した結果から決める
+    expect((await tamper((r) => { r.record.entry.clearLamp = 'FULL COMBO'; })).results[0]?.lamp).not.toBe('FULL COMBO');
+  });
+
+  it('引いた配置は、何回目かを後から確かめられる', () => {
+    expect(new Set([1, 2, 3, 4].map((n) => seedOf(0, n))).size).toBe(4);
+    expect(drawNumber(T.id, T.songs[0].chartHash, A.id, seedOf(0, 37))).toBe(37);
+    expect(drawNumber(T.id, T.songs[1].chartHash, A.id, seedOf(0, 37))).toBeNull();
+    expect(nextDraw(T.id, T.songs[0].chartHash, A.id)).toBe(seedOf(0, 1));
   });
 
   it('記録がなければ、参加ファイルを作らない', async () => {

@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import { askAbility } from './engine/ability/client';
+import type { Domain } from './engine/ability/domains';
 import type { QueryName, QueryOptions, QueryResult } from './engine/ability/queries';
 import { useLibraryStatus } from './useBmsLibrary';
 
@@ -9,15 +10,19 @@ interface Answer<T> {
   error: string | null;
 }
 
+/** BMS と IIDX のどちらの実力を見ているか */
+export const DomainContext = createContext<Domain>('bms');
+
 /** 推定の結果を取り寄せる。計算が終わるまでは、前の結果をそのまま返す */
 export function useAbility<K extends QueryName>(query: K, options: QueryOptions<K>): { data: QueryResult<K> | null; busy: boolean; error: string | null } {
   const { revision } = useLibraryStatus();
-  const key = JSON.stringify([query, options, revision]);
+  const domain = useContext(DomainContext);
+  const key = JSON.stringify([query, options, revision, domain]);
   const [answer, setAnswer] = useState<Answer<QueryResult<K>>>({ key: '', data: null, error: null });
   useEffect(() => {
     let alive = true;
-    const [, wanted, rev] = JSON.parse(key) as [K, QueryOptions<K>, number];
-    askAbility(query, wanted, rev).then(
+    const [, wanted, rev, of] = JSON.parse(key) as [K, QueryOptions<K>, number, Domain];
+    askAbility(query, wanted, rev, of).then(
       (data) => alive && setAnswer({ key, data, error: null }),
       (e: Error) => alive && setAnswer({ key, data: null, error: e.message })
     );
