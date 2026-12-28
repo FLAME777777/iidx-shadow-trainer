@@ -1,8 +1,8 @@
 import type { BmsRadarAxis } from '../bms/bmsRadar';
 
 /**
- * ��Փx�\�ɂ��� 2545 ���ʁi���E���E���E���j���W�v���������B���ʂ��̂��̂͊܂܂Ȃ��B
- * �l�͂��ׂ� log(1 + ���[�_�[�̒l) �̒����l�Ƃ΂���B
+ * 難易度表にある 2545 譜面（☆・▽・★・▼）を集計した数字。譜面そのものは含まない。
+ * 値はすべて log(1 + レーダーの値) の中央値とばらつき。
  */
 export const BAND_CENTERS: readonly number[] = [10, 11, 11.5, 12, 12.5, 13.5, 14.5, 15, 15.5, 16.5];
 
@@ -19,12 +19,12 @@ export const BAND_MEDIANS: Record<BmsRadarAxis, readonly number[]> = {
   CHARGE: [0.693, 1.609, 1.498, 1.099, 0, 0, 0, 0, 0, 0],
 };
 
-/** �X���̔Z�� 1 �ɂ����鍷 */
+/** 傾向の濃さ 1 にあたる差 */
 export const TRAIT_SCALES: Record<BmsRadarAxis, number> = {
   NOTES: 0.139, PEAK: 0.109, CHORD: 0.298, gachi: 1.632, jack: 1.652, axis: 2.194, delay: 1.991, SCRATCH: 0.756, SOFRAN: 1.792, CHARGE: 1.907,
 };
 
-/** ���[�_�[�����Փx��\�����鎮�B�\�ɂȂ����ʂ̎��O�̌����݂Ɏg�� */
+/** レーダーから難易度を予測する式。表にない譜面の事前の見込みに使う */
 export const RADAR_TO_DIFFICULTY: {
   intercept: number;
   log: Partial<Record<BmsRadarAxis, number>>;
