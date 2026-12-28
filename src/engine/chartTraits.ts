@@ -40,6 +40,15 @@ export function radarValue(axis: RadarAxis, amount: number): number {
   return Math.round(ratio > 1 && over !== undefined ? 100 + over * Math.log(ratio) : 100 * ratio);
 }
 
+/** radarValue の逆。値にあたる実測量 */
+export function radarAmount(axis: RadarAxis, value: number): number {
+  const base = RADAR_REFERENCE[axis];
+  if (value <= 100) return (base * value) / 100;
+  if (axis === 'CHORD') return base * (1 + (value - 100) / CHORD_OVER_100);
+  const over = RADAR_OVER_100[axis];
+  return over === undefined ? (base * value) / 100 : base * Math.exp((value - 100) / over);
+}
+
 export const TRAIT_TAGS = [
   'randa', 'stairs', 'trill', 'axis', 'delay', 'jack',
   'chord', 'gachi', 'scratch', 'rensara', 'cn', 'sofran',

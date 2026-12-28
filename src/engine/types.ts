@@ -266,6 +266,8 @@ export interface GeneratorConfig {
   cnLength?: CnLength;
   /** 縦連の続き方。無ければ4回まで。long なら8回まで続く縦連も出す */
   jackRun?: 'long';
+  /** 皿の量の倍率（0.3〜1）。レーダーの上限に収めるために自動で入る。省略時は 1 */
+  scratchEase?: number;
   cnStyle: CnStyle;
   cnMaxHolds: 1 | 2 | 3;
   zureDivision: 24 | 32 | 48;

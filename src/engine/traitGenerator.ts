@@ -1,9 +1,11 @@
-import { SLOPE_GAP_MS, TRAIT_LABELS, analyzeChart, speedPointsFromBpm } from './chartTraits';
+import { SLOPE_GAP_MS, TRAIT_LABELS, analyzeChart, radarAmount, speedPointsFromBpm } from './chartTraits';
 import type { ChartTraits, TraitTag } from './chartTraits';
 import { applyLevelScaling, generateChart, isEndurance } from './generator';
 import { laneDensityScale, usedKeys } from './keyLanes';
 import { DENSITY_RANGE } from './limits';
 import { atLevel, modeDensity } from './levels';
+import { radarExcess } from './radarLimits';
+import type { RadarExcess } from './radarLimits';
 import { rensaraPace } from './rensaraPhrase';
 import type { ChartData, DifficultyLevel, GeneratorConfig, MixableMode } from './types';
 
@@ -50,6 +52,8 @@ const RECIPES: Record<TraitTag, Recipe> = {
   jack: {
     presetId: 'sran-tateren',
     mode: 'sran',
+    // 系統のプリセットは CN を混ぜるが、縦連だけを狙うと CHARGE が実譜面の上限を超える
+    patch: { cnEnabled: false },
     variants: [{}, { mode: 'drill', drillPattern: 'jack-pattern' }],
   },
   chord: { presetId: 'chord-recognition', mode: 'chord' },
@@ -83,6 +87,8 @@ export interface TraitGenerationResult {
   config: GeneratorConfig;
   /** 作れなかった傾向。空なら狙いどおり */
   missing: TraitTag[];
+  /** レベルと傾向の想定を超えたレーダーの指標。空なら想定内 */
+  excess: RadarExcess[];
 }
 
 export function analyzeGenerated(chart: ChartData, rate = 1): ChartTraits {
@@ -172,24 +178,72 @@ export function configForTraits(
   targets: readonly TraitTag[],
   wantSlope = false
 ): TraitGenerationResult {
-  const missingTags = (config: GeneratorConfig) =>
-    missingTraits(analyzeGenerated(generateChart(config)), targets, wantSlope);
+  const check = (config: GeneratorConfig) => checkTraits(config, targets, wantSlope);
   if (base.rensaraStyles && !targets.includes('rensara')) {
     base = { ...base };
     delete base.rensaraStyles;
   }
-  if (targets.length === 0) return { config: { ...base, level }, missing: [] };
+  if (targets.length === 0) return { config: { ...base, level }, missing: [], excess: [] };
   let best: TraitGenerationResult | null = null;
   const candidates = targets.length === 1 ? singleCandidates : mixedCandidates;
   for (const candidate of candidates(base, level, targets, wantSlope)) {
     // 長い譜面は先頭部分で試し、採用候補だけ全体で確かめる
     const long = !candidate.infinite && candidate.measures > MAX_TRIAL_MEASURES;
-    let missing = missingTags(long ? { ...candidate, measures: MAX_TRIAL_MEASURES } : candidate);
-    if (missing.length === 0 && long) missing = missingTags(candidate);
-    if (missing.length === 0) return { config: candidate, missing };
-    if (!best || missing.length < best.missing.length) best = { config: candidate, missing };
+    let result = check(long ? { ...candidate, measures: MAX_TRIAL_MEASURES } : candidate);
+    if (result.missing.length === 0 && long) result = check(candidate);
+    if (result.missing.length === 0) return fitToLimits({ ...result, config: candidate }, check);
+    if (!best || result.missing.length < best.missing.length) best = { ...result, config: candidate };
   }
   return best!;
+}
+
+function checkTraits(
+  config: GeneratorConfig,
+  targets: readonly TraitTag[],
+  wantSlope: boolean
+): TraitGenerationResult {
+  const traits = analyzeGenerated(generateChart(config));
+  return {
+    config,
+    missing: missingTraits(traits, targets, wantSlope),
+    excess: radarExcess(traits.radar, targets, config.level),
+  };
+}
+
+const MAX_FITS = 5;
+/** 目標より少しだけ下をねらう。量と設定値は、きれいには比例しない */
+const FIT_MARGIN = 0.97;
+
+/**
+ * 想定を超えた指標だけ、その量を決めている設定を下げて作り直す。
+ * 傾向が消えるか、直しきれないときは、元の設定のまま返す（画面で知らせる）。
+ */
+function fitToLimits(
+  first: TraitGenerationResult,
+  check: (config: GeneratorConfig) => TraitGenerationResult
+): TraitGenerationResult {
+  let result = first;
+  for (let i = 0; i < MAX_FITS && result.excess.length > 0; i++) {
+    const config = { ...result.config };
+    const ratioOf = (axes: readonly string[]) =>
+      Math.min(
+        1,
+        ...result.excess
+          .filter((e) => axes.includes(e.axis))
+          .map((e) => (FIT_MARGIN * radarAmount(e.axis, e.limit)) / radarAmount(e.axis, e.value))
+      );
+    config.density = withDensity(config, ratioOf(['NOTES', 'PEAK', 'CHORD'])).density;
+    const scratch = ratioOf(['SCRATCH']);
+    if (config.mode === 'scratch' || config.mode === 'mix') {
+      // 皿の系統は、皿の量を割合ではなくレベルから決めている
+      if (scratch < 1) config.scratchEase = Number(Math.max(0.3, (config.scratchEase ?? 1) * scratch).toFixed(2));
+    }
+    config.scratchRate = Number((config.scratchRate * scratch).toFixed(2));
+    config.cnRate = Number((config.cnRate * ratioOf(['CHARGE'])).toFixed(2));
+    result = check(config);
+    if (result.missing.length > 0) return first;
+  }
+  return result.excess.length === 0 ? result : first;
 }
 
 /** Seed だけを変える。狙いが外れたら設定から決め直す。 */
@@ -200,10 +254,13 @@ export function reseedForTraits(
   wantSlope = false
 ): TraitGenerationResult {
   const next = { ...config, seed };
-  const missing = missingTraits(analyzeGenerated(generateChart(next)), targets, wantSlope);
-  return missing.length === 0
-    ? { config: next, missing }
-    : configForTraits(next, config.level, targets, wantSlope);
+  const check = (c: GeneratorConfig) => checkTraits(c, targets, wantSlope);
+  const result = check(next);
+  if (result.missing.length > 0) return configForTraits(next, config.level, targets, wantSlope);
+  // 利用者が自分で濃くした設定は直さない。Seed の偶然で超えたときだけ直す
+  return result.excess.length > 0 && check(config).excess.length === 0
+    ? fitToLimits(result, check)
+    : result;
 }
 
 function withDensity(config: GeneratorConfig, factor: number): GeneratorConfig {

@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`生成結果の固定 (generator 1.15.0) > 12系統 × 代表レベル × 縦連制御 1`] = `
+exports[`生成結果の固定 (generator 1.16.0) > 12系統 × 代表レベル × 縦連制御 1`] = `
 {
   "axis/Lv1/standard": "6f0378d1cc97a127",
   "axis/Lv1/strict": "6f0378d1cc97a127",
@@ -149,7 +149,7 @@ exports[`生成結果の固定 (generator 1.15.0) > 12系統 × 代表レベル 
 }
 `;
 
-exports[`生成結果の固定 (generator 1.15.0) > 17プリセットと8種ドリル 1`] = `
+exports[`生成結果の固定 (generator 1.16.0) > 17プリセットと8種ドリル 1`] = `
 {
   "all-mix": "1a2cdb028592e37f",
   "axis-trill": "2d186d4cb3b6ee78",
@@ -179,7 +179,7 @@ exports[`生成結果の固定 (generator 1.15.0) > 17プリセットと8種ド�
 }
 `;
 
-exports[`生成結果の固定 (generator 1.15.0) > 配置10種（無限モードの追記込み） 1`] = `
+exports[`生成結果の固定 (generator 1.16.0) > 配置10種（無限モードの追記込み） 1`] = `
 {
   "all-scratch": "edeaece551a799c7",
   "alt-mirror": "6f698b0e564a95f0",
