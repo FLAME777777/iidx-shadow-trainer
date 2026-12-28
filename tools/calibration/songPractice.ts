@@ -3,11 +3,13 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { readBmsChart } from '../../src/engine/bms/bmsChart';
-import { LOAD_LABELS, analyzeSong } from '../../src/engine/song/analyzeSong';
+import { LOADS, LOAD_LABELS, analyzeSong, loadsIn } from '../../src/engine/song/analyzeSong';
 import { LOCAL_FILE, makeBlueprint, profileOf } from '../../src/engine/song/blueprint';
 import type { Profile } from '../../src/engine/song/blueprint';
 import { featureDistance } from '../../src/engine/song/songPractice';
-import { STRENGTHS } from '../../src/engine/song/drill';
+import type { Load } from '../../src/engine/song/analyzeSong';
+import { makeDrill, targetsOf } from '../../src/engine/song/drill';
+import { STRENGTHS } from '../../src/engine/song/scale';
 import { practiceFor } from '../../src/engine/song/songPractice';
 
 const args = process.argv.slice(2);
@@ -17,6 +19,7 @@ const files = args.filter((a) => !a.startsWith('--')).flatMap((p) =>
   statSync(p).isDirectory() ? readdirSync(p, { recursive: true, encoding: 'utf8' }).filter((f) => /\.(bms|bme|bml)$/i.test(f)).map((f) => join(p, f)) : [p]);
 const pct = (n: number, of: number) => `${Math.round((100 * n) / of)}%`;
 const mean = (v: readonly number[]) => v.reduce((s, x) => s + x, 0) / Math.max(1, v.length);
+const scaled: { main: Load; rows: { strength: string; main: number; rest: number }[] }[] = [];
 const songs: { name: string; hard: Profile[]; made: Profile[][] }[] = [];
 const all: { strength: string; passed: boolean; tries: number; kept: number; difficulty: number; f1: number[]; self: number[]; corr: number[]; cself: number[]; move: number[]; run: number[]; missed: string[] }[] = [];
 
@@ -41,6 +44,17 @@ for (const file of files) {
     console.log(`  休憩: ${analysis.rests.map((r) => `${r.fromBar}〜${r.toBar}(${pct(r.level, 1)})`).join(' ')}`);
     console.log(`  谷: ${analysis.valleys.map((v) => `${v.fromBar}〜${v.toBar}(${pct(v.level, 1)}${{ kept: '残', rested: '外', split: '分' }[v.outcome]})`).join(' ')}`);
   }
+  for (let s = 1; s <= seeds; s++) {
+    const main = blueprint.overall.mainLoad;
+    const rows = STRENGTHS.map((strength) => {
+      const drill = makeDrill(blueprint, strength, s * 7919);
+      const of = drill.parts.map((p) => ({ loads: loadsIn(drill.data, p.fromBeat, p.toBeat), beatMs: 60 / targetsOf(blueprint, strength)[p.hard].tempo.bpm }));
+      const total = (l: Load) => mean(of.map((x) => x.loads[l] * x.beatMs));
+      return { strength: strength as string, main: total(main), rest: LOADS.filter((l) => l !== main).reduce((a, l) => a + total(l), 0) };
+    });
+    const same = rows[1];
+    scaled.push({ main, rows: rows.map((r) => ({ strength: r.strength, main: r.main / Math.max(0.01, same.main), rest: r.rest / Math.max(0.01, same.rest) })) });
+  }
   for (const strength of STRENGTHS) {
     const made = Array.from({ length: seeds }, (_, s) => practiceFor(blueprint, strength, args.includes('--verify') ? (s + 1) * 104729 + 17 : (s + 1) * 7919, { data, analysis }));
     if (strength === 'same') for (const p of made) own.made.push(p.reports.map((r, i) => (void r, profileOf(p.drill.data, p.drill.parts[i].fromBeat, p.drill.parts[i].toBeat))));
@@ -57,6 +71,10 @@ for (const file of files) {
     }
   }
 }
+// 主役を守れているか: 「同じくらい」を1とした、主役の負荷と、それ以外の負荷（1拍あたり。BPM の違いは除く）
+const byMain = new Map<Load, { strength: string; main: number; rest: number }[]>();
+for (const s of scaled) byMain.set(s.main, [...(byMain.get(s.main) ?? []), ...s.rows]);
+for (const [main, rows] of byMain) console.log(`主役 ${LOAD_LABELS[main]}（${rows.length / 3}本）: ${(['gentle', 'hard'] as const).map((k) => { const of = rows.filter((r) => r.strength === k); return `${k} 主役 ×${mean(of.map((r) => r.main)).toFixed(2)} ほか ×${mean(of.map((r) => r.rest)).toFixed(2)}`; }).join(' ／ ')}`);
 for (const strength of STRENGTHS) {
   const of = all.filter((a) => a.strength === strength);
   const flat = (key: 'f1' | 'self' | 'corr' | 'cself' | 'move' | 'run') => of.flatMap((a) => a[key]).sort((a, b) => a - b);

@@ -4,7 +4,8 @@ import { generateChart } from '../generator';
 import { cleanSource } from '../runArchive';
 import { analyzeSong } from '../song/analyzeSong';
 import { LOCAL_FILE, makeBlueprint, profileOf } from '../song/blueprint';
-import { DRILL_SECONDS, STRENGTHS, makeDrill } from '../song/drill';
+import { DRILL_SECONDS, makeDrill } from '../song/drill';
+import { STRENGTHS, focusProfile, scaleProfile } from '../song/scale';
 import { DEFAULT_LIMITS, checkSimilarity, compareRegions, onsetF1, sharedRun } from '../song/similarity';
 import { practiceChart, practiceFor } from '../song/songPractice';
 import { stepsOf } from '../song/steps';
@@ -168,5 +169,46 @@ describe('刻みに乗らない拍', () => {
     const made = profileOf(drill.data, drill.parts[0].fromBeat, drill.parts[0].toBeat);
     expect(Math.abs(made.micro.rate - target.micro.rate)).toBeLessThan(0.1);
     expect(Math.abs(made.sizes[0] - target.sizes[0])).toBeLessThan(0.1);
+  });
+});
+
+describe('難しさの3段階と重点練習', () => {
+  const base = { ...blueprint.hard[0], bars: 4, flow: [1, 1, 1, 1] };
+  const loaded: typeof base = {
+    ...base, jackMax: 4, units: { jack: 0.2, axis: 0.2 }, tempo: { bpm: 150, ratios: [0.5, 1], trend: 'mixed', stops: 0 },
+    scratch: { perBeat: [{ count: 0, share: 0.7 }, { count: 1, share: 0.3 }], withKeys: 0.5, minMs: 400 }, micro: { rate: 0.2, gapsMs: [10, 20, 30] },
+  };
+  const scaled = (main: Parameters<typeof scaleProfile>[1], s: 'gentle' | 'hard') => scaleProfile(loaded, main, s);
+
+  it('主役の要素は守り、脇と速さだけを動かす', () => {
+    expect(scaled('density', 'gentle').tempo.bpm).toBeCloseTo(138);
+    expect(scaled('density', 'hard')).toMatchObject({ bars: 5 });
+    expect(scaled('chord', 'gentle').sizes).toEqual(loaded.sizes);
+    expect(scaled('scratch', 'gentle').scratch.perBeat).toEqual(loaded.scratch.perBeat);
+    expect(scaled('jack', 'gentle').units).toEqual(loaded.units);
+    expect(scaled('delay', 'hard').micro).toMatchObject({ rate: 0.26, gapsMs: [10, 20, 30] });
+    for (const s of ['gentle', 'hard'] as const) expect(scaled('sofran', s).tempo).toEqual(loaded.tempo);
+  });
+  it('ソフランの控えめは、速さが変わる直前に空きを作る', () => {
+    const calm = makeDrill({ ...blueprint, overall: { ...blueprint.overall, mainLoad: 'sofran' }, hard: [loaded] }, 'gentle', 4);
+    const [part] = calm.parts;
+    const changes = calm.data.timeline.filter((x) => x.beat > part.fromBeat && x.beat < part.toBeat);
+    expect(changes.length).toBeGreaterThan(0);
+    for (const c of changes) expect(calm.data.notes.some((n) => n.l !== 0 && n.t >= c.beat - 0.4 && n.t < c.beat - 0.01)).toBe(false);
+  });
+  it('加速し続ける曲は、加速し続けるドリルになる', () => {
+    const drill = makeDrill({ ...blueprint, hard: [{ ...loaded, tempo: { bpm: 100, ratios: [1.2, 1.4, 1.6, 2], trend: 'up', stops: 0 } }] }, 'same', 4);
+    const [part] = drill.parts;
+    const bpms = drill.data.timeline.filter((x) => x.beat >= part.fromBeat && x.beat < part.toBeat).map((x) => x.bpm);
+    expect(bpms).toEqual([...bpms].sort((a, b) => a - b));
+    expect(bpms.length).toBeGreaterThan(3);
+  });
+  it('重点練習は、その曲にある苦手だけを濃くし、速さを抑える', () => {
+    const steady = { ...loaded, tempo: { ...loaded.tempo, ratios: [] } };
+    const focused = focusProfile(steady, ['delay', 'cn']);
+    expect(focused.micro.rate).toBeCloseTo(0.26);
+    expect(focused.cn).toEqual(steady.cn);
+    expect(focused.tempo.bpm).toBeLessThan(steady.tempo.bpm);
+    expect(focusProfile({ ...steady, micro: { rate: 0, gapsMs: [] } }, ['delay'])).toMatchObject({ micro: { rate: 0 }, tempo: { bpm: 150 } });
   });
 });
