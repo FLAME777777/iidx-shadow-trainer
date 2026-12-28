@@ -1,3 +1,4 @@
+import { isBmsCn } from './cnBms';
 import { levelBandIndex } from './levels';
 import type { ChartNote, GeneratorConfig } from './types';
 
@@ -51,10 +52,12 @@ function removalOrder(keys: ChartNote[]): ChartNote[] {
 
 export function capDensity(
   notes: readonly ChartNote[],
-  config: Pick<GeneratorConfig, 'mode' | 'level'>
+  config: Pick<GeneratorConfig, 'mode' | 'level' | 'cnRange'>
 ): ChartNote[] {
   if (notes.length === 0) return [];
   const sorted = [...notes].sort((a, b) => a.timeMs - b.timeMs || a.l - b.l);
+  // BMS には、IIDX の実譜面から取った上限を当てはめない
+  if (isBmsCn(config)) return sorted;
   const row = LIMIT_ROW[Math.max(0, levelBandIndex(config.mode, config.level))];
   const removed = new Set<ChartNote>();
   const first = sorted[0].timeMs;

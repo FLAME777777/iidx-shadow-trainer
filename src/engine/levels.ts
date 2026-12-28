@@ -1,4 +1,5 @@
-import type { ChartMode, DifficultyLevel, ReliefLevel } from './types';
+import { bmsCnBandLabel, isBmsCn } from './cnBms';
+import type { ChartMode, DifficultyLevel, GeneratorConfig, ReliefLevel } from './types';
 
 /**
  * Lv.1〜16 の練習強度。レベルは全傾向で共通だが、刻む範囲（IIDX のどこからどこまでか）は傾向ごとに違う。
@@ -112,3 +113,14 @@ export const levelBandIndex = (mode: ChartMode, level: DifficultyLevel): number 
 
 export const levelBandLabel = (mode: ChartMode, level: DifficultyLevel): string =>
   BAND_LABELS[levelBandIndex(mode, level) - LOWEST_BAND];
+
+/** 設定に合わせた帯の名前。CN の BMS 範囲では LN難易度表の段になる */
+export const configBandLabel = (
+  config: Pick<GeneratorConfig, 'mode' | 'level' | 'cnRange'>,
+  level = config.level
+): string => (isBmsCn(config) ? bmsCnBandLabel(level) : levelBandLabel(config.mode, level));
+
+/** 同じ Lv. でも範囲が違うと強さが違うので、BMS 範囲は名前で区別する */
+export const configLevelLabel = (
+  config: Pick<GeneratorConfig, 'mode' | 'level' | 'cnRange'>
+): string => `${isBmsCn(config) ? 'BMS ' : ''}Lv.${config.level}`;

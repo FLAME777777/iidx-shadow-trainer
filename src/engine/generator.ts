@@ -4,6 +4,7 @@ import { atLevel, contrastAt, getLevelMeta, modeDensity } from './levels';
 import type { LevelSpan } from './levels';
 import { SLOPE_GAP_MS } from './chartTraits';
 import { createRng } from './prng';
+import { BMS_CN_UNIFORM, bmsCnBpm, bmsCnDensity, bmsCnLoadAt, bmsCnMaxHolds, isBmsCn } from './cnBms';
 import { RELAY_GAP_BEATS, cnLengths, cnLoadAt, cnTapStep, startsCnAt } from './cnDesign';
 import { applyLongNotes } from './longNotes';
 import { overlayRensara } from './rensaraOverlay';
@@ -219,21 +220,24 @@ export function applyLevelScaling(
   if (preset && preset.id in STAIRS_GAP) ({ stairsDivision, bpm } = stairsPace(preset.id, level));
   else if (preset) bpm = pace?.bpm ?? Math.round(atLevel(preset.bpm, level));
 
+  const isBms = isBmsCn(merged);
+  if (isBms && preset) bpm = bmsCnBpm(level);
+
   const isSoflan = merged.mode === 'soflan';
   return {
     ...merged,
     level,
     bpm,
-    density: Number((pace?.density ?? modeDensity(merged.mode, level)).toFixed(1)),
+    density: Number((isBms ? bmsCnDensity(level) : (pace?.density ?? modeDensity(merged.mode, level))).toFixed(1)),
     chordAvgCount: meta.chordCount,
     // 縦連は、レベルが上がっても同じ鍵盤の間隔を縮めない
-    sranGuardMs: merged.mode === 'sran' ? 95 : meta.sranGuardMs,
+    sranGuardMs: merged.mode === 'sran' ? 95 : isBms ? getLevelMeta(16).sranGuardMs : meta.sranGuardMs,
     reliefLevel: meta.relief,
-    cnMaxHolds: meta.cnMaxHolds,
+    cnMaxHolds: isBms ? 3 : meta.cnMaxHolds,
     stairsDivision,
     zureRate:
       preset && merged.mode === 'zure' ? Number(atLevel(ZURE_RATE, level).toFixed(2)) : merged.zureRate,
-    cnStyle: preset && merged.mode === 'cn' && level <= 3 ? 'hold-and-tap' : merged.cnStyle,
+    cnStyle: preset && merged.mode === 'cn' && level <= 3 && !isBms ? 'hold-and-tap' : merged.cnStyle,
     soflanMinBpm: isSoflan ? Math.round(100 * meta.bpmScale) : merged.soflanMinBpm,
     soflanMaxBpm: isSoflan ? Math.round((bpm * atLevel(SOFLAN_FAST, level)) / 5) * 5 : merged.soflanMaxBpm,
   };
@@ -1350,6 +1354,42 @@ function generateChunkMeasures(
             if (tryPlaceKeyNote(between, lane, config.sranGuardMs, false)) placed++;
           }
         }
+      }
+    } else if (isBmsCn(config)) {
+      // CN どうしを休みなく編み込む。1打ごとに CN にするかを決め、押さえている本数だけを上限で抑える
+      const load = bmsCnLoadAt(config.level, config.cnStyle, measureIdx, config.cnLength);
+      const maxHolds = bmsCnMaxHolds(config.level, config.cnMaxHolds);
+      const stepMs = 15_000 / bpm;
+      const guardMs = Math.min(config.sranGuardMs, stepMs * 0.9);
+      for (let s = 0; s < 16; s++) {
+        const beat = measureStartBeat + s * 0.25;
+        const timeMs = beatToTimeMs(bpmTimeline, beat);
+        const held = getActiveCnLanes(timeMs + 1);
+        const stepIsCn = rng() < load.share;
+        const isUniform = rng() < BMS_CN_UNIFORM;
+        // 押さえている間のふつうのノーツを抑えたぶん、ほかの打鍵を厚くして、全体の量を保つ
+        const ease = held.length > 0 ? 1 : 1 + (1 - load.share) * (1 - load.holdTaps);
+        const thin = held.length > 0 && isUniform && !stepIsCn ? load.holdTaps : 1.15;
+        const accent = s % 2 === 0 ? 2 - load.offbeat : load.offbeat;
+        const expected = ((density * load.wave * stepMs) / 1000) * accent * ease * thin;
+        const count = Math.floor(expected) + (rng() < expected % 1 ? 1 : 0);
+        const open = keys.filter((k) => !held.includes(k) && canPlaceLane(k, timeMs, guardMs));
+        const chosen = new Set<number>();
+        for (const lane of [
+          ...orderKeys(open.filter((k) => !prevLanes.has(k))),
+          ...orderKeys(open.filter((k) => prevLanes.has(k))),
+        ]) {
+          if (chosen.size >= count) break;
+          if (held.length < maxHolds && (isUniform ? stepIsCn : rng() < load.share)) {
+            const steps = Math.max(1, Math.min(16, Math.round((-Math.log(1 - rng()) * load.lengthMs) / stepMs)));
+            // 2刻み以上なら、次の始点より少しだけ早く離せるようにする
+            if (!tryPlaceExplicitCn(beat, lane, steps * 0.25 - (steps > 1 ? RELAY_GAP_BEATS : 0), guardMs)) continue;
+            held.push(lane);
+          } else if (!tryPlaceKeyNote(beat, lane, guardMs, false)) continue;
+          chosen.add(lane);
+        }
+        if (s % 4 === 0) tryPlaceScratch(beat);
+        prevLanes = chosen;
       }
     } else if (mode === 'cn') {
       // 混合では、CN の番が来た小節だけを数える。ほかの系統の小節が休みになるので、CN はどの小節でも始める

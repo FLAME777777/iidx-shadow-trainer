@@ -1,3 +1,4 @@
+import { isBmsCn } from './cnBms';
 import { cnKeysWhileSpinning, spinEvery } from './cnDesign';
 import { createRng } from './prng';
 import type { ChartMode, ChartNote, GeneratorConfig } from './types';
@@ -54,7 +55,8 @@ export function applyLongNotes(
       : note;
 
   let next = notes.map((n) => (n.type === 1 ? toHell(n) : { ...n }));
-  if (config.bss === 'off' && config.mss === 'off') return next;
+  // 皿の長押しは IIDX の範囲だけ。BMS 範囲に入れると、編み込んだ CN が崩れる
+  if (isBmsCn(config) || (config.bss === 'off' && config.mss === 'off')) return next;
   // 両方出すときは、置く場所ごとに交互にする。どちらかだけが続いて、一度も出ないことを避ける
   const firstMss = config.seed % 2;
 

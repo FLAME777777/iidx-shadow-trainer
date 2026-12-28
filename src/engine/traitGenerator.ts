@@ -1,3 +1,4 @@
+import { isBmsCn } from './cnBms';
 import { SLOPE_GAP_MS, TRAIT_LABELS, analyzeChart, radarAmount, speedPointsFromBpm } from './chartTraits';
 import type { ChartTraits, TraitTag } from './chartTraits';
 import { applyLevelScaling, generateChart, isEndurance } from './generator';
@@ -206,7 +207,7 @@ function checkTraits(
   return {
     config,
     missing: missingTraits(traits, targets, wantSlope),
-    excess: radarExcess(traits.radar, targets, config.level),
+    excess: isBmsCn(config) ? [] : radarExcess(traits.radar, targets, config.level),
   };
 }
 
