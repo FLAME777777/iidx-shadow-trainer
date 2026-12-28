@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { askAbility } from '../engine/ability/client';
-import { difficultyLabel } from '../engine/ability/difficulty';
+import { RULERS } from '../engine/ability/domains';
 import type { PracticeStage, WeakPoint } from '../engine/ability/practice';
-import { BMS_AXIS_LABELS } from '../engine/bms/bmsRadar';
 import type { BmsRadarAxis } from '../engine/bms/bmsRadar';
 import type { CountermeasureLaunchSpec } from '../engine/types';
+import { DomainContext } from '../useAbility';
 import { useLibraryStatus } from '../useBmsLibrary';
 
 const STAGES: { id: PracticeStage; label: string }[] = [
@@ -14,6 +14,7 @@ const STAGES: { id: PracticeStage; label: string }[] = [
 
 /** 苦手な傾向ごとに、生成した練習譜面と、練習後にもう一度挑む譜面を並べる */
 export function WeakPractice({ points, onLaunchSpec }: { points: readonly WeakPoint[]; onLaunchSpec: (spec: CountermeasureLaunchSpec) => void }) {
+  const domain = useContext(DomainContext);
   const { revision } = useLibraryStatus();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -22,8 +23,8 @@ export function WeakPractice({ points, onLaunchSpec }: { points: readonly WeakPo
     setBusy(true);
     setError(null);
     try {
-      const practice = await askAbility('practice', { axis, stage }, revision);
-      if (practice.missed) setNote(`${BMS_AXIS_LABELS[axis]}の濃い譜面を作れませんでした。もう一度押すと、別の譜面で試します。`);
+      const practice = await askAbility('practice', { axis, stage }, revision, domain);
+      if (practice.missed) setNote(`${RULERS[domain].axisLabels[axis]}の濃い譜面を作れませんでした。もう一度押すと、別の譜面で試します。`);
       else onLaunchSpec(practice.spec);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -43,7 +44,7 @@ export function WeakPractice({ points, onLaunchSpec }: { points: readonly WeakPo
       {points.map((p) => (
         <section key={p.axis} className="weak-card">
           <div className="bms-tools">
-            <strong>{BMS_AXIS_LABELS[p.axis]}</strong>
+            <strong>{RULERS[domain].axisLabels[p.axis]}</strong>
             <span className="panel-sub">−{Math.abs(p.steps).toFixed(1)}段</span>
             {STAGES.map((s) => (
               <button key={s.id} className="btn btn-sm btn-primary" disabled={busy} onClick={() => void start(p.axis, s.id)}>
@@ -55,7 +56,7 @@ export function WeakPractice({ points, onLaunchSpec }: { points: readonly WeakPo
             <ul className="weak-retry">
               {p.retry.map(({ chart, lamp, chance }) => (
                 <li key={chart.key}>
-                  <span className="bms-level">{chart.features.levelLabel ?? `≒${difficultyLabel(chart.features.difficulty)}`}</span> {chart.title}
+                  <span className="bms-level">{chart.features.levelLabel ?? `≒${RULERS[domain].label(chart.features.difficulty)}`}</span> {chart.title}
                   <span className="panel-sub"> {chart.best} → {lamp} の見込み {Math.round(chance * 100)}%</span>
                 </li>
               ))}

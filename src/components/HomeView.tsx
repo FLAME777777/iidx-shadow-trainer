@@ -272,7 +272,7 @@ export function HomeView({
             <div className="hub-badge">NEW</div>
             <h2>9. リコメンド</h2>
             <p>
-              beatoraja・LR2 のプレイ記録から今の地力と得意・不得意を推定し、ランプを更新できそうな BMS 譜面を選びます。
+              beatoraja・LR2 のプレイ記録や IIDX のスコアデータ（CSV）から、今の地力と得意・不得意を推定し、ランプを更新できそうな譜面を選びます。
             </p>
             <div className="hub-cta">リコメンドを開く →</div>
           </div>

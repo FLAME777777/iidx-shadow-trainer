@@ -1,7 +1,5 @@
-import { analyzeBms, BMS_AXIS_LABELS } from '../bms/bmsRadar';
 import type { BmsRadarAxis } from '../bms/bmsRadar';
 import type { TargetLamp } from '../bms/bmsPlay';
-import { speedPointsFromBpm } from '../chartTraits';
 import type { TraitTag } from '../chartTraits';
 import { generateChart } from '../generator';
 import { randomSeed } from '../prng';
@@ -10,7 +8,7 @@ import { configForTraits } from '../traitGenerator';
 import type { CountermeasureLaunchSpec, DifficultyLevel, GeneratorConfig } from '../types';
 import { openLamps } from './candidates';
 import type { Candidate, Profile } from './candidates';
-import { chartFeatures, difficultyLabel, levelSteps } from './difficulty';
+import { RULERS } from './domains';
 import { CONFIDENT, TARGET_RANGE } from './folders';
 import { clearProbability, traitConfidence } from './model';
 
@@ -44,8 +42,10 @@ export interface Practice {
 const LAMPS_TO_AIM: readonly TargetLamp[] = ['EASY', 'CLEAR', 'HARD'];
 
 /** 練習で狙うのにふつうのランプのうち、いちばん確かに分かっているもので測る */
-function surestLamp({ ability }: Profile): TargetLamp {
-  return LAMPS_TO_AIM.reduce((a, b) => (ability.lamps[b].overall.sd < ability.lamps[a].overall.sd ? b : a));
+function surestLamp({ ability, domain }: Profile): TargetLamp {
+  // ☆12 までしかない IIDX では、HARD の地力が譜面の範囲を超えて、測れなくなることがある
+  const lamps: readonly TargetLamp[] = domain === 'iidx' ? [...LAMPS_TO_AIM, 'EX-HARD'] : LAMPS_TO_AIM;
+  return lamps.reduce((a, b) => (ability.lamps[b].overall.sd < ability.lamps[a].overall.sd ? b : a));
 }
 
 /**
@@ -56,10 +56,12 @@ export function makePractice(profile: Profile, axis: BmsRadarAxis, stage: Practi
   const tag = AXIS_TAGS[axis];
   const lamp = surestLamp(profile);
   const base: GeneratorConfig = { ...DEFAULT_GENERATOR_CONFIG, measures: MEASURES, seed, ...AXIS_BASE[axis] };
+  if (profile.domain === 'iidx') delete base.cnRange;
+  const ruler = RULERS[profile.domain];
   const attempt = (level: number): Practice & { difficulty: number } => {
     const { config, missing } = configForTraits(base, level as DifficultyLevel, [tag]);
     const chart = generateChart(config);
-    const features = chartFeatures(null, analyzeBms(chart.notes, speedPointsFromBpm(chart.bpmTimeline)).radar);
+    const features = ruler.measure(chart);
     return {
       stage, lamp, level: level as DifficultyLevel, missed: missing.length > 0,
       chance: clearProbability(profile.ability, lamp, features),
@@ -81,10 +83,10 @@ export function makePractice(profile: Profile, axis: BmsRadarAxis, stage: Practi
   else high = 7;
   while (low <= high) consider(attempt(Math.floor((low + high) / 2)));
 
-  const label = BMS_AXIS_LABELS[axis];
+  const label = ruler.axisLabels[axis];
   const { difficulty, ...practice } = best;
   practice.spec.title = `${label}の練習・${STAGE_LABELS[stage]}（Lv.${best.level}）`;
-  practice.spec.reason = `${label}を狙って生成。あなたが ${lamp} を取れる見込みは ${Math.round(best.chance * 100)}%（${difficultyLabel(difficulty)} 相当）です。${best.level === 16 && best.chance > goal + 0.1 ? 'これが、いちばん難しいレベルです。' : ''}`;
+  practice.spec.reason = `${label}を狙って生成。あなたが ${lamp} を取れる見込みは ${Math.round(best.chance * 100)}%（${ruler.label(difficulty)} 相当）です。${best.level === 16 && best.chance > goal + 0.1 ? 'これが、いちばん難しいレベルです。' : ''}`;
   return practice;
 }
 
@@ -108,7 +110,7 @@ export function weakPoints(profile: Profile): WeakPoint[] {
     .sort((a, b) => a.value - b.value)
     .map(({ axis, value }) => ({
       axis,
-      steps: levelSteps(value, ability.lamps[surestLamp(profile)].overall.value),
+      steps: RULERS[profile.domain].steps(value, ability.lamps[surestLamp(profile)].overall.value),
       // その傾向が濃く、前に挑んだことがあり、あと少しで更新できる譜面
       retry: candidates
         .filter((c) => c.owned && c.playCount > 0 && (c.features.traits?.[axis] ?? 0) >= 1)

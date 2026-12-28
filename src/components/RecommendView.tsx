@@ -1,18 +1,20 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import type { ReactNode } from 'react';
-import { difficultyLabel } from '../engine/ability/difficulty';
+import { RULERS } from '../engine/ability/domains';
+import type { Domain } from '../engine/ability/domains';
 import { SLOT_LABELS, SURPRISE_LABELS, describeTrait } from '../engine/ability/folders';
-import type { FolderItem, SurpriseItem, SurpriseKind } from '../engine/ability/folders';
+import type { FolderItem, FolderOptions, SurpriseItem, SurpriseKind } from '../engine/ability/folders';
 import { BMS_OPTION_LABELS } from '../engine/bms/bmsPlay';
-import { BMS_AXIS_LABELS, BMS_RADAR_AXES } from '../engine/bms/bmsRadar';
 import type { BmsRadarAxis } from '../engine/bms/bmsRadar';
+import { storageKey } from '../engine/identity';
 import { randomSeed } from '../engine/prng';
 import type { CountermeasureLaunchSpec } from '../engine/types';
-import { useAbility } from '../useAbility';
+import { DomainContext, useAbility } from '../useAbility';
 import { useLibraryStatus } from '../useBmsLibrary';
 import { AbilityPanel } from './AbilityPanel';
 import { BmsFolderButton } from './BmsFolderButton';
 import { BmsPlayImport } from './BmsPlayImport';
+import { IidxImport } from './IidxImport';
 import { WeakPractice } from './WeakPractice';
 
 const FOLDERS = [
@@ -28,15 +30,16 @@ const percent = (p: number): string => `${Math.round(p * 100)}%`;
 
 function ItemRow({ item, extra }: { item: FolderItem; extra?: ReactNode }) {
   const { chart } = item;
+  const domain = useContext(DomainContext);
   return (
     <li className="folder-row">
-      <span className="bms-level">{chart.features.levelLabel ?? `≒${difficultyLabel(chart.features.difficulty)}`}</span>
+      <span className="bms-level">{chart.features.levelLabel ?? `≒${RULERS[domain].label(chart.features.difficulty)}`}</span>
       <div className="folder-main">
         <span>
           <strong>{chart.title}</strong> <span className="panel-sub">{chart.artist}</span>
         </span>
         <span className="folder-why">{item.why}</span>
-        {item.traits.length > 0 && <span className="folder-why">{item.traits.map((t) => describeTrait(t, chart)).join(' ／ ')}</span>}
+        {item.traits.length > 0 && <span className="folder-why">{item.traits.map((t) => describeTrait(t, chart, domain)).join(' ／ ')}</span>}
         {extra}
       </div>
       <div className="folder-chance">
@@ -68,6 +71,7 @@ const SURPRISE_NOTES: Record<SurpriseKind, string> = {
 };
 
 function SurpriseList({ groups }: { groups: Record<SurpriseKind, SurpriseItem[]> }) {
+  const isBms = useContext(DomainContext) === 'bms';
   return (Object.keys(SURPRISE_LABELS) as SurpriseKind[]).map((kind) => (
     <section key={kind}>
       <h3 className="folder-heading">{SURPRISE_LABELS[kind]}（{groups[kind].length}）</h3>
@@ -79,7 +83,7 @@ function SurpriseList({ groups }: { groups: Record<SurpriseKind, SurpriseItem[]>
             item={i}
             extra={
               <span className="panel-sub">
-                総合だけ {percent(i.overallChance)} ／ 傾向込み {percent(i.chance)} ／ 最後のオプション {i.option ? BMS_OPTION_LABELS[i.option] : '不明'} ／ 最小BP {i.bp ?? '不明'}
+                総合だけ {percent(i.overallChance)} ／ 傾向込み {percent(i.chance)} {isBms && ` ／ 最後のオプション ${i.option ? BMS_OPTION_LABELS[i.option] : '不明'}`} ／ 最小BP {i.bp ?? '不明'}
               </span>
             }
           />
@@ -97,8 +101,8 @@ function Answered<T>({ answer, children }: { answer: { data: T | null; busy: boo
 
 const EMPTY = '条件に合う譜面がありません。';
 
-function PlainFolder({ query, includeMissing }: { query: 'fifty' | 'recover'; includeMissing: boolean }) {
-  return <Answered answer={useAbility(query, { includeMissing })}>{(items) => <Items items={items} empty={EMPTY} />}</Answered>;
+function PlainFolder({ query, pool }: { query: 'fifty' | 'recover'; pool: FolderOptions }) {
+  return <Answered answer={useAbility(query, pool)}>{(items) => <Items items={items} empty={EMPTY} />}</Answered>;
 }
 
 function SurpriseFolder() {
@@ -117,18 +121,19 @@ function AbilityFolder({ onLaunchSpec }: { onLaunchSpec: OnLaunchSpec }) {
   );
 }
 
-function TraitFolder({ includeMissing }: { includeMissing: boolean }) {
-  const [axis, setAxis] = useState<BmsRadarAxis>('jack');
+function TraitFolder({ pool }: { pool: FolderOptions }) {
+  const { axes, axisLabels } = RULERS[useContext(DomainContext)];
+  const [axis, setAxis] = useState<BmsRadarAxis>(axes.includes('jack') ? 'jack' : 'SCRATCH');
   const [seed, setSeed] = useState(randomSeed);
   const [skipRecent, setSkipRecent] = useState(true);
   const [preferUnplayed, setPreferUnplayed] = useState(false);
-  const answer = useAbility('trait', { axis, seed, skipRecent, preferUnplayed, includeMissing });
+  const answer = useAbility('trait', { axis, seed, skipRecent, preferUnplayed, ...pool });
   return (
     <>
       <div className="bms-levels" role="group" aria-label="傾向">
-        {BMS_RADAR_AXES.map((a) => (
+        {axes.map((a) => (
           <button key={a} className={`pill ${a === axis ? 'active' : ''}`} aria-pressed={a === axis} onClick={() => setAxis(a)}>
-            {BMS_AXIS_LABELS[a]}
+            {axisLabels[a]}
           </button>
         ))}
       </div>
@@ -146,9 +151,44 @@ function TraitFolder({ includeMissing }: { includeMissing: boolean }) {
   );
 }
 
+const DOMAIN_KEY = storageKey('recommend-domain');
+const DOMAINS: { id: Domain; label: string }[] = [{ id: 'bms', label: 'BMS' }, { id: 'iidx', label: 'IIDX（スコアデータ）' }];
+
+/** BMS と IIDX は、記録も難しさのものさしも別々に扱う */
 export function RecommendView({ onLaunchSpec }: { onLaunchSpec: OnLaunchSpec }) {
+  const [domain, setDomain] = useState<Domain>(() => (localStorage.getItem(DOMAIN_KEY) === 'iidx' ? 'iidx' : 'bms'));
+  return (
+    <DomainContext value={domain}>
+      <div className="mode-pills" role="group" aria-label="どちらの記録で見るか">
+        {DOMAINS.map((d) => (
+          <button
+            key={d.id}
+            className={`pill ${d.id === domain ? 'active' : ''}`}
+            aria-pressed={d.id === domain}
+            onClick={() => {
+              setDomain(d.id);
+              try {
+                localStorage.setItem(DOMAIN_KEY, d.id);
+              } catch {
+                // 保存できなくても、開いている間は使える
+              }
+            }}
+          >
+            {d.label}
+          </button>
+        ))}
+      </div>
+      <Recommend key={domain} domain={domain} onLaunchSpec={onLaunchSpec} />
+    </DomainContext>
+  );
+}
+
+function Recommend({ domain, onLaunchSpec }: { domain: Domain; onLaunchSpec: OnLaunchSpec }) {
+  const isBms = domain === 'bms';
   const [folder, setFolder] = useState<FolderId>('fifty');
   const [includeMissing, setIncludeMissing] = useState(false);
+  const [minLevel, setMinLevel] = useState<number | null>(null);
+  const pool: FolderOptions = isBms ? { includeMissing } : minLevel === null ? {} : { minLevel };
   const status = useLibraryStatus();
   const { data: counts } = useAbility('summary', null);
 
@@ -158,24 +198,24 @@ export function RecommendView({ onLaunchSpec }: { onLaunchSpec: OnLaunchSpec }) 
         <span>リコメンド</span>
         {counts && (
           <span className="panel-sub">
-            候補 {counts.charts} 譜面（手元 {counts.owned}・解析済み {counts.analyzed}）／遊んだ {counts.played} 譜面
+            候補 {counts.charts} 譜面（{isBms ? `手元 ${counts.owned}・解析済み` : 'レーダー値あり'} {counts.analyzed}）／遊んだ {counts.played} 譜面
           </span>
         )}
       </div>
-      {counts && counts.played === 0 && (
+      {isBms && counts && counts.played === 0 && (
         <p className="hint-text">プレイ記録を取り込むと、あなたの地力に合わせて選びます。今は、記録がないときの見込みで並べています。</p>
       )}
-      {counts && counts.analyzed === 0 && (
+      {isBms && counts && counts.analyzed === 0 && (
         <p className="hint-text">BMS フォルダを解析すると、得意・不得意も使って選びます。今は、難易度表のレベルだけで選んでいます。</p>
       )}
-      <div className="bms-tools">
+      {isBms ? <BmsPlayImport /> : <IidxImport analyzed={counts?.analyzed ?? 0} />}
+      {isBms && <div className="bms-tools">
         <BmsFolderButton />
         <label className="panel-sub">
           <input type="checkbox" checked={includeMissing} onChange={(e) => setIncludeMissing(e.target.checked)} /> 手元にない譜面も出す
         </label>
         {status.progress && <span className="panel-sub" role="status">処理中… {status.progress.done} / {status.progress.total}</span>}
-      </div>
-      <BmsPlayImport />
+      </div>}
       <div className="mode-pills" role="group" aria-label="フォルダ">
         {FOLDERS.map((f) => (
           <button key={f.id} className={`pill ${f.id === folder ? 'active' : ''}`} aria-pressed={f.id === folder} onClick={() => setFolder(f.id)}>
@@ -184,10 +224,19 @@ export function RecommendView({ onLaunchSpec }: { onLaunchSpec: OnLaunchSpec }) 
         ))}
       </div>
       <p className="panel-sub">{FOLDERS.find((f) => f.id === folder)!.note}</p>
+      {!isBms && (folder === 'fifty' || folder === 'recover' || folder === 'trait') && (
+        <label className="panel-sub">
+          対象のレベル{' '}
+          <select value={minLevel ?? ''} onChange={(e) => setMinLevel(e.target.value === '' ? null : Number(e.target.value))}>
+            <option value="">自動{counts && `（☆${counts.minLevel} 以上）`}</option>
+            {Array.from({ length: 12 }, (_, i) => 12 - i).map((l) => <option key={l} value={l}>☆{l} 以上</option>)}
+          </select>
+        </label>
+      )}
       {folder === 'surprise' && <SurpriseFolder />}
       {folder === 'ability' && <AbilityFolder onLaunchSpec={onLaunchSpec} />}
-      {folder === 'trait' && <TraitFolder includeMissing={includeMissing} />}
-      {(folder === 'fifty' || folder === 'recover') && <PlainFolder key={folder} query={folder} includeMissing={includeMissing} />}
+      {folder === 'trait' && <TraitFolder pool={pool} />}
+      {(folder === 'fifty' || folder === 'recover') && <PlainFolder key={folder} query={folder} pool={pool} />}
     </div>
   );
 }

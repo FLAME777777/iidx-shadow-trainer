@@ -1,6 +1,6 @@
 # 能力の推定
 
-「今遊んだら、このランプを取れるか」を確率で出す。実装は `src/engine/ability/`、設定値は `settings.ts`。
+「今遊んだら、このランプを取れるか」を確率で出す。実装は `src/engine/ability/`、設定値は `settings.ts`。IIDX のスコアデータにも同じ仕組みを使う（違う所は `docs/iidx-ability.md`）。
 
 ## 分けて持つもの
 

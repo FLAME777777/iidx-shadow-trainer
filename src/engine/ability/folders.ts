@@ -1,12 +1,14 @@
 import { TARGET_LAMPS } from '../bms/bmsPlay';
 import type { BmsOption, TargetLamp } from '../bms/bmsPlay';
-import { BMS_AXIS_LABELS, BMS_RADAR_AXES } from '../bms/bmsRadar';
+import { BMS_RADAR_AXES } from '../bms/bmsRadar';
 import type { BmsRadarAxis } from '../bms/bmsRadar';
 import { createRng } from '../prng';
 import { openLamps } from './candidates';
 import type { Candidate, Profile } from './candidates';
-import { levelSteps } from './difficulty';
+import { RULERS } from './domains';
+import type { Domain } from './domains';
 import { clearProbability, traitConfidence, traitContributions } from './model';
+import { reachOf } from './reach';
 
 const DAY = 86_400_000;
 
@@ -50,10 +52,24 @@ export interface FolderItem {
 export interface FolderOptions {
   /** 手元にない譜面も出す */
   includeMissing?: boolean;
+  /** IIDX で、これより低い公式レベルを出さない。省くと、届いている水準から決める */
+  minLevel?: number;
 }
 
-const pool = (profile: Profile, { includeMissing = false }: FolderOptions): Candidate[] =>
-  includeMissing ? profile.candidates : profile.candidates.filter((c) => c.owned);
+/** 自動のときの下限。届いている水準の、2つ下のレベル。易しい譜面のフルコンボばかりを勧めないため */
+const LEVELS_BELOW = 2;
+export function autoMinLevel({ ability, observations }: Pick<Profile, 'ability' | 'observations'>): number {
+  const { CLEAR, HARD, 'EX-HARD': exHard } = reachOf(observations, ability.settings);
+  const edge = Math.max(1, ...[CLEAR, HARD, exHard].flatMap((r) => (r ? [r.edge] : [])));
+  return Math.max(1, Math.min(12, Math.floor(edge)) - LEVELS_BELOW);
+}
+
+function pool(profile: Profile, { includeMissing = false, minLevel }: FolderOptions): Candidate[] {
+  const owned = includeMissing ? profile.candidates : profile.candidates.filter((c) => c.owned);
+  if (profile.domain !== 'iidx') return owned;
+  const min = minLevel ?? autoMinLevel(profile);
+  return owned.filter((c) => c.features.difficulty >= min);
+}
 
 /** 効き方の大きい順 */
 function reasons(profile: Profile, chart: Candidate, lamp: TargetLamp): TraitReason[] {
@@ -74,10 +90,10 @@ function daily(profile: Profile, key: string): number {
 const signed = (v: number): string => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`;
 
 /** 「皿が多く、得意（+0.8段）」のように、譜面の特徴と本人の得意・不得意をつなげて書く */
-export function describeTrait({ axis, effect }: TraitReason, chart: Candidate): string {
+export function describeTrait({ axis, effect }: TraitReason, chart: Candidate, domain: Domain): string {
   const rich = (chart.features.traits?.[axis] ?? 0) > 0;
-  const steps = signed(levelSteps(effect, chart.features.difficulty));
-  const label = BMS_AXIS_LABELS[axis];
+  const steps = signed(RULERS[domain].steps(effect, chart.features.difficulty));
+  const label = RULERS[domain].axisLabels[axis];
   if (rich) return `${label}が濃く、${effect > 0 ? '得意' : '苦手'}（${steps}段）`;
   return effect > 0 ? `苦手な${label}が薄い（${steps}段）` : `得意な${label}が薄い（${steps}段）`;
 }
@@ -147,7 +163,7 @@ export function recommendFifty(profile: Profile, options: FolderOptions = {}): F
   // 条件の狭い枠から先に埋める
   picker.take(shuffled(make('unmeasured', (it) => {
     const axis = unmeasuredAxis(it);
-    return axis ? `${BMS_AXIS_LABELS[axis]}の記録がまだ少ない。得意か苦手かを測れる` : null;
+    return axis ? `${RULERS[profile.domain].axisLabels[axis]}の記録がまだ少ない。得意か苦手かを測れる` : null;
   })), SLOT_COUNTS.unmeasured);
   picker.take(make('weakness', (it) => (notable(it, -1) ? '苦手な傾向だが、届く難しさ' : null)).sort((a, b) => total(a) - total(b)), SLOT_COUNTS.weakness);
   picker.take(make('strength', (it) => (notable(it, 1) ? '得意な傾向が活きる' : null)).sort((a, b) => total(b) - total(a)), SLOT_COUNTS.strength);
@@ -258,7 +274,7 @@ export function traitFolder(profile: Profile, axis: BmsRadarAxis, options: Trait
     const depth = chart.features.traits?.[axis] ?? 0;
     if (depth < 1 || (skipRecent && chart.lastPlayedAt !== null && profile.now - chart.lastPlayedAt < RECENT_DAYS * DAY)) return [];
     const lamp = nextTarget(chart);
-    return lamp ? [{ order: rng(), it: item(profile, chart, lamp, `${BMS_AXIS_LABELS[axis]}が、同じ難しさの譜面より濃い（${signed(depth)}）`) }] : [];
+    return lamp ? [{ order: rng(), it: item(profile, chart, lamp, `${RULERS[profile.domain].axisLabels[axis]}が、同じ難しさの譜面より濃い（${signed(depth)}）`) }] : [];
   });
   items.sort((a, b) => (preferUnplayed ? Number(a.it.chart.playCount > 0) - Number(b.it.chart.playCount > 0) : 0) || a.order - b.order);
   const picker = new Picker();

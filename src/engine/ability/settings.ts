@@ -16,6 +16,8 @@ export interface AbilitySettings {
   impliedWeight: number;
   /** ゲージが分からない記録で、そのランプを狙っていたとみなす割合 */
   attemptShare: number;
+  /** そうして狙っていたとみなした失敗の効き目 */
+  guessedWeight: number;
   /** 狙ったか分からないが、BP の多さから取れなかったと言えるランプの効き目。0 なら使わない */
   bpWeight: number;
   /** 難易度1あたりの、達成しやすさの変わり方（ロジットの傾き）と、その確かさ */
@@ -46,6 +48,7 @@ export const DEFAULT_ABILITY_SETTINGS: AbilitySettings = {
   undatedWeight: 0.3,
   impliedWeight: 0.5,
   attemptShare: 0.1,
+  guessedWeight: 1,
   bpWeight: 0.5,
   slope: 1,
   slopeSd: 0.3,
@@ -59,3 +62,6 @@ export const DEFAULT_ABILITY_SETTINGS: AbilitySettings = {
   dropAbandoned: true,
   chartSd: 0.7,
 };
+
+/** IIDX の CSV 用。変えた所と理由は docs/iidx-ability.md */
+export const IIDX_ABILITY_SETTINGS: AbilitySettings = { ...DEFAULT_ABILITY_SETTINGS, guessedWeight: 0.5 };

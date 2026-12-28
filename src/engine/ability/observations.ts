@@ -20,10 +20,13 @@ export interface Observation {
   traits: BmsRadarValues | null;
 }
 
+/** held … このプレイより前から持っていたランプ。分かっていれば、このとき取ったとは数えない */
+export type DatedPlay = BmsPlay & { held?: BmsPlay['lamp'] };
+
 export interface PlayedChart {
   key: string;
   features: ChartFeatures;
-  plays: readonly BmsPlay[];
+  plays: readonly DatedPlay[];
   /** 記録にノーツ数がないときに使う */
   noteCount?: number;
 }
@@ -125,16 +128,19 @@ export function toObservations(charts: readonly PlayedChart[], settings: Ability
       for (const lamp of TARGET_LAMPS) {
         const target = lampRank(lamp);
         const cleared = rank >= target;
+        if (cleared && play.held !== undefined && lampRank(play.held) >= target) continue;
         const tried = lamp === goal || (!cleared && (play.gauge === null || lamp === 'FULL COMBO') && attempted(lamp, features.difficulty, playedAt));
         const rate = bpRate(play, chart);
         const inferred = !cleared && !tried && settings.bpWeight > 0 && rate !== null && rate > limits[lamp];
         if (!cleared && !tried && !inferred) continue;
+        // 狙ったと言い切れない失敗は弱める。BP が多すぎるものは、狙っていても取れなかったと言える
+        const guess = tried && lamp !== goal ? Math.max(settings.guessedWeight, rate !== null && rate > limits[lamp] ? settings.bpWeight : 0) : 1;
         out.push({
           chart: key,
           lamp,
           cleared,
           playedAt,
-          strength: inferred ? settings.bpWeight : cleared && rank > target ? settings.impliedWeight : 1,
+          strength: inferred ? settings.bpWeight : cleared && rank > target ? settings.impliedWeight : guess,
           inferred,
           difficulty: features.difficulty,
           difficultySd: features.difficultySd,

@@ -1,4 +1,5 @@
 import type { AbilityReply, AbilityRequest } from './abilityWorker';
+import type { Domain } from './domains';
 import type { QueryName, QueryOptions, QueryResult } from './queries';
 
 let worker: Worker | null = null;
@@ -21,10 +22,10 @@ function start(): Worker {
   return w;
 }
 
-export function askAbility<K extends QueryName>(query: K, options: QueryOptions<K>, revision: number): Promise<QueryResult<K>> {
+export function askAbility<K extends QueryName>(query: K, options: QueryOptions<K>, revision: number, domain: Domain = 'bms'): Promise<QueryResult<K>> {
   worker ??= start();
   // 日が変わったら、記録の古さが変わるので推定し直す
-  const request: AbilityRequest = { id: ++serial, revision: `${revision}|${new Date().toDateString()}`, now: Date.now(), query, options };
+  const request: AbilityRequest = { id: ++serial, revision: `${revision}|${new Date().toDateString()}`, domain, now: Date.now(), query, options };
   return new Promise<QueryResult<K>>((resolve, reject) => {
     waiting.set(request.id, { resolve, reject });
     worker!.postMessage(request);
