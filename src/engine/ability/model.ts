@@ -263,14 +263,30 @@ export interface PredictOptions {
   chart?: string;
 }
 
+/**
+ * 必ずこのランプより難しい、と言える相手。NORMAL は EASY より、EX-HARD は HARD より減りやすいだけの同じ型のゲージ。
+ * HARD と EASY・NORMAL は型が違い、どちらが易しいかは人と譜面によるので、入れない。
+ */
+const EASIER: Partial<Record<TargetLamp, TargetLamp>> = { CLEAR: 'EASY', 'EX-HARD': 'HARD', 'FULL COMBO': 'EX-HARD' };
+
 /** 今遊んだら、そのランプ以上を取れる見込み */
-export function clearProbability(ability: Ability, lamp: TargetLamp, features: Target, { useTraits = true, chart }: PredictOptions = {}): number {
+export function clearProbability(ability: Ability, lamp: TargetLamp, features: Target, options: PredictOptions = {}): number {
+  const { useTraits = true, chart } = options;
   const offset = chart === undefined ? 0 : (ability.chartOffsets.get(chart) ?? 0);
-  return sigmoid(logit(ability.lamps[lamp], features, useTraits, offset));
+  const p = sigmoid(logit(ability.lamps[lamp], features, useTraits, offset));
+  const easier = EASIER[lamp];
+  // 記録の少ない帯では、ランプごとの推定が入れ替わることがある
+  return easier ? Math.min(p, clearProbability(ability, easier, features, options)) : p;
 }
 
 /** 傾向ごとの、見込みへの効き方（difficulty の単位）。推薦の理由に使う */
 export function traitContributions(ability: Ability, lamp: TargetLamp, traits: BmsRadarValues): Record<BmsRadarAxis, number> {
   const a = ability.lamps[lamp];
   return Object.fromEntries(AXES.map((axis) => [axis, a.traits[axis].value * traits[axis]])) as Record<BmsRadarAxis, number>;
+}
+
+/** 傾向の推定の確かさ。0 は記録なし、1 に近いほど確か */
+export function traitConfidence({ common, settings }: Ability, axis: BmsRadarAxis): number {
+  const ratio = (common.traits[axis].sd * common.slope) / (settings.slope * settings.traitSd);
+  return Math.min(1, Math.max(0, 1 - ratio ** 2));
 }

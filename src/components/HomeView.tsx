@@ -21,9 +21,10 @@ import { AnalyticsView } from './AnalyticsView';
 import { BmsSelectView } from './BmsSelectView';
 import { TraitTagList } from './ChartTraits';
 import { NoteColorPanel } from './NoteColorPanel';
+import { RecommendView } from './RecommendView';
 import { NoteDesignPanel } from './NoteDesignPanel';
 
-export type HomeTab = 'hub' | 'bms' | 'analytics' | 'saved' | 'config';
+export type HomeTab = 'hub' | 'bms' | 'recommend' | 'analytics' | 'saved' | 'config';
 
 interface HomeViewProps {
   initialTab: HomeTab;
@@ -129,6 +130,12 @@ export function HomeView({
             BMS 選曲
           </button>
           <button
+            className={`pill ${tab === 'recommend' ? 'active' : ''}`}
+            onClick={() => setTab('recommend')}
+          >
+            リコメンド
+          </button>
+          <button
             className={`pill ${tab === 'analytics' ? 'active' : ''}`}
             onClick={() => setTab('analytics')}
           >
@@ -204,10 +211,20 @@ export function HomeView({
             </p>
             <div className="hub-cta">BMS 選曲を開く →</div>
           </div>
+
+          <div className="hub-card" onClick={() => setTab('recommend')}>
+            <div className="hub-badge">NEW</div>
+            <h2>7. リコメンド</h2>
+            <p>
+              beatoraja・LR2 のプレイ記録から今の地力と得意・不得意を推定し、ランプを更新できそうな BMS 譜面を選びます。
+            </p>
+            <div className="hub-cta">リコメンドを開く →</div>
+          </div>
         </div>
       )}
 
       {tab === 'bms' && <BmsSelectView />}
+      {tab === 'recommend' && <RecommendView />}
 
       {tab === 'analytics' && (
         <AnalyticsView

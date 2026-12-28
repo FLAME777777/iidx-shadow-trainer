@@ -2016,3 +2016,52 @@
 .bms-record dd {
   margin: 0;
 }
+
+.folder-list {
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+}
+
+.folder-heading {
+  margin: 14px 0 4px;
+  font-size: 15px;
+}
+
+.folder-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 8px 4px;
+  border-bottom: 1px solid #1e293b;
+}
+
+.folder-row .bms-level {
+  min-width: 62px;
+}
+
+.folder-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.folder-why {
+  color: #cbd5e1;
+  font-size: 13px;
+}
+
+.folder-chance {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.folder-chance strong {
+  color: #7dd3fc;
+  font-size: 18px;
+}

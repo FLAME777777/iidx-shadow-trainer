@@ -3,11 +3,11 @@ import { clearPlays } from '../engine/bms/playStore';
 import { useLibraryStatus } from '../useBmsLibrary';
 
 /** beatoraja・LR2 のプレイ記録を取り込む。ファイルは端末の中だけで読む */
-export function BmsPlayImport({ playCount }: { playCount: number }) {
+export function BmsPlayImport({ playCount }: { playCount?: number }) {
   const status = useLibraryStatus();
   return (
     <details className="bms-tables">
-      <summary>プレイ記録の取り込み（{playCount}）</summary>
+      <summary>プレイ記録の取り込み{playCount !== undefined && `（${playCount}）`}</summary>
       <p className="panel-sub">
         beatoraja は player フォルダの scoredatalog.db・scorelog.db・score.db と、songdata.db を選びます。LR2 は LR2files/Database/Score の .db を選びます。
         まとめて選べます。ファイルは端末の外に送りません。何度取り込んでも、同じ記録は増えません。
@@ -26,7 +26,7 @@ export function BmsPlayImport({ playCount }: { playCount: number }) {
             }}
           />
         </label>
-        {playCount > 0 && (
+        {(playCount ?? 0) > 0 && (
           <button
             className="btn btn-sm btn-danger"
             onClick={() => {
