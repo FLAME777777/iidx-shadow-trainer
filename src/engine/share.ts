@@ -133,6 +133,10 @@ export const DEFAULT_PLAY_SETTINGS: PlaySettings = {
   keySoundPreset: 'light-click',
   scratchSoundPreset: 'deep-perc',
   handclapVolume: 0.75,
+  bmsSoundEnabled: true,
+  bmsKeyMode: 'press',
+  bmsBgmVolume: 0.5,
+  bmsKeyVolume: 0.5,
   audioOffsetMs: 0,
   judgeOffsetMs: 0,
   autoLatencyCompensation: true,
@@ -515,6 +519,10 @@ export function loadPlaySettings(): PlaySettings {
       keySoundPreset: safeKeyPreset,
       scratchSoundPreset: safeScratchPreset,
       handclapVolume: Number(clampNum(obj.handclapVolume, 0, 1, d.handclapVolume).toFixed(2)),
+      bmsSoundEnabled: obj.bmsSoundEnabled !== false,
+      bmsKeyMode: obj.bmsKeyMode === 'auto' ? 'auto' : 'press',
+      bmsBgmVolume: Number(clampNum(obj.bmsBgmVolume, 0, 1, d.bmsBgmVolume).toFixed(2)),
+      bmsKeyVolume: Number(clampNum(obj.bmsKeyVolume, 0, 1, d.bmsKeyVolume).toFixed(2)),
       audioOffsetMs: Math.round(clampNum(obj.audioOffsetMs, -100, 100, d.audioOffsetMs)),
       judgeOffsetMs: Math.round(
         clampNum(obj.judgeOffsetMs, JUDGE_OFFSET_MIN, JUDGE_OFFSET_MAX, d.judgeOffsetMs)

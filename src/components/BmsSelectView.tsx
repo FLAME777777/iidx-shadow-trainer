@@ -237,7 +237,7 @@ export function BmsSelectView({ onPlay, runs, onOpenRun }: BmsSelectViewProps) {
     <div className="panel">
       <div className="panel-header">
         <span>BMS 選曲</span>
-        <span className="panel-sub">選んだ譜面を、そのまま練習できます（曲は鳴らず、手拍子の音で流れます）</span>
+        <span className="panel-sub">選んだ譜面を、そのまま練習できます（音のファイルがあれば、曲とキー音が鳴ります）</span>
       </div>
       <div className="bms-tools">
         <label className="btn btn-primary">

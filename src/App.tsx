@@ -20,7 +20,9 @@ import { BestLane } from './components/BestLane';
 import { OpponentLane } from './components/OpponentLane';
 import { RandomTrainer } from './components/RandomTrainer';
 import { ReplayView } from './components/ReplayView';
+import { BmsSoundSettings } from './components/BmsSoundSettings';
 import { ResultView } from './components/ResultView';
+import { useBmsSound } from './useBmsSound';
 import type { ResultTab } from './components/ResultView';
 import { SavedRunResult } from './components/SavedRunResult';
 import { ScorePace } from './components/ScorePace';
@@ -547,6 +549,14 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [isPlaying, view, setDailyPractice, setContinuousPlaySec]);
 
+  const bmsSoundStatus = useLiveStore(() => '');
+  const bmsSoundPendingRef = useRef(false);
+  useEffect(() => {
+    // リプレイの音と、曲の余韻が重ならないようにする
+    if (replayBundle && !audioRef.current?.isPlaying()) audioRef.current?.pause();
+  }, [replayBundle]);
+  useBmsSound(audioRef, bmsChart?.source?.md5, settings, bmsSoundStatus, bmsSoundPendingRef);
+
   useEffect(() => {
     session.setGaugeType(settings.gaugeType, audioRef.current?.getCurrentTimeMs() ?? 0);
     setLiveJudge(session.judge.getSnapshot());
@@ -913,7 +923,10 @@ export default function App() {
     // 対戦は途中から再開できないので、止めたら棄権にする
     retireMatch();
     const engine = audioRef.current;
-    if (!engine?.isPlaying()) return;
+    if (!engine?.isPlaying()) {
+      engine?.pause(); // 曲の余韻だけが残っていることがある
+      return;
+    }
     session.pause(engine.pause());
     setIsPlaying(false);
   };
@@ -929,7 +942,7 @@ export default function App() {
       // 譜面を変えた後の最初の1回だけ、生成と描画の後始末が済むのを待つ
       setIsPreparing(true);
       cancelStartRef.current = whenSteady(
-        () => pendingChangesRef.current === 0,
+        () => pendingChangesRef.current === 0 && !bmsSoundPendingRef.current,
         () => {
           cancelWaitingStart();
           startPlayback();
@@ -1345,6 +1358,7 @@ export default function App() {
                 },
                 settingsRef.current.judgeEnabled
               );
+              if (kind === 'press') engine.pressKeySound(lane, toJudgeMs(getAudibleChartMs(perfTimeMs)));
             }
           },
         });
@@ -1398,7 +1412,7 @@ export default function App() {
               setLiveJudge(session.judge.getSnapshot());
               actionsRef.current.openResultModal(outcome);
             }
-            engine.reset();
+            engine.finish();
             setIsPlaying(false);
           }
 
@@ -1524,6 +1538,7 @@ export default function App() {
           { lane, kind, source: 'keyboard', chartMs: toJudgeMs(getAudibleChartMs(perfMs)), perfMs, quantMs: 0 },
           settingsRef.current.judgeEnabled
         );
+        if (kind === 'press') audioRef.current?.pressKeySound(lane, toJudgeMs(getAudibleChartMs(perfMs)));
       },
       toggleSudden: () => actionsRef.current.updateWhiteCover({ suddenEnabled: !settingsRef.current.suddenEnabled }, true),
       toggleFhs: () => actionsRef.current.toggleFhsMode(),
@@ -2358,7 +2373,8 @@ export default function App() {
                 <span>
                   <strong>{bmsChart.source.title}</strong> <span className="panel-sub">{bmsChart.source.artist}</span>
                 </span>
-                <span className="panel-sub">曲と演奏音は鳴らず、手拍子と皿の音で流れます。</span>
+                <Live store={bmsSoundStatus}>{(text) => <span className="panel-sub" role="status">{text}</span>}</Live>
+                <BmsSoundSettings settings={settings} onChange={(patch) => setSettings((s) => ({ ...s, ...patch }))} />
                 <div className="inline-row">
                   {PLACEMENT_OPTIONS.map((o) => (
                     <button
@@ -3944,6 +3960,9 @@ export default function App() {
                       )}
                     </div>
                   </div>
+
+                  <h3 className="analysis-sub">BMS の音</h3>
+                  <BmsSoundSettings settings={settings} onChange={(patch) => setSettings((s) => ({ ...s, ...patch }))} />
 
                   {audioError && <div className="error-text">{audioError}</div>}
 

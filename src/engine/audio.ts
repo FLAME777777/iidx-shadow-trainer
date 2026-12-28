@@ -1,4 +1,6 @@
 import { beatToTimeMs, timeMsToBeatAndBpm } from './generator';
+import { BmsMixer } from './bms/bmsMixer';
+import type { BmsSound, BmsSoundOptions, MixerClock } from './bms/bmsMixer';
 import { MAX_AUDIO_FILE_BYTES, RATE_MAX, RATE_MIN } from './limits';
 import type { BpmSegment, ChartNote, KeySoundPreset, ScratchSoundPreset } from './types';
 
@@ -35,6 +37,11 @@ export class HandclapEngine {
   private volume = 0.75;
   private offsetMs = 0;
 
+  /** BMS の音。あるときは、手拍子の代わりに鳴らす */
+  private bmsSound: BmsSound | null = null;
+  private bmsOptions: BmsSoundOptions = { keyMode: 'press', bgmVolume: 0.5, keyVolume: 0.5 };
+  private mixer: BmsMixer | null = null;
+
   // 拍ガイド音（メトロノーム）
   private metronomeEnabled = false;
   private metronomeQuarterVolume = 0.7;
@@ -42,6 +49,10 @@ export class HandclapEngine {
   private metronomeOffbeatVolume = 0.0;
 
   public ensureAudioContext(): AudioContext {
+    if (this.ctx?.state === 'closed') {
+      this.ctx = null;
+      this.capture = null;
+    }
     if (!this.ctx) {
       this.ctx = new AudioContext();
       this.keyPresets.set('light-click', this.buildLightClick(this.ctx));
@@ -65,7 +76,10 @@ export class HandclapEngine {
 
   /** 鳴らす音を、録画用にも流す */
   public captureAudio(): MediaStream {
-    this.capture ??= this.ensureAudioContext().createMediaStreamDestination();
+    if (!this.capture) {
+      this.capture = this.ensureAudioContext().createMediaStreamDestination();
+      this.mixer?.connect(this.capture);
+    }
     return this.capture.stream;
   }
 
@@ -309,6 +323,44 @@ export class HandclapEngine {
     }
   }
 
+  /** 鳴らす BMS の音を決める。再生中に読み込みが終わったときは、その場から加わる */
+  public setBmsSound(sound: BmsSound | null): void {
+    if (this.bmsSound === sound) return;
+    this.bmsSound = sound;
+    if (!this.playing) return;
+    const now = Math.max(this.targetStartMs, this.getCurrentTimeMs());
+    this.cancelScheduledNodes();
+    this.buildMixer(now);
+    this.rewindIndexTo(now);
+    this.rewindGuideTo(now);
+  }
+
+  public setBmsOptions(options: BmsSoundOptions): void {
+    const modeChanged = options.keyMode !== this.bmsOptions.keyMode;
+    this.bmsOptions = options;
+    this.mixer?.setOptions(options);
+    if (modeChanged && this.playing) this.mixer?.rewind(Math.max(this.targetStartMs, this.getCurrentTimeMs()), this.mixerClock());
+  }
+
+  /** 鍵盤を叩いた瞬間に呼ぶ。判定には関わらない */
+  public pressKeySound(lane: number, chartMs: number): void {
+    if (this.playing) this.mixer?.press(lane, chartMs, this.playbackRate);
+  }
+
+  private mixerClock(): MixerClock {
+    return {
+      rate: this.playbackRate,
+      secAt: (chartMs) => this.anchorCtxTime + (chartMs + this.offsetMs - this.anchorChartTimeMs) / 1000 / this.playbackRate,
+    };
+  }
+
+  private buildMixer(fromMs: number): void {
+    this.mixer?.dispose();
+    this.mixer = this.bmsSound && new BmsMixer(this.ensureAudioContext(), this.bmsSound, this.notes, this.bmsOptions);
+    if (this.capture) this.mixer?.connect(this.capture);
+    this.mixer?.rewind(fromMs, this.mixerClock());
+  }
+
   public setChartTiming(bpmTimeline: BpmSegment[]): void {
     this.bpmTimeline = bpmTimeline;
   }
@@ -327,6 +379,7 @@ export class HandclapEngine {
       this.lastScratchTriggerSec = -1;
       this.rewindIndexTo(Math.max(this.targetStartMs, nowChartMs));
       this.rewindGuideTo(Math.max(this.targetStartMs, nowChartMs));
+      this.mixer?.rewind(Math.max(this.targetStartMs, nowChartMs), this.mixerClock());
       this.scheduleAhead();
     } else {
       this.playbackRate = safeRate;
@@ -360,12 +413,16 @@ export class HandclapEngine {
 
     this.rewindIndexTo(this.targetStartMs);
     this.rewindGuideTo(this.targetStartMs);
+    this.buildMixer(this.targetStartMs);
     this.scheduleAhead();
     this.timerId = window.setInterval(() => this.scheduleAhead(), 20);
   }
 
   public pause(): number {
-    if (!this.playing) return this.pausedTimeMs;
+    if (!this.playing) {
+      this.mixer?.stopAll();
+      return this.pausedTimeMs;
+    }
     const raw = this.getCurrentTimeMs();
     this.pausedTimeMs = raw < this.targetStartMs ? this.targetStartMs : Math.max(0, raw);
     this.playing = false;
@@ -373,6 +430,15 @@ export class HandclapEngine {
     this.lastScratchTriggerSec = -1;
     this.stopSchedulerAndNodes();
     return this.pausedTimeMs;
+  }
+
+  /** 譜面の終わり。曲の余韻だけを残して止める */
+  public finish(): void {
+    const tail = this.mixer;
+    tail?.playTail(this.mixerClock());
+    this.mixer = null;
+    this.reset();
+    this.mixer = tail;
   }
 
   public reset(): void {
@@ -454,6 +520,7 @@ export class HandclapEngine {
       this.timerId = null;
     }
     this.cancelScheduledNodes();
+    this.mixer?.stopAll();
   }
 
   private scheduleBuffer(buf: AudioBuffer, targetSec: number, gainValue: number): void {
@@ -477,8 +544,10 @@ export class HandclapEngine {
     const lookaheadSec = 0.1;
     const horizonTimeSec = this.ctx.currentTime + lookaheadSec;
 
+    this.mixer?.schedule(horizonTimeSec, this.mixerClock());
+
     // 1. ノーツ音・皿音の先読み予約
-    while (this.nextIndex < this.notes.length) {
+    while (!this.mixer && this.nextIndex < this.notes.length) {
       const note = this.notes[this.nextIndex];
       const deltaChartSec = (note.timeMs + this.offsetMs - this.anchorChartTimeMs) / 1000;
       const targetSec = this.anchorCtxTime + deltaChartSec / this.playbackRate;

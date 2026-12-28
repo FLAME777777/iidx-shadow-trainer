@@ -371,6 +371,12 @@ export interface PlaySettings {
   keySoundPreset: KeySoundPreset;
   scratchSoundPreset: ScratchSoundPreset;
   handclapVolume: number;
+  /** BMS の曲とキー音を鳴らす */
+  bmsSoundEnabled: boolean;
+  /** press は叩いた瞬間、auto は譜面どおり */
+  bmsKeyMode: 'press' | 'auto';
+  bmsBgmVolume: number;
+  bmsKeyVolume: number;
   audioOffsetMs: number;
   judgeOffsetMs: number;
   autoLatencyCompensation: boolean;
