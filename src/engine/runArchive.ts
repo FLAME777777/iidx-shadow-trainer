@@ -7,6 +7,7 @@ import { loadRunBundle, loadRuns, putLegacyRun, saveRun } from './runStore';
 import { RUN_SCHEMA_VERSION } from './runTypes';
 import type { InputColumns, RunBundle, RunRecord, StoredChart } from './runTypes';
 import { sanitizeGeneratorConfig } from './share';
+import type { ChartSource } from './types';
 
 // 書き出し形式は JSON Lines（1行目が見出し、以降は1プレイ1行）。件数が増えても1行ずつ処理できる。
 const FORMAT = `${STORAGE_NAMESPACE}/runs`;
@@ -67,6 +68,16 @@ function parseColumns(raw: unknown): InputColumns {
   return cols;
 }
 
+const HASH = /^[0-9a-f]{32}$/;
+/** 見せる文字の長さの上限 */
+const TEXT_LIMIT = 200;
+
+export function cleanSource(raw: unknown): ChartSource {
+  if (!isObject(raw) || raw.kind !== 'bms' || typeof raw.md5 !== 'string' || !HASH.test(raw.md5)) throw new Error('譜面の出どころを読めません。');
+  const text = (v: unknown): string => (typeof v === 'string' ? v.slice(0, TEXT_LIMIT) : '');
+  return { kind: 'bms', md5: raw.md5, title: text(raw.title), artist: text(raw.artist), level: text(raw.level) };
+}
+
 /** 外部ファイル由来の1行を検証して読む。壊れている・改変されている場合は例外。 */
 export function parseBundle(raw: unknown): RunBundle {
   if (!isObject(raw) || !isObject(raw.record) || !isObject(raw.chart)) {
@@ -99,7 +110,7 @@ export function parseBundle(raw: unknown): RunBundle {
     throw new Error('記録の時刻が範囲外です。');
   }
   const bundle: RunBundle = {
-    record: { ...record, config: sanitizeGeneratorConfig(record.config), entry },
+    record: { ...record, config: sanitizeGeneratorConfig(record.config), entry, ...(record.source === undefined ? {} : { source: cleanSource(record.source) }) },
     chart,
     inputs: parseColumns(raw.inputs),
   };

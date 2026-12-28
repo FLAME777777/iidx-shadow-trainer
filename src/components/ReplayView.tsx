@@ -27,7 +27,7 @@ const clock = (ms: number): string => `${Math.floor(ms / 60_000)}:${String(Math.
 /** 保存した打鍵を、譜面と一緒に流し直す。表示は今の設定、判定はプレイしたときのもの */
 export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkins, onClose }: ReplayViewProps) {
   const { record } = bundle;
-  const chart = useMemo(() => chartFromNotes({ config: record.config, ...bundle.chart }), [bundle, record.config]);
+  const chart = useMemo(() => chartFromNotes({ config: record.config, source: record.source, ...bundle.chart }), [bundle, record]);
   const [player] = useState(() => new ReplayPlayer(bundle));
   const [engine] = useState(() => new HandclapEngine());
   const startMs = record.start.kind === 'start' ? 0 : record.start.chartMs;
@@ -154,6 +154,7 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
             <h2 className="panel-title">リプレイ</h2>
             <button className="btn btn-sm" onClick={onClose}>閉じる</button>
           </div>
+          {record.source && <strong>{record.source.title}</strong>}
           <p className="panel-sub">{new Date(record.startedAt).toLocaleString('ja-JP')} のプレイ</p>
           <Live store={judgeStore}>{(j) => (
             <dl className="replay-facts">

@@ -227,6 +227,7 @@ export class PlaySession {
       },
       chartHash,
       config: structuredClone(chart.config),
+      ...(chart.source ? { source: chart.source } : {}),
       placement: this.placement,
       placementSeed: this.placementSeed,
       start: { kind: run.startKind, chartMs: run.startMs },
@@ -250,6 +251,7 @@ export class PlaySession {
         leadInBeats: chart.leadInBeats,
         bpmTimeline: chart.bpmTimeline.map((s) => ({ ...s })),
         notes: chart.notes.slice(),
+        ...(chart.barLines ? { barLines: chart.barLines } : {}),
       },
       inputs: this.log.toColumns(),
     });

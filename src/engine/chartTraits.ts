@@ -199,7 +199,7 @@ interface Step {
 }
 
 export function speedPointsFromBpm(timeline: readonly BpmSegment[]): SpeedPoint[] {
-  return timeline.map((s) => ({ timeMs: s.timeMs, speed: s.bpm }));
+  return timeline.map((s, i) => ({ timeMs: s.timeMs, speed: s.bpm, ...(s.stop ? { stopMs: timeline[i + 1].timeMs - s.timeMs } : {}) }));
 }
 
 /**

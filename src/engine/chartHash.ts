@@ -19,7 +19,7 @@ export type HashableChart = Pick<ChartData, 'leadInBeats' | 'bpmTimeline' | 'not
 /** 実際に流れる譜面（ノーツ・BPM 推移）だけから求める照合用ハッシュ。生成設定には依存しない。 */
 export function computeChartHash(chart: HashableChart): string {
   const parts: string[] = [`L${chart.leadInBeats}`];
-  for (const s of chart.bpmTimeline) parts.push(`B${s.beat},${s.bpm},${s.timeMs}`);
+  for (const s of chart.bpmTimeline) parts.push(`B${s.beat},${s.bpm},${s.timeMs}${s.stop ? ',S' : ''}`);
   for (const n of chart.notes) {
     // HCN・MSS のない譜面では、これまでと同じ値になる
     const extra = `${n.hell ? ',H' : ''}${n.mss === undefined ? '' : `,M${n.mss}`}`;

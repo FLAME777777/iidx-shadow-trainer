@@ -166,7 +166,11 @@ export async function putLegacyRun(run: Extract<StoredRun, { kind: 'legacy' }>):
 
 /** 最初から最後まで通したプレイ。鍵盤を減らした譜面は、元の譜面と比べられないので除く */
 const isComplete = (r: RunRecord): boolean =>
-  r.schemaVersion <= RUN_SCHEMA_VERSION && r.outcome === 'full' && !isReduced(r.config);
+  r.schemaVersion <= RUN_SCHEMA_VERSION && r.outcome === 'full' && !r.source && !isReduced(r.config);
+
+/** 通しで遊んだ BMS。生成した譜面の分析には混ぜない */
+export const bmsRuns = (runs: readonly StoredRun[]): RunRecord[] =>
+  runs.filter((r): r is RunRecord => r.kind === 'run' && r.schemaVersion <= RUN_SCHEMA_VERSION && r.outcome === 'full' && r.source !== undefined);
 
 /** 分析と履歴一覧の対象になる成績（通しプレイと旧履歴のみ）。後から足した項目は、残っている記録から補う */
 export function toPlayHistory(runs: readonly StoredRun[]): PlayHistoryEntry[] {

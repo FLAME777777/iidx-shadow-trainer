@@ -30,8 +30,9 @@ export function buildPlayResult({ outcome, chart, placement, placementSeed, play
   return {
     outcome,
     traitLabel: formatTags(analyzeGenerated(chart, playbackRate)),
-    levelLabel: configLevelLabel(chart.config),
-    tableTag: configBandLabel(chart.config),
+    ...(chart.source ? { source: chart.source } : {}),
+    levelLabel: chart.source ? chart.source.title : configLevelLabel(chart.config),
+    tableTag: chart.source ? chart.source.level || 'BMS' : configBandLabel(chart.config),
     bpm: chart.config.bpm,
     playbackRate,
     placementLabel: PLACEMENT_LABELS[placement],
@@ -53,7 +54,7 @@ export function resultOfRun(bundle: RunBundle, best: BestRun | null): PlayResult
   const judge = replayRun(bundle);
   return buildPlayResult({
     outcome: record.outcome,
-    chart: chartFromNotes({ config: record.config, ...chart }),
+    chart: chartFromNotes({ config: record.config, source: record.source, ...chart }),
     placement: record.placement,
     placementSeed: record.placementSeed,
     playbackRate: record.initialRate,

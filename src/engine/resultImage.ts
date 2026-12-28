@@ -33,7 +33,7 @@ export function drawResultImage(ctx: CanvasRenderingContext2D, result: PlayResul
   ctx.fillStyle = COLORS.bg;
   ctx.fillRect(0, 0, W, H);
   text(`${result.levelLabel} (${result.tableTag})  ${result.traitLabel}`, 32, 50, 26, COLORS.text, 'left', 700, 860);
-  text(`BPM ${result.bpm} × ${result.playbackRate.toFixed(2)}  ／  ${result.placementLabel}${result.laneOrder ? ` ${result.laneOrder.map((l) => l || '-').join('')}` : ''}  ／  Seed ${result.seed}`, 32, 78, 15, COLORS.sub, 'left', 500, 860);
+  text(`BPM ${result.bpm} × ${result.playbackRate.toFixed(2)}  ／  ${result.placementLabel}${result.laneOrder ? ` ${result.laneOrder.map((l) => l || '-').join('')}` : ''}${result.source ? '' : `  ／  Seed ${result.seed}`}`, 32, 78, 15, COLORS.sub, 'left', 500, 860);
   text(summary.clearLamp, W - 32, 50, 26, COLORS.text, 'right', 800);
   text(info.date.toLocaleString('ja-JP'), W - 32, 78, 15, COLORS.sub, 'right', 500);
 

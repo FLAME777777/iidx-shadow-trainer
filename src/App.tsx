@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, PointerEvent as ReactPointerEvent } from 'react';
 import './App.css';
 import { CalibrationModal } from './components/CalibrationModal';
@@ -244,9 +244,16 @@ export default function App() {
   const [view, setView] = useState<'home' | 'play'>('home');
   const [homeInitialTab, setHomeInitialTab] = useState<HomeTab>('hub');
   const [activeTab, setActiveTab] = useState<ControlTab>('generator');
-  const [genConfig, setGenConfig] = useState<GeneratorConfig>(() => ({
+  /** 選曲から始めた BMS。null なら、下の設定から生成した譜面を流す */
+  const [bmsChart, setBmsChart] = useState<ChartData | null>(null);
+  const [genConfig, setGenConfigOnly] = useState<GeneratorConfig>(() => ({
     ...DEFAULT_GENERATOR_CONFIG,
   }));
+  /** 生成の設定を触ったら、生成した譜面に戻る */
+  const setGenConfig = useCallback((next: GeneratorConfig | ((prev: GeneratorConfig) => GeneratorConfig)) => {
+    setBmsChart(null);
+    setGenConfigOnly(next);
+  }, []);
   const [selectedPresetId, setSelectedPresetId] = useState<string>('');
   /** 利用者が「鍛えたい」と選んだ傾向。実際に出た傾向は traits.tags */
   const [targetTags, setTargetTags] = useState<TraitTag[]>([]);
@@ -371,7 +378,8 @@ export default function App() {
   const judgeStore = useLiveStore<JudgeLiveSnapshot>(() => session.judge.getSnapshot());
   const setLiveJudge = judgeStore.set;
 
-  const baseChart = useMemo(() => generateChart(genConfig), [genConfig]);
+  const generatedChart = useMemo(() => generateChart(genConfig), [genConfig]);
+  const baseChart = bmsChart ?? generatedChart;
 
   const { chart, placementProcessor, placement, placementSeed } = useMemo(() => {
     const built = buildPlayChart(baseChart, settings.placement, settings.placementSeed);
@@ -660,7 +668,7 @@ export default function App() {
     setCurrentMeasure(0);
     setInfiniteTick(0);
     // 分解・変形や配置を変えただけなら、小節の並びは同じなので、選んだ区間を残す
-    const source = JSON.stringify({ ...chart.config, arrange: undefined });
+    const source = JSON.stringify({ ...chart.config, arrange: undefined, md5: chart.source?.md5 });
     if (loopSourceRef.current !== source) {
       loopSourceRef.current = source;
       setLoopStartMeasure(null);
@@ -821,6 +829,8 @@ export default function App() {
   };
 
   const rerollChart = () => {
+    // BMS を選んでいる間に E4 に触れても、生成した譜面に変えない
+    if (bmsChart) return;
     const seed = randomSeed();
     changeChart(() => setGenConfig((c) => reseedForTraits(c, targetTags, seed, wantSlope).config));
   };
@@ -1044,17 +1054,17 @@ export default function App() {
   useEffect(() => beginMatchRef.current(), [chart]);
 
   // スコアグラフで比べる自己ベスト。結果が出たあとは、開いている間のリザルトには影響しない
-  const { completeRuns } = runHistory;
+  const { completeRuns, bmsRuns: playedBms } = runHistory;
   useEffect(() => {
     let alive = true;
-    const run = chart.config.infinite ? null : findBestRun(completeRuns, computeChartHash(chart), settings.judgeTiming);
+    const run = chart.config.infinite ? null : findBestRun(chart.source ? playedBms : completeRuns, computeChartHash(chart), settings.judgeTiming);
     void loadBestRun(run).catch(() => null).then((best) => {
       if (alive) setBestRun(best);
     });
     return () => {
       alive = false;
     };
-  }, [chart, completeRuns, settings.judgeTiming]);
+  }, [chart, completeRuns, playedBms, settings.judgeTiming]);
 
   /** 配置を引き直したあと、新しい譜面ができたらすぐに始める */
   const quickStartRef = useRef(false);
@@ -1616,6 +1626,13 @@ export default function App() {
     setView('play');
   };
 
+  const handlePlayBms = (next: ChartData) => {
+    pausePlayback();
+    setPlayResult(null);
+    setBmsChart(next);
+    setView('play');
+  };
+
   const handleOpenCalibration = () => {
     pausePlayback();
     setShowCalibrationModal(true);
@@ -1875,7 +1892,7 @@ export default function App() {
   };
 
   void infiniteTick;
-  const displayedStats = genConfig.infinite
+  const displayedStats = chart.config.infinite
     ? chart.measureStats.slice(Math.max(0, chart.measureStats.length - 64))
     : chart.measureStats;
   const actualDensity = useMemo(
@@ -1918,15 +1935,15 @@ export default function App() {
 
   const measureText = (
     <Live store={measureStore}>
-      {(measure) => `${measure} / ${genConfig.infinite ? '∞' : chart.totalMeasures}`}
+      {(measure) => `${measure} / ${chart.config.infinite ? '∞' : chart.totalMeasures}`}
     </Live>
   );
   const loopLeftPct =
-    !genConfig.infinite && loopStartMeasure !== null && loopEndMeasure !== null
+    !chart.config.infinite && loopStartMeasure !== null && loopEndMeasure !== null
       ? ((loopStartMeasure - 1) / Math.max(1, chart.totalMeasures)) * 100
       : 0;
   const loopWidthPct =
-    !genConfig.infinite && loopStartMeasure !== null && loopEndMeasure !== null
+    !chart.config.infinite && loopStartMeasure !== null && loopEndMeasure !== null
       ? ((loopEndMeasure - loopStartMeasure + 1) / Math.max(1, chart.totalMeasures)) * 100
       : 0;
 
@@ -2020,6 +2037,7 @@ export default function App() {
           savedCharts={savedCharts}
           runHistory={runHistory}
           onOpenRun={setSavedRun}
+          onPlayBms={handlePlayBms}
           connectedGamepad={connectedGamepad}
           suddenMedia={suddenMedia}
           liftMedia={liftMedia}
@@ -2112,8 +2130,9 @@ export default function App() {
 
               <div className="hud-box">
                 <div className="hud-label">
-                  {currentLevelMeta.shortLabel} ({currentBand})
+                  {chart.source ? `BMS ${chart.source.level}` : `${currentLevelMeta.shortLabel} (${currentBand})`}
                 </div>
+                {chart.source && <div className="hud-title">{chart.source.title}</div>}
                 <TraitTagList traits={traits} />
                 <div className="hud-label" style={{ marginTop: 6 }}>
                   MEASURE
@@ -2141,7 +2160,7 @@ export default function App() {
                 <div className="chart-busy" role="status">{isGenerating ? '譜面を生成中…' : '準備中…'}</div>
               )}
             </div>
-            {settings.judgeEnabled && settings.scoreGraphEnabled && !genConfig.infinite && (
+            {settings.judgeEnabled && settings.scoreGraphEnabled && !chart.config.infinite && (
               <ScorePace store={judgeStore} best={bestRun} target={settings.scoreTarget} nowMs={() => audioRef.current?.getCurrentTimeMs() ?? 0} />
             )}
 
@@ -2159,7 +2178,7 @@ export default function App() {
               <div className="theater-mini-row">
                 <span>
                   <strong>
-                    {currentLevelMeta.shortLabel} ({currentBand}) / {formatTags(traits)}
+                    {chart.source ? chart.source.title : `${currentLevelMeta.shortLabel} (${currentBand})`} / {formatTags(traits)}
                   </strong>{' '}
                   — MEASURE{' '}
                   <span className="mono-accent">
@@ -2183,7 +2202,7 @@ export default function App() {
                   )}</Live>
                 )}
               </div>
-              {!genConfig.infinite && (
+              {!chart.config.infinite && (
                 <div className="theater-progress-track">
                   {loopWidthPct > 0 && (
                     <div
@@ -2323,9 +2342,34 @@ export default function App() {
               </div>
             </div>
 
+            {bmsChart?.source && (
+              <div className="bms-now">
+                <span>
+                  <strong>{bmsChart.source.title}</strong> <span className="panel-sub">{bmsChart.source.artist}</span>
+                </span>
+                <span className="panel-sub">曲と演奏音は鳴らず、手拍子と皿の音で流れます。</span>
+                <div className="inline-row">
+                  {PLACEMENT_OPTIONS.map((o) => (
+                    <button
+                      key={o.id}
+                      className={`pill ${settings.placement === o.id ? 'active' : ''}`}
+                      onClick={() => setSettings((s) => ({ ...s, placement: o.id, placementSeed: RANDOM_PLACEMENTS.includes(o.id) ? randomSeed() : s.placementSeed }))}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="inline-row">
+                  <button className="btn btn-sm" onClick={() => handleLeaveToHome('bms')}>選曲に戻る</button>
+                  <button className="btn btn-sm" onClick={() => setBmsChart(null)}>生成した譜面に戻る</button>
+                </div>
+              </div>
+            )}
+
             <div className="panel-tabs">
               <button
                 className={`panel-tab ${activeTab === 'generator' ? 'active' : ''}`}
+                hidden={bmsChart !== null}
                 onClick={() => setActiveTab('generator')}
               >
                 1. 譜面・16段階Lv
@@ -2344,13 +2388,14 @@ export default function App() {
               </button>
               <button
                 className={`panel-tab ${activeTab === 'share' ? 'active' : ''}`}
+                hidden={bmsChart !== null}
                 onClick={() => setActiveTab('share')}
               >
                 4. 保存・共有コード
               </button>
             </div>
 
-            {activeTab === 'generator' && (
+            {activeTab === 'generator' && !bmsChart && (
               <div className="panel">
                 <div className="panel-header">
                   <h2 className="panel-title">鍛えたい傾向 × 16段階練習強度（参考帯域）</h2>
@@ -4127,7 +4172,7 @@ export default function App() {
               </div>
             )}
 
-            {activeTab === 'share' && (
+            {activeTab === 'share' && !bmsChart && (
               <div className="panel">
                 <div className="panel-header">
                   <h2 className="panel-title">現在の譜面を保存・共有コード（{SHARE_PREFIX}...）発行</h2>
@@ -4292,7 +4337,7 @@ export default function App() {
         />
       )}
       {savedRun && (
-        <SavedRunResult key={savedRun.id} record={savedRun} runs={runHistory.completeRuns} side={settings.side} onReplay={setReplayBundle} onClose={() => setSavedRun(null)} />
+        <SavedRunResult key={savedRun.id} record={savedRun} runs={savedRun.source ? runHistory.bmsRuns : runHistory.completeRuns} side={settings.side} onReplay={setReplayBundle} onClose={() => setSavedRun(null)} />
       )}
       {replayBundle && (
         <ReplayView

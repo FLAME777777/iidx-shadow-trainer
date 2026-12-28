@@ -16,6 +16,7 @@ import type {
   SavedChartItem,
 } from '../engine/types';
 import type { RunRecord } from '../engine/runTypes';
+import type { ChartData } from '../engine/types';
 import type { RunHistory } from '../useRunHistory';
 import { analyzeGenerated } from '../engine/traitGenerator';
 import { AnalyticsView } from './AnalyticsView';
@@ -39,6 +40,7 @@ interface HomeViewProps {
   runHistory: RunHistory;
   /** 保存してある記録のリザルトを開く */
   onOpenRun: (record: RunRecord) => void;
+  onPlayBms: (chart: ChartData) => void;
   connectedGamepad: string | null;
   suddenMedia: CoverMediaAsset | null;
   liftMedia: CoverMediaAsset | null;
@@ -66,6 +68,7 @@ export function HomeView({
   savedCharts,
   runHistory,
   onOpenRun,
+  onPlayBms,
   connectedGamepad,
   suddenMedia,
   liftMedia,
@@ -228,10 +231,10 @@ export function HomeView({
           </div>
 
           <div className="hub-card" onClick={() => setTab('bms')}>
-            <div className="hub-badge muted">一部対応</div>
+            <div className="hub-badge">NEW</div>
             <h2>6. BMSモード</h2>
             <p>
-              手元の BMS フォルダを読み込み、譜面ごとのノーツレーダー（10軸・上限なし）を表示します。難易度表からも選べます。再生は準備中です。
+              手元の BMS フォルダを読み込んで、難易度表やノーツレーダーを見ながら選び、そのまま練習できます（曲は鳴りません）。
             </p>
             <div className="hub-cta">BMS 選曲を開く →</div>
           </div>
@@ -265,7 +268,7 @@ export function HomeView({
         </div>
       )}
 
-      {tab === 'bms' && <BmsSelectView />}
+      {tab === 'bms' && <BmsSelectView onPlay={onPlayBms} runs={runHistory.bmsRuns} onOpenRun={onOpenRun} />}
       {tab === 'arena' && <ArenaView arena={arena} current={arenaSpec} savedCharts={savedCharts} settings={settings} />}
       {tab === 'rival' && (
         <RivalView runs={runHistory.completeRuns} onLoadSavedChart={onLoadSavedChart} onUpdateSettings={onUpdateSettings} />

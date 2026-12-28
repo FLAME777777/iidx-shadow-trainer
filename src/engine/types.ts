@@ -202,6 +202,17 @@ export interface BpmSegment {
   beat: number;
   bpm: number;
   timeMs: number;
+  /** 譜面が止まっている区間（BMS の STOP）。次の区間が始まるまで、拍が進まない */
+  stop?: true;
+}
+
+/** 生成したのではない譜面の出どころ */
+export interface ChartSource {
+  kind: 'bms';
+  md5: string;
+  title: string;
+  artist: string;
+  level: string;
 }
 
 export interface ChartNote {
@@ -320,6 +331,10 @@ export interface ChartData {
   measureStats: MeasureStat[];
   totalMeasures: number;
   totalDurationMs: number;
+  /** 小節線の位置。4拍ごとでない譜面だけが持つ */
+  barLines?: number[];
+  /** 生成した譜面は持たない */
+  source?: ChartSource;
   _state: {
     nextId: number;
     chunkIndex: number;
@@ -475,6 +490,7 @@ export interface ResultSummary {
 }
 
 export interface PlayResultPayload {
+  source?: ChartSource;
   outcome: 'full' | 'partial' | 'loop' | 'interrupted';
   traitLabel: string;
   levelLabel: string;
