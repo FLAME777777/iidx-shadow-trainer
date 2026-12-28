@@ -5,7 +5,7 @@ import type { BpmSegment, ChartNote } from './types';
  * 生成設定・拍・小節には依存しないので、生成譜面にも外部の譜面にも同じ物差しを使える。
  * しきい値や基準量を変えたら TRAITS_VERSION を上げる。
  */
-export const TRAITS_VERSION = '1.11.0';
+export const TRAITS_VERSION = '1.12.0';
 
 /** 図では上から時計回りに並ぶ。IIDX のノーツレーダーと同じ配置 */
 export const RADAR_AXES = ['NOTES', 'PEAK', 'SCRATCH', 'SOFRAN', 'CHARGE', 'CHORD'] as const;
@@ -19,20 +19,23 @@ export type RadarValues = Record<RadarAxis, number>;
 export const RADAR_REFERENCE: RadarValues = {
   NOTES: 10.6, // 個/秒
   PEAK: 19, // 個/秒
-  CHORD: 4.25, // 同時押しの余分なノーツ数/秒（皿を含む）
+  CHORD: 4.2, // 同時押しの余分なノーツ数/秒（皿を含む）
   CHARGE: 1.4, // 点/秒
   SCRATCH: 1.43, // 枚/秒
   SOFRAN: 0.25, // 点/秒
 };
 
 /**
- * 公式値は、この4指標だけ 100 を超えると刻みが細かくなる。値 = 100 + 係数 × ln(実測量 ÷ 基準量)。
- * 公式は 200 で止まるが、こちらは上限を設けないので、止まらない対数を使う。
+ * 公式値は、この4指標だけ 100 を超えると伸びが緩くなる。値 = 100 + 係数 × ln(実測量 ÷ 基準量)。
+ * CHORD だけは対数だと 150 以上が縮みすぎるので、傾きの緩い直線にする。
+ * 公式の 200 は表示の上限。こちらは上限を設けない。
  */
-const RADAR_OVER_100: Partial<RadarValues> = { SCRATCH: 80, CHORD: 80, CHARGE: 80, SOFRAN: 50 };
+const RADAR_OVER_100: Partial<RadarValues> = { SCRATCH: 80, CHARGE: 80, SOFRAN: 50 };
+const CHORD_OVER_100 = 65;
 
 export function radarValue(axis: RadarAxis, amount: number): number {
   const ratio = amount / RADAR_REFERENCE[axis];
+  if (axis === 'CHORD' && ratio > 1) return Math.round(100 + CHORD_OVER_100 * (ratio - 1));
   const over = RADAR_OVER_100[axis];
   return Math.round(ratio > 1 && over !== undefined ? 100 + over * Math.log(ratio) : 100 * ratio);
 }
