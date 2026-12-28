@@ -1,9 +1,9 @@
-import type { DifficultyTable } from '../bms/difficultyTable';
+import type { DifficultyTable, TableEntry } from '../bms/difficultyTable';
 import { BMS_RADAR_AXES } from '../bms/bmsRadar';
 import type { BmsRadarAxis, BmsRadarValues } from '../bms/bmsRadar';
 import type { BmsOption } from '../bms/bmsPlay';
 import { BAND_CENTERS, BAND_MEDIANS, RADAR_TO_DIFFICULTY, TRAIT_SCALES } from './calibration';
-import { LINKED_SYMBOLS, fitTableScale, scaleValue } from './tableScale';
+import { FITTED_SYMBOLS, entriesOf, fitTableScale, scaleValue } from './tableScale';
 import type { TableScale } from './tableScale';
 
 /**
@@ -112,7 +112,7 @@ const TABLE_ORDER = ['★', '▼', '★★', '☆', '▽'];
 /** md5 と sha256 から、表のレベルを引く */
 export function levelIndex(tables: readonly DifficultyTable[], predicted?: ReadonlyMap<string, number>): { index: Map<string, TableLevel>; scales: TableScale[] } {
   const index = new Map<string, TableLevel>();
-  const add = ({ symbol, entries }: DifficultyTable, toDifficulty: (level: string) => number | null) => {
+  const add = (symbol: string, entries: readonly TableEntry[], toDifficulty: (level: string) => number | null) => {
     for (const e of entries) {
       const difficulty = toDifficulty(e.level);
       if (difficulty === null) continue;
@@ -120,18 +120,17 @@ export function levelIndex(tables: readonly DifficultyTable[], predicted?: Reado
     }
   };
   const sorted = [...tables].sort((a, b) => rankOf(a.symbol) - rankOf(b.symbol));
-  for (const t of sorted) add(t, (level) => levelToDifficulty(t.symbol, level));
-  // sl・st は、ここまでの表にも載っている譜面から目盛りを合わせる。sl を先に決めて、st の手がかりにも使う
+  for (const t of sorted) add(t.symbol, t.entries, (level) => levelToDifficulty(t.symbol, level));
+  // 残りの表は、ここまでの表にも載っている譜面から目盛りを合わせる
   const scales: TableScale[] = [];
-  for (const symbol of LINKED_SYMBOLS) {
-    const table = tables.find((t) => t.symbol === symbol);
+  for (const symbol of FITTED_SYMBOLS) {
+    const entries = entriesOf(tables, symbol);
     const scale =
-      table &&
-      (fitTableScale(table, (h) => index.get(h)?.difficulty ?? null) ??
-        fitTableScale(table, (h) => index.get(h)?.difficulty ?? predicted?.get(h) ?? null));
-    if (!table || !scale) continue;
+      fitTableScale(symbol, entries, (h) => index.get(h)?.difficulty ?? null) ??
+      fitTableScale(symbol, entries, (h) => index.get(h)?.difficulty ?? predicted?.get(h) ?? null);
+    if (!scale) continue;
     scales.push(scale);
-    add(table, (level) => scaleValue(scale, level));
+    add(symbol, entries, (level) => scaleValue(scale, level));
   }
   return { index, scales };
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { chartFeatures, levelIndex } from '../ability/difficulty';
 import { linkedLabel } from '../ability/tableScale';
 import type { DifficultyTable } from '../bms/difficultyTable';
-import { DEFAULT_TABLES, PENDING_TABLES } from '../bms/difficultyTable';
+import { TABLE_PRESETS, UNREADABLE_TABLES, resolveTableUrl } from '../bms/tablePresets';
 import { needsUpdate, sameContents } from '../bms/tableStore';
 
 const md5 = (n: number) => n.toString(16).padStart(32, '0');
@@ -30,6 +30,13 @@ describe('sl・st の目盛り', () => {
     expect(linkedLabel(scales, 12 + 0.3 * 10.5)).toMatch(/^sl[45]\.\d$/);
   });
 
+  it('記号が段に書いてある統合版からも、単独の表と同じに読む', () => {
+    const joined = { ...sl, source: 'https://example.com/slst', symbol: '', entries: sl.entries.map((e) => ({ ...e, level: `sl${e.level}` })) };
+    expect(levelIndex([star, joined])).toEqual(levelIndex([star, sl]));
+    // 両方あっても、同じ譜面は1回だけ数える
+    expect(levelIndex([star, joined, sl]).scales).toEqual(levelIndex([star, sl]).scales);
+  });
+
   it('表がない・重なりが足りないうちは、sl・st を出さない', () => {
     expect(levelIndex([star]).scales).toEqual([]);
     expect(levelIndex([star, table('sl', [[1, 0], [2, 20], [3, 901]])]).scales).toEqual([]);
@@ -38,9 +45,22 @@ describe('sl・st の目盛り', () => {
 });
 
 describe('難易度表リスト', () => {
-  it('URL を受け取っていない表は、名前だけを出して読みに行かない', () => {
-    expect(PENDING_TABLES.map((t) => t.symbol)).toEqual(['sl', 'st']);
-    expect(DEFAULT_TABLES.some((t) => ['sl', 'st'].includes(t.symbol))).toBe(false);
+  it('読み込み元は https で重複がなく、おすすめに統合版と単独の sl・st を重ねない', () => {
+    const urls = TABLE_PRESETS.map((t) => t.url);
+    expect(urls.every((u) => u.startsWith('https://'))).toBe(true);
+    expect(new Set(urls).size).toBe(urls.length);
+    expect(TABLE_PRESETS.filter((t) => t.group === 'slst' && t.recommended)).toHaveLength(1);
+  });
+
+  it('表のページの URL は読み込み元に直し、読めない表は理由を伝える', () => {
+    const second = TABLE_PRESETS.find((t) => t.symbol === '▽')!.url;
+    expect(resolveTableUrl('https://rattoto10.jounin.jp/table.html')).toBe(second);
+    expect(resolveTableUrl('http://bmsnormal2.syuriken.jp/index.html')).toBe(second);
+    expect(resolveTableUrl('https://darksabun.github.io/table/archive/insane1/')).toBe(TABLE_PRESETS.find((t) => t.symbol === '★')!.url);
+    expect(resolveTableUrl('https://lets-go-time-hell.github.io/Delay-joy-table')).toBe(TABLE_PRESETS.find((t) => t.name === 'ディレイjoy')!.url);
+    expect(resolveTableUrl(' https://example.com/t ')).toBe('https://example.com/t');
+    for (const { page } of UNREADABLE_TABLES) expect(() => resolveTableUrl(page)).toThrow();
+    expect(() => resolveTableUrl('https://rattoto10.jounin.jp/index.html')).toThrow('入口');
   });
 
   it('1日以上たった表だけを更新し、ファイルから入れた表は更新しない', () => {

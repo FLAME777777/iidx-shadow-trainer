@@ -85,7 +85,7 @@ export function diagnose({ ability, observations, candidates, now, scales }: Pro
         evidence,
       };
     }),
-    hasLinked: scales.length > 0,
+    hasLinked: scales.some((s) => s.symbol === 'sl' || s.symbol === 'st'),
     traits: BMS_RADAR_AXES.map((axis) => {
       const { value, sd } = ability.common.traits[axis];
       const confidence = traitConfidence(ability, axis);

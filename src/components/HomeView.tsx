@@ -28,6 +28,7 @@ import { ArenaView } from './ArenaView';
 import type { ArenaSpec } from './ArenaView';
 import type { Arena } from '../useArena';
 import { RivalView } from './RivalView';
+import { FirstTableChoice } from './TableChooser';
 import { TournamentView } from './TournamentView';
 import { NoteDesignPanel } from './NoteDesignPanel';
 
@@ -127,6 +128,7 @@ export function HomeView({
 
   return (
     <div className="home-container">
+      <FirstTableChoice />
       <div className="home-hero">
         <div>
           <h1 className="home-title">{APP_NAME}</h1>

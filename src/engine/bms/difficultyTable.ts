@@ -23,38 +23,6 @@ export interface DifficultyTable {
   fetchedAt: number;
 }
 
-export interface TablePreset {
-  name: string;
-  symbol: string;
-  url: string;
-  note: string;
-}
-
-/** 初期セットに入れると決めたが、読み込み元の URL をまだ受け取っていない表。url が決まったら DEFAULT_TABLES へ移す */
-export type PendingTable = Omit<TablePreset, 'url'>;
-export const PENDING_TABLES: readonly PendingTable[] = [
-  { name: 'Satellite', symbol: 'sl', note: '読み込み元の URL を準備中' },
-  { name: 'Stella', symbol: 'st', note: '読み込み元の URL を準備中' },
-];
-
-/** 初回に自動で読む表。ブラウザから直接読めることを確かめたものだけ。選び方は docs/bms-tables.md */
-export const DEFAULT_TABLES: readonly TablePreset[] = [
-  { name: '通常難易度表', symbol: '☆', url: 'https://darksabun.github.io/table/archive/normal1/header.json', note: '第1期の保存版' },
-  { name: '発狂BMS難易度表', symbol: '★', url: 'https://darksabun.github.io/table/archive/insane1/header.json', note: '第1期の保存版' },
-  { name: 'NEW GENERATION 通常難易度表', symbol: '▽', url: 'https://rattoto10.github.io/second_table/header.json', note: '第2期' },
-  { name: 'NEW GENERATION 発狂難易度表', symbol: '▼', url: 'https://rattoto10.github.io/second_table/insane_header.json', note: '第2期' },
-  { name: '第3期 Overjoy', symbol: '★★', url: 'https://rattoto10.github.io/second_table/overjoy_header.json', note: '発狂より上' },
-  { name: 'Luminous', symbol: 'ln', url: 'https://ladymade-star.github.io/luminous/', note: 'LN 専門' },
-];
-
-/** 自動では読めない表。理由と、代わりの入れ方を画面で案内する */
-export const MANUAL_TABLES: readonly TablePreset[] = [
-  {
-    name: 'LN難易度表', symbol: '◆', url: 'http://flowermaster.web.fc2.com/lrnanido/gla/LN.html',
-    note: '公開元の都合でブラウザから直接は読めません。段は Luminous の ln と同じです',
-  },
-];
-
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
@@ -65,11 +33,24 @@ const hash = (v: unknown, length: number): string => {
 /** 表は他人が書いた文書なので、リンクは http(s) だけを通す */
 const link = (v: unknown): string => (/^https?:\/\//i.test(text(v)) ? text(v) : '');
 
-/** 数字の段は数の順、それ以外は後ろへ */
-function compareLevels(a: string, b: string): number {
-  const [x, y] = [Number.parseFloat(a), Number.parseFloat(b)];
-  if (Number.isNaN(x) || Number.isNaN(y)) return Number(Number.isNaN(x)) - Number(Number.isNaN(y)) || a.localeCompare(b);
-  return x - y || a.localeCompare(b);
+/** 「sl12」「dl-2」のように、記号まで段に書いてある表の段を分ける。数字で終わらない段は null */
+export function splitLevel(level: string): { prefix: string; n: number } | null {
+  const m = /^(.*?)(-?\d+(?:\.\d+)?)$/.exec(level);
+  return m && { prefix: m[1], n: Number(m[2]) };
+}
+
+/** 数字の段は数の順、それ以外は後ろへ。記号付きの段は、譜面の多い記号から */
+function sortLevels(levels: string[], entries: readonly TableEntry[]): string[] {
+  const sizes = new Map<string, number>();
+  for (const e of entries) {
+    const prefix = splitLevel(e.level)?.prefix;
+    if (prefix !== undefined) sizes.set(prefix, (sizes.get(prefix) ?? 0) + 1);
+  }
+  return levels.sort((a, b) => {
+    const [x, y] = [splitLevel(a), splitLevel(b)];
+    if (!x || !y) return Number(!x) - Number(!y) || a.localeCompare(b, 'ja');
+    return sizes.get(y.prefix)! - sizes.get(x.prefix)! || x.prefix.localeCompare(y.prefix) || x.n - y.n;
+  });
 }
 
 export function buildTable(source: string, header: unknown, data: unknown, fetchedAt: number): DifficultyTable {
@@ -77,17 +58,17 @@ export function buildTable(source: string, header: unknown, data: unknown, fetch
   const entries = data.filter(isObject).map((row): TableEntry => ({
     level: text(row.level),
     title: text(row.title) || '（曲名なし）',
-    artist: text(row.artist),
+    artist: text(row.artist) || text(row.song_artist),
     md5: hash(row.md5, 32),
     sha256: hash(row.sha256, 64),
-    url: link(row.url),
-    urlDiff: link(row.url_diff),
+    url: link(row.url) || link(row['本体URL']),
+    urlDiff: link(row.url_diff) || link(row['差分URL']),
   })).filter((e) => e.level !== '');
   if (entries.length === 0) throw new Error('譜面が1つも載っていません');
   const order = Array.isArray(header.level_order) ? header.level_order.map(text) : [];
   const used = new Set(entries.map((e) => e.level));
   const known = order.filter((l) => used.has(l));
-  const rest = [...used].filter((l) => !known.includes(l)).sort(compareLevels);
+  const rest = sortLevels([...used].filter((l) => !known.includes(l)), entries);
   return {
     source,
     name: text(header.name) || source,
@@ -147,9 +128,12 @@ export async function loadTable(url: string, fetchText: FetchText = browserFetch
   if (parts.length === 0) throw new Error('難易度表のヘッダではありません');
   const data: unknown[] = [];
   for (const part of parts) {
-    const rows = parseJson(await get(new URL(part, headerUrl).href));
+    const body = await get(new URL(part, headerUrl).href);
+    if (/^\uFEFF?\s*</.test(body)) throw new Error('公開元が、譜面一覧のかわりにエラーのページを返しました');
+    const rows = parseJson(body);
     if (!Array.isArray(rows)) throw new Error('難易度表の形式ではありません');
-    data.push(...rows);
+    // 大きな表を ...rows で渡すと、引数が多すぎて落ちる
+    for (const row of rows) data.push(row);
   }
   return buildTable(url, header, data, now);
 }

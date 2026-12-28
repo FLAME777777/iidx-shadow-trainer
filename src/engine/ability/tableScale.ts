@@ -1,4 +1,5 @@
-import type { DifficultyTable } from '../bms/difficultyTable';
+import { splitLevel } from '../bms/difficultyTable';
+import type { DifficultyTable, TableEntry } from '../bms/difficultyTable';
 
 /**
  * ものさし（☆・★）との対応が決まっていない表を、両方の表に載っている譜面から結び付ける。
@@ -16,8 +17,25 @@ export interface TableScale {
   overlap: number;
 }
 
-/** Satellite と Stella。並び順は易しい方から */
-export const LINKED_SYMBOLS: readonly string[] = ['sl', 'st'];
+/** Satellite と Stella。並び順は易しい方から。地力はこの2つの段でも表す */
+const LINKED_SYMBOLS: readonly string[] = ['sl', 'st'];
+/** 譜面の難しさを読むのに使う表。前の表で分かった難しさを、後の表の手がかりにも使う */
+export const FITTED_SYMBOLS: readonly string[] = [...LINKED_SYMBOLS, 'Ude', 'dl', '✡', 'dy'];
+
+/** その記号の譜面を集める。記号が段に書いてある表（sl/st の統合版など）からも拾い、同じ譜面は1つにする */
+export function entriesOf(tables: readonly DifficultyTable[], symbol: string): TableEntry[] {
+  const found = new Map<string, TableEntry>();
+  for (const t of tables) {
+    if (t.symbol !== '' && t.symbol !== symbol) continue;
+    for (const e of t.entries) {
+      const parts = t.symbol === '' ? splitLevel(e.level) : null;
+      if (t.symbol === '' && parts?.prefix !== symbol) continue;
+      const key = e.md5 || e.sha256;
+      if (key && !found.has(key)) found.set(key, parts ? { ...e, level: String(parts.n) } : e);
+    }
+  }
+  return [...found.values()];
+}
 
 /** 1段につき、これだけの譜面がないと使わない */
 const MIN_PER_LEVEL = 3;
@@ -29,12 +47,12 @@ const median = (values: number[]): number => {
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 };
 
-export const plainLevel = (level: string): number | null => (/^\d+$/.test(level) ? Number(level) : null);
+export const plainLevel = (level: string): number | null => (/^-?\d+$/.test(level) ? Number(level) : null);
 
 /** known は、ハッシュから難易度を引く。段ごとの中央値に、譜面数で重みを付けた直線を当てはめる */
-export function fitTableScale(table: DifficultyTable, known: (hash: string) => number | null): TableScale | null {
+export function fitTableScale(symbol: string, entries: readonly TableEntry[], known: (hash: string) => number | null): TableScale | null {
   const levels = new Map<number, number[]>();
-  for (const e of table.entries) {
+  for (const e of entries) {
     const n = plainLevel(e.level);
     if (n === null) continue;
     if (!levels.has(n)) levels.set(n, []);
@@ -49,7 +67,7 @@ export function fitTableScale(table: DifficultyTable, known: (hash: string) => n
   const step = points.reduce((s, p) => s + p.w * (p.n - n0) * (p.d - d0), 0) / points.reduce((s, p) => s + p.w * (p.n - n0) ** 2, 0);
   if (!(step > 0)) return null;
   const all = [...levels.keys()];
-  return { symbol: table.symbol, base: d0 - step * n0, step, range: [Math.min(...all), Math.max(...all)], overlap: total };
+  return { symbol, base: d0 - step * n0, step, range: [Math.min(...all), Math.max(...all)], overlap: total };
 }
 
 export const scaleValue = (scale: TableScale, level: string): number | null => {

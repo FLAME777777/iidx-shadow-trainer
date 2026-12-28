@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import { DEFAULT_TABLES, MANUAL_TABLES, PENDING_TABLES, tableFromFiles } from '../engine/bms/difficultyTable';
+import { tableFromFiles } from '../engine/bms/difficultyTable';
 import type { DifficultyTable } from '../engine/bms/difficultyTable';
 import { requestTable, subscribeTables, tableProgress } from '../engine/bms/tableLoader';
 import { libraryChanged } from '../engine/bms/library';
+import { TABLE_PRESETS, resolveTableUrl } from '../engine/bms/tablePresets';
 import { listTables, loadAutoUpdate, removeTable, saveAutoUpdate, saveTable } from '../engine/bms/tableStore';
+import { TableChooser } from './TableChooser';
 
-const ORDER = new Map(DEFAULT_TABLES.map((t, i) => [t.url, i]));
+const ORDER = new Map(TABLE_PRESETS.map((t, i) => [t.url, i]));
 
-/** 保存済みの難易度表。初期セットを先に、追加した表を後に並べる */
+/** 保存済みの難易度表。リストの表を先に、追加した表を後に並べる */
 export function useBmsTables() {
   const [tables, setTables] = useState<DifficultyTable[]>([]);
   const [progress, setProgress] = useState(tableProgress);
@@ -31,12 +33,11 @@ export function BmsTablePanel({ tables, progress, refresh }: ReturnType<typeof u
   const [error, setError] = useState<string | null>(null);
   const [autoUpdate, setAutoUpdate] = useState(true);
   useEffect(() => void loadAutoUpdate().then(setAutoUpdate).catch(() => {}), []);
-  const pending = PENDING_TABLES.filter((p) => !tables.some((t) => t.symbol === p.symbol));
+  const [choosing, setChoosing] = useState(false);
   const failed = [...progress.values()].filter((p) => p.state === 'failed');
   const loading = [...progress.values()].filter((p) => p.state === 'loading');
   const nameOf = (source: string) =>
-    tables.find((t) => t.source === source)?.name ?? DEFAULT_TABLES.find((t) => t.url === source)?.name ?? source;
-  const missing = DEFAULT_TABLES.filter((t) => !tables.some((x) => x.source === t.url) && progress.get(t.url)?.state !== 'loading');
+    tables.find((t) => t.source === source)?.name ?? TABLE_PRESETS.find((t) => t.url === source)?.name ?? source;
 
   const addFiles = async (files: readonly File[]) => {
     setError(null);
@@ -52,13 +53,29 @@ export function BmsTablePanel({ tables, progress, refresh }: ReturnType<typeof u
   return (
     <details className="bms-tables">
       <summary>難易度表の追加・更新（{tables.length}）</summary>
+      <button className="btn btn-sm btn-primary" onClick={() => setChoosing(true)}>リストから選ぶ（足す・外す）</button>
+      {choosing && (
+        <TableChooser
+          first={false}
+          initial={TABLE_PRESETS.map((t) => t.url).filter((u) => tables.some((t) => t.source === u))}
+          onClose={() => {
+            setChoosing(false);
+            void refresh().catch(() => {});
+          }}
+        />
+      )}
       <form
         className="bms-tools"
         onSubmit={(e) => {
           e.preventDefault();
           if (url.trim() === '') return;
-          requestTable(url.trim());
-          setUrl('');
+          setError(null);
+          try {
+            requestTable(resolveTableUrl(url));
+            setUrl('');
+          } catch (reason) {
+            setError(reason instanceof Error ? reason.message : String(reason));
+          }
         }}
       >
         <input
@@ -110,25 +127,6 @@ export function BmsTablePanel({ tables, progress, refresh }: ReturnType<typeof u
               <button className="btn btn-sm" onClick={() => requestTable(t.source)}>更新</button>
             )}
             <button className="btn btn-sm" onClick={() => void removeTable(t.source).then(refresh).then(libraryChanged)}>外す</button>
-          </li>
-        ))}
-        {missing.map((t) => (
-          <li key={t.url}>
-            <span>{t.symbol} {t.name}</span>
-            <span className="panel-sub">{t.note}・未読み込み</span>
-            <button className="btn btn-sm" onClick={() => requestTable(t.url)}>読み込む</button>
-          </li>
-        ))}
-        {pending.map((t) => (
-          <li key={t.symbol}>
-            <span>{t.symbol} {t.name}</span>
-            <span className="panel-sub">{t.note}</span>
-          </li>
-        ))}
-        {MANUAL_TABLES.map((t) => (
-          <li key={t.url}>
-            <span>{t.symbol} <a href={t.url} target="_blank" rel="noreferrer noopener">{t.name}</a></span>
-            <span className="panel-sub">{t.note}</span>
           </li>
         ))}
       </ul>
