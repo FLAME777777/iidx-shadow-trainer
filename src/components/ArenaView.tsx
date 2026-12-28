@@ -62,7 +62,7 @@ const CHART_NOTES = {
   none: '',
   loading: '譜面を用意しています…',
   own: '手元の譜面を使います',
-  received: '譜面を持っていないので、部屋から受け取りました（保存はせず、部屋を出ると消えます）',
+  received: '譜面を持っていないので、部屋から受け取りました（遊ぶと、ノーツの並びがリプレイ用にこの端末の記録へ残ります）',
   failed: 'この譜面を用意できませんでした',
 } as const;
 
@@ -186,7 +186,7 @@ export function ArenaView({ arena, current, savedCharts, settings }: ArenaViewPr
                 </button>
                 {isHost && <button className="btn btn-sm btn-primary" disabled={!everyoneReady} onClick={() => client.send({ type: 'start' })}>対戦を始める</button>}
               </div>
-              <p className="panel-sub">始まると、ゲージ・判定幅は部屋の設定に、速度は等倍に変わります。途中で止めたり、別のタブに移ったりすると棄権になります。</p>
+              <p className="panel-sub">始まると、ゲージ・判定幅は部屋の設定に、速度は等倍に変わり、終わると自分の設定に戻ります。途中で止めると棄権です。別のタブに移っても曲は止まらず、その間のノーツは見逃しになります。</p>
 
               <details>
                 <summary>全員が持っている BMS を探す</summary>

@@ -57,7 +57,7 @@ export class ArenaClient {
   private timers: ReturnType<typeof setInterval>[] = [];
   private lastProgress = '';
   private readonly findOwn: OwnChartLookup;
-  /** 部屋の譜面（配置をかける前）。届いた BMS はここにだけ置き、保存しない */
+  /** 部屋の譜面（配置をかける前）。届いた BMS はここに置く。遊べば、配置をかけた譜面がリプレイ用に自分の記録へ残る */
   private base: { chartHash: string; chart: ChartData } | null = null;
   private wantedHash = '';
   private outbox: number[] = [];

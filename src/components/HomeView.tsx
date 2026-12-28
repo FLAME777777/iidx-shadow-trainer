@@ -58,6 +58,7 @@ interface HomeViewProps {
   onDeleteSavedChart: (id: string) => void;
   onUpdateSettings: (updater: (prev: PlaySettings) => PlaySettings) => void;
   onTournamentAttempt: (attempt: TournamentAttempt | null) => void;
+  onBorrowSetup: () => void;
   onOpenControllerModal: () => void;
   onUploadCoverMedia: (slot: 'sudden' | 'lift', e: ChangeEvent<HTMLInputElement>) => void;
   onClearCoverMedia: (slot: 'sudden' | 'lift') => void;
@@ -87,6 +88,7 @@ export function HomeView({
   onDeleteSavedChart,
   onUpdateSettings,
   onTournamentAttempt,
+  onBorrowSetup,
   onOpenControllerModal,
   onUploadCoverMedia,
   onClearCoverMedia,
@@ -315,6 +317,7 @@ export function HomeView({
           onLoadSavedChart={onLoadSavedChart}
           onUpdateSettings={onUpdateSettings}
           onAttempt={onTournamentAttempt}
+          onBorrowSetup={onBorrowSetup}
         />
       )}
       {tab === 'recommend' && <RecommendView onLaunchSpec={onLaunchSpec} />}

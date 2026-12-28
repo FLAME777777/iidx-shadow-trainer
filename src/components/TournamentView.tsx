@@ -51,6 +51,8 @@ interface TournamentViewProps {
   onLoadSavedChart: (item: SavedChartItem) => void;
   onUpdateSettings: (updater: (prev: PlaySettings) => PlaySettings) => void;
   onAttempt: (attempt: TournamentAttempt | null) => void;
+  /** 大会の設定に切り替える前に、いまの設定を取っておく */
+  onBorrowSetup: () => void;
 }
 
 type Run = (task: () => Promise<ReactNode>) => Promise<void>;
@@ -136,7 +138,7 @@ function CreateForm({ current, settings, run, onCreated }: { current: ArenaSourc
   );
 }
 
-function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, onPlayBms, onLoadSavedChart, onUpdateSettings, onAttempt }: Omit<TournamentViewProps, 'current'> & {
+function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, onPlayBms, onLoadSavedChart, onUpdateSettings, onAttempt, onBorrowSetup }: Omit<TournamentViewProps, 'current'> & {
   stored: StoredTournament;
   now: number;
   run: Run;
@@ -157,6 +159,7 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
     const placement = t.rules.placements.includes(settings.placement) ? settings.placement : t.rules.placements[0];
     const draw = needsDraw(t, placement) ? () => nextDraw(t.id, song.chartHash, me.id) : null;
     const seed = draw?.();
+    onBorrowSetup();
     onUpdateSettings((s) => ({ ...s, placement, ...(seed === undefined ? {} : { placementSeed: seed }), gaugeType: t.rules.gaugeType, judgeTiming: t.rules.judgeTiming, playbackRate: 1, judgeEnabled: true }));
     if (song.source.kind === 'bms') onPlayBms(base);
     else onLoadSavedChart({ id: t.id, title: t.title, comment: '', createdAt: new Date(t.startsAt).toISOString(), config: song.source.config, placement, ...(seed === undefined ? {} : { placementSeed: seed }), playbackRate: 1 });

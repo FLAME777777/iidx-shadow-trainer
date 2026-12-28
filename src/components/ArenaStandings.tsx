@@ -33,7 +33,7 @@ export function StandingsTable({ room, myId }: { room: RoomView; myId: string })
 }
 
 /** プレイ画面の端に出す、開始までの秒数と順位 */
-export function ArenaStandings({ arena: { client, state }, onRetire, onReturn }: { arena: Arena; onRetire: () => void; onReturn: () => void }) {
+export function ArenaStandings({ arena: { client, state }, notice, onRetire, onReturn }: { arena: Arena; notice: string | null; onRetire: () => void; onReturn: () => void }) {
   const { room, myId } = state;
   const phase = room?.phase;
   const [left, setLeft] = useState(0);
@@ -63,6 +63,7 @@ export function ArenaStandings({ arena: { client, state }, onRetire, onReturn }:
         <strong>{phase === 'result' ? '結果' : left > 0 ? `開始まで ${left}` : '対戦中'}</strong>
         {playing ? <button className="btn btn-sm" onClick={onRetire}>棄権</button> : <button className="btn btn-sm" onClick={onReturn}>部屋に戻る</button>}
       </div>
+      {notice && <div className="status-wait" role="status">{notice}</div>}
       <StandingsTable room={room} myId={myId} />
     </aside>
   );

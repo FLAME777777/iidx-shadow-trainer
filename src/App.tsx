@@ -107,6 +107,8 @@ import {
 } from './engine/renderer';
 import type { RunBundle, RunOutcome, RunRecord } from './engine/runTypes';
 import type { BestRun } from './engine/playAnalysis';
+import { pickBorrowed } from './ownSetup';
+import type { OwnSetup } from './ownSetup';
 import { songKeyOfChart } from './engine/runIndex';
 import { buildPlayResult, findBestOfSong, loadBestRun } from './playResult';
 import {
@@ -247,6 +249,9 @@ export default function App() {
   /** 選曲から始めた BMS。null なら、下の設定から生成した譜面を流す */
   const [bmsChart, setBmsChart] = useState<ChartData | null>(null);
   const [attempt, setAttempt] = useState<TournamentAttempt | null>(null);
+  /** アリーナ・大会の設定に切り替える前の、自分の設定。終わったら戻す */
+  const [ownSetup, setOwnSetup] = useState<OwnSetup | null>(null);
+  const [matchNotice, setMatchNotice] = useState<string | null>(null);
   const [genConfig, setGenConfigOnly] = useState<GeneratorConfig>(() => ({
     ...DEFAULT_GENERATOR_CONFIG,
   }));
@@ -357,7 +362,9 @@ export default function App() {
   const arena = useArena();
   const { client: arenaClient, state: arenaState } = arena;
   /** 今の対戦。null なら対戦中ではない */
-  const matchRef = useRef<{ chartHash: string; started: boolean } | null>(null);
+  const matchRef = useRef<{ chartHash: string; started: boolean; hiddenAt?: number } | null>(null);
+  /** 対戦中に画面が裏へ回っている間だけ、元のタブの題名を持つ */
+  const titleRef = useRef<string | null>(null);
   const finishMatchRef = useRef<(bundle: RunBundle) => void>(() => {});
   const sessionRef = useRef<PlaySession | null>(null);
   if (!sessionRef.current) {
@@ -466,8 +473,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    savePlaySettings(settings);
-  }, [settings]);
+    // 部屋や大会の設定で遊んでいる間に閉じても、次に開いたときは自分の設定に戻る
+    savePlaySettings(ownSetup ? { ...settings, ...ownSetup.settings } : settings);
+  }, [settings, ownSetup]);
 
   useEffect(() => {
     saveSavedCharts(savedCharts);
@@ -911,9 +919,23 @@ export default function App() {
     }
   };
 
+  /** いまの設定を取っておく。続けて遊ぶときは、最初に取っておいたものを使う */
+  const borrowSetup = () => setOwnSetup((own) => own ?? { settings: pickBorrowed(settings), genConfig, bmsChart, targetTags, presetId: selectedPresetId });
+  const giveBackSetup = () => {
+    if (!ownSetup) return;
+    setOwnSetup(null);
+    setSettings((s) => ({ ...s, ...ownSetup.settings }));
+    setGenConfig(ownSetup.genConfig);
+    setBmsChart(ownSetup.bmsChart);
+    setTargetTags(ownSetup.targetTags);
+    setSelectedPresetId(ownSetup.presetId);
+    setAttempt(null);
+  };
+
   const retireMatch = () => {
     if (!matchRef.current) return;
     matchRef.current = null;
+    giveBackSetup();
     arenaClient.send({ type: 'retire' });
   };
 
@@ -1035,7 +1057,11 @@ export default function App() {
     const base = arenaClient.baseChart();
     if (!spec || !base || me?.state !== 'playing' || !me.chartHash || !me.placement) return;
     const { chartHash, placement: myPlacement } = me;
+    matchRef.current = null;
     pausePlayback();
+    borrowSetup();
+    setAttempt(null);
+    setMatchNotice(null);
     matchRef.current = { chartHash, started: false };
     setPlayResult(null);
     setShowCalibrationModal(false);
@@ -1088,7 +1114,7 @@ export default function App() {
   const { completeRuns, bmsRuns: playedBms } = runHistory;
   useEffect(() => {
     let alive = true;
-const terms = { timing: settings.judgeTiming, rate: settings.playbackRate, placement: settings.placement };
+    const terms = { timing: settings.judgeTiming, rate: settings.playbackRate, placement: settings.placement };
     const found = baseChart.config.infinite ? Promise.resolve(null) : loadBestRun(baseChart.source ? playedBms : completeRuns, songKeyOfChart(baseChart, GENERATOR_VERSION), terms);
     void found.catch(() => null).then((best) => {
       if (alive) setBestRun(best);
@@ -1165,11 +1191,17 @@ const terms = { timing: settings.judgeTiming, rate: settings.playbackRate, place
     else if (RANDOM_PLACEMENTS.includes(settings.placement)) retryShuffled();
   };
 
+  /** 大会は続けて挑戦するので、戻すのは画面を離れるとき */
+  const closeResult = () => {
+    setPlayResult(null);
+    if (!attempt && room) giveBackSetup();
+  };
+
   /** いちばん手前に開いているものを閉じる */
   const closeOverlay = () => {
     if (replayBundle) return setReplayBundle(null);
     setSavedRun(null);
-    setPlayResult(null);
+    closeResult();
   };
 
   const actionsRef = useRef({
@@ -1562,9 +1594,22 @@ const terms = { timing: settings.judgeTiming, rate: settings.playbackRate, place
       keyboard.releaseAll(actions);
     };
     const onVisibilityChange = () => {
+      const match = matchRef.current;
       if (document.hidden) {
         releaseAllKeyboardLanes();
-        actionsRef.current.pausePlayback();
+        if (!match) return actionsRef.current.pausePlayback();
+        // 対戦は止めない。打てなかったノーツが見逃しになるだけで、得にはならない
+        match.hiddenAt = performance.now();
+        frameLog.pause();
+        titleRef.current ??= document.title;
+        document.title = '対戦中です。戻ってください';
+      } else {
+        if (titleRef.current !== null) document.title = titleRef.current;
+        titleRef.current = null;
+        if (!match?.hiddenAt) return;
+        const seconds = Math.round((performance.now() - match.hiddenAt) / 1000);
+        match.hiddenAt = undefined;
+        if (match.started) setMatchNotice(`${seconds}秒間、画面が裏に回っていました。その間のノーツは見逃しになります。`);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1644,6 +1689,7 @@ const terms = { timing: settings.judgeTiming, rate: settings.playbackRate, place
 
   const handleLeaveToHome = (targetTab: HomeTab = 'hub') => {
     pausePlayback();
+    giveBackSetup();
     setPlayResult(null);
     setHomeInitialTab(targetTab);
     setView('home');
@@ -2092,6 +2138,7 @@ const terms = { timing: settings.judgeTiming, rate: settings.playbackRate, place
           }
           onUpdateSettings={(updater) => setSettings(updater)}
           onTournamentAttempt={setAttempt}
+          onBorrowSetup={borrowSetup}
           onOpenControllerModal={() => setShowControllerModal(true)}
           onUploadCoverMedia={(slot, e) => void handleUploadCoverMedia(slot, e)}
           onClearCoverMedia={(slot) => void handleClearCoverMedia(slot)}
@@ -2104,7 +2151,7 @@ const terms = { timing: settings.judgeTiming, rate: settings.playbackRate, place
             isTheaterActive ? 'theater' : ''
           }`}
         >
-          <ArenaStandings arena={arena} onRetire={pausePlayback} onReturn={() => handleLeaveToHome('arena')} />
+          <ArenaStandings arena={arena} notice={matchNotice} onRetire={pausePlayback} onReturn={() => handleLeaveToHome('arena')} />
           <section className="play-section">
             <div className="hud-column">
               <div className="hud-box">
@@ -4408,7 +4455,7 @@ const terms = { timing: settings.judgeTiming, rate: settings.playbackRate, place
             rerollChart();
           }}
           onResetBreakTimer={() => setContinuousPlaySec(0)}
-          onClose={() => setPlayResult(null)}
+          onClose={closeResult}
         />
       )}
       {savedRun && (
