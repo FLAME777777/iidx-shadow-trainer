@@ -2065,3 +2065,87 @@
   color: #7dd3fc;
   font-size: 18px;
 }
+
+.lamp-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 8px 0 4px;
+}
+
+.lamp-tile {
+  display: flex;
+  flex: 1 1 110px;
+  flex-direction: column;
+  padding: 10px 12px;
+  border: 1px solid #1e293b;
+  border-radius: 8px;
+}
+
+.lamp-tile strong {
+  font-size: 20px;
+}
+
+.offset-row summary {
+  display: grid;
+  grid-template-columns: 72px minmax(80px, 1fr) 72px 60px;
+  gap: 12px;
+  align-items: center;
+  padding: 6px 4px;
+  cursor: pointer;
+}
+
+.offset-row summary:hover {
+  background: #1e293b;
+}
+
+.offset-bar {
+  position: relative;
+  height: 18px;
+}
+
+.offset-bar i {
+  position: absolute;
+}
+
+.offset-zero {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  border-left: 1px solid #475569;
+}
+
+.offset-fill {
+  top: 4px;
+  height: 10px;
+}
+
+.offset-fill.good {
+  border-radius: 0 4px 4px 0;
+  background: #3b82f6;
+}
+
+.offset-fill.bad {
+  border-radius: 4px 0 0 4px;
+  background: #e05252;
+}
+
+.offset-range {
+  top: 8px;
+  height: 2px;
+  background: #e2e8f0;
+}
+
+.offset-value,
+.offset-count {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.offset-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 4px 12px 88px;
+  font-size: 13px;
+}
