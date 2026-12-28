@@ -16,8 +16,10 @@ export interface RunCheck {
 
 /** 開始・終了の記録と譜面の長さのずれを、どこまで許すか */
 const CLOCK_SLACK_MS = 2000;
-/** 実時間と譜面時刻の進み方のずれ。端末の時計の誤差や、音の開始待ちで起きる分を見込む */
-const DRIFT_LIMIT_MS = 250;
+/** 打鍵の時刻が前の打鍵より戻ってよい幅 */
+const BACKWARD_LIMIT_MS = 250;
+/** 実時間と譜面の進む速さの差。端末が重いと音声の時計は一瞬遅れるので、その場のずれではなく、全体を通した速さで見る */
+const SPEED_LIMIT = 0.03;
 /** 人の打鍵のばらつきは、どんなに上手でも数 ms はある */
 const MIN_HUMAN_SD_MS = 2;
 const MIN_SAMPLES = 100;
@@ -52,17 +54,18 @@ export function verifyRun(bundle: RunBundle): RunCheck {
   const lastNote = chart.notes.reduce((m, n) => Math.max(m, n.endTimeMs ?? n.timeMs), 0);
   const elapsed = Date.parse(record.endedAt) - Date.parse(record.startedAt);
   if (!(elapsed + CLOCK_SLACK_MS >= lastNote / record.initialRate)) problems.push('プレイ時間が、譜面の長さより短すぎます');
-  let [low, high] = [Infinity, -Infinity];
-  for (let i = 0; i < inputs.count; i++) {
-    if (i > 0 && inputs.perfMs[i] < inputs.perfMs[i - 1] - DRIFT_LIMIT_MS) {
+  for (let i = 1; i < inputs.count; i++) {
+    if (inputs.perfMs[i] < inputs.perfMs[i - 1] - BACKWARD_LIMIT_MS) {
       problems.push('打鍵の時刻が前後しています');
       break;
     }
-    const offset = inputs.chartMs[i] - inputs.perfMs[i] * record.initialRate;
-    low = Math.min(low, offset);
-    high = Math.max(high, offset);
   }
-  if (!paused && high - low > DRIFT_LIMIT_MS * record.initialRate) notes.push('打鍵の実時刻と、譜面の進み方がずれています');
+  if (!paused && inputs.count >= MIN_SAMPLES) {
+    const last = inputs.count - 1;
+    const real = (inputs.perfMs[last] - inputs.perfMs[0]) * record.initialRate;
+    const speed = (inputs.chartMs[last] - inputs.chartMs[0]) / real;
+    if (!(Math.abs(speed - 1) <= SPEED_LIMIT)) notes.push(`譜面の進む速さが、実時間の ${speed.toFixed(2)} 倍です`);
+  }
 
   // 5. 人の打鍵らしさ
   const deltas = replayRun(bundle).getRecords().filter((r) => !r.missed && !r.isEmptyPoor && Number.isFinite(r.deltaMs)).map((r) => r.deltaMs);

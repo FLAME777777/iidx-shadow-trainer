@@ -1,8 +1,10 @@
 import type { BmsRadarAxis } from '../bms/bmsRadar';
 import type { Profile } from './candidates';
 import { diagnose } from './diagnosis';
+import { HASH_PREFIX } from '../arena/protocol';
 import { buildCard, compareRival, serializeCard } from '../versus/rivalCard';
 import type { PlayerProfile } from '../versus/profile';
+import { difficultyLabel } from './difficulty';
 import { traitConfidence } from './model';
 import { CONFIDENT, recommendFifty, recoverFolder, surpriseFolder, traitFolder } from './folders';
 import { makePractice, weakPoints } from './practice';
@@ -23,6 +25,11 @@ export const QUERIES = {
   }),
   fifty: (p: Profile, options: FolderOptions) => recommendFifty(p, options),
   recover: (p: Profile, options: FolderOptions) => recoverFolder(p, options),
+  /** 手元にある譜面。対戦相手と照らし合わせるのに使う */
+  owned: (p: Profile) =>
+    p.candidates
+      .filter((c) => c.owned && c.md5 !== '')
+      .map((c) => ({ hash: c.md5.slice(0, HASH_PREFIX), title: c.title, level: c.features.levelLabel ?? `≒${difficultyLabel(c.features.difficulty)}` })),
   /** 人に渡すカードの中身 */
   card: (p: Profile, player: PlayerProfile) => serializeCard(buildCard(p, player, p.rivals.map((r) => r.id), confidentIn(p))),
   rivals: (p: Profile, { myId }: { myId: string }) => p.rivals.map((card) => compareRival(p, card, myId, confidentIn(p))),

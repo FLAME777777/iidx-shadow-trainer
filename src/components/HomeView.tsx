@@ -22,10 +22,13 @@ import { BmsSelectView } from './BmsSelectView';
 import { TraitTagList } from './ChartTraits';
 import { NoteColorPanel } from './NoteColorPanel';
 import { RecommendView } from './RecommendView';
+import { ArenaView } from './ArenaView';
+import type { ArenaSpec } from './ArenaView';
+import type { Arena } from '../useArena';
 import { RivalView } from './RivalView';
 import { NoteDesignPanel } from './NoteDesignPanel';
 
-export type HomeTab = 'hub' | 'bms' | 'recommend' | 'rival' | 'analytics' | 'saved' | 'config';
+export type HomeTab = 'hub' | 'bms' | 'recommend' | 'rival' | 'arena' | 'analytics' | 'saved' | 'config';
 
 interface HomeViewProps {
   initialTab: HomeTab;
@@ -38,6 +41,8 @@ interface HomeViewProps {
   liftMedia: CoverMediaAsset | null;
   judgeSkins: Partial<Record<JudgeKind, JudgeSkinAsset>>;
   mediaError: string | null;
+  arena: Arena;
+  arenaSpec: ArenaSpec;
   onStartTraining: () => void;
   onLaunchSpec: (spec: CountermeasureLaunchSpec) => void;
   onLoadSavedChart: (item: SavedChartItem) => void;
@@ -62,6 +67,8 @@ export function HomeView({
   liftMedia,
   judgeSkins,
   mediaError,
+  arena,
+  arenaSpec,
   onStartTraining,
   onLaunchSpec,
   onLoadSavedChart,
@@ -141,6 +148,12 @@ export function HomeView({
             onClick={() => setTab('rival')}
           >
             ライバル
+          </button>
+          <button
+            className={`pill ${tab === 'arena' ? 'active' : ''}`}
+            onClick={() => setTab('arena')}
+          >
+            アリーナ
           </button>
           <button
             className={`pill ${tab === 'analytics' ? 'active' : ''}`}
@@ -236,10 +249,20 @@ export function HomeView({
             </p>
             <div className="hub-cta">ライバルを開く →</div>
           </div>
+
+          <div className="hub-card" onClick={() => setTab('arena')}>
+            <div className="hub-badge">NEW</div>
+            <h2>9. アリーナ</h2>
+            <p>
+              同じ譜面を同じ時刻に始めて、点数を競います（最大8人）。譜面は全員の手元で作るので、曲のファイルは要りません。
+            </p>
+            <div className="hub-cta">アリーナを開く →</div>
+          </div>
         </div>
       )}
 
       {tab === 'bms' && <BmsSelectView />}
+      {tab === 'arena' && <ArenaView arena={arena} current={arenaSpec} savedCharts={savedCharts} settings={settings} />}
       {tab === 'rival' && (
         <RivalView runs={runHistory.completeRuns} onLoadSavedChart={onLoadSavedChart} onUpdateSettings={onUpdateSettings} />
       )}
