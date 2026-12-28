@@ -1,5 +1,5 @@
 /** 能力推定の設定値。決めた理由と、値を変えたときの当たり具合は docs/ability.md */
-export const ABILITY_VERSION = '1.0.0';
+export const ABILITY_VERSION = '1.1.0';
 
 export interface AbilitySettings {
   /** 記録の効き目が半分になるまでの日数。成功はゆっくり、失敗は速く古びる */
@@ -29,6 +29,12 @@ export interface AbilitySettings {
   /** ランプごとのずれを、全ランプ共通の推定からどこまで離してよいか */
   lampSd: number;
   lampTraitSd: number;
+  /** 達成した譜面の難易度を高い順に並べて、上から何割の所を「届いている水準」と読むか */
+  reachShare: number;
+  /** その水準から読んだ地力の誤差。大きいほど、最近の記録の方を信じる。Infinity なら使わない */
+  reachSd: number;
+  /** 届いている水準より易しい譜面に残った、日時のない低いランプを推定から外す */
+  dropAbandoned: boolean;
   /** 同じ譜面での得意・不得意（譜面との相性）の幅 */
   chartSd: number;
 }
@@ -48,5 +54,8 @@ export const DEFAULT_ABILITY_SETTINGS: AbilitySettings = {
   traitSd: 0.3,
   lampSd: 0.7,
   lampTraitSd: 0.1,
+  reachShare: 0.2,
+  reachSd: 1,
+  dropAbandoned: true,
   chartSd: 0.7,
 };
