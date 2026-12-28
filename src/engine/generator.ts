@@ -157,7 +157,7 @@ export const TRAINING_PRESETS: TrainingPreset[] = [
   {
     id: 'soflan-step',
     name: '段階加速ソフラン',
-    description: '基本の速さから低速に落ち、2段で高速へ上がる。16小節でひと回り',
+    description: '基本の速さから低速に落ち、2段で高速へ上がる。次は低速に落ちて戻る。32小節でひと回り',
     bpm: [160, 200],
     patch: { mode: 'soflan', soflanType: 'step-up', soflanMinBpm: 100, soflanMaxBpm: 200, scratchRate: 0.08, cnEnabled: false },
   },
@@ -234,7 +234,7 @@ export function applyLevelScaling(
       preset && merged.mode === 'zure' ? Number(atLevel(ZURE_RATE, level).toFixed(2)) : merged.zureRate,
     cnStyle: preset && merged.mode === 'cn' && level <= 3 ? 'hold-and-tap' : merged.cnStyle,
     soflanMinBpm: isSoflan ? Math.round(100 * meta.bpmScale) : merged.soflanMinBpm,
-    soflanMaxBpm: isSoflan ? Math.round(200 * meta.bpmScale) : merged.soflanMaxBpm,
+    soflanMaxBpm: isSoflan ? Math.round((bpm * atLevel(SOFLAN_FAST, level)) / 5) * 5 : merged.soflanMaxBpm,
   };
 }
 
@@ -726,6 +726,9 @@ const STAIRS_BACKING: LevelSpan = [0.3, 0.6];
 /** 乱打で、2つ前の打鍵の鍵盤も避ける確率。和音が増える高いレベルでは少し上げる。実譜面にもある折り返しは残す */
 const RANDA_REST_CHANCE = 0.5;
 
+/** 最も速い所の、基本の速さに対する倍率。速くなる実譜面の中央値は1.4倍。元が速い高レベルは抑える */
+const SOFLAN_FAST: LevelSpan = [1.4, 1.25];
+
 function resolveSoflanMeasureBpm(
   config: GeneratorConfig,
   localMeasureIndex: number,
@@ -738,7 +741,9 @@ function resolveSoflanMeasureBpm(
   if (config.soflanType === 'step-up') {
     // 混合では、番が回ってきた小節だけで低速から上げきる
     if (config.mode === 'mix') return Math.round((minB + (span * (localMeasureIndex % 4)) / 3) / 5) * 5;
-    const pos = localMeasureIndex % 16;
+    const pos = localMeasureIndex % 32;
+    // 後ろの16小節は、低速に落ちて戻るだけ。毎回高速まで上げると、変化の回数が実譜面より多くなる
+    if (pos >= 16) return pos >= 21 && pos < 25 ? minB : config.bpm;
     if (pos < 4 || pos >= 12) return config.bpm;
     return pos < 7 ? minB : pos < 9 ? Math.round((minB + span * 0.5) / 5) * 5 : maxB;
   }
@@ -1936,7 +1941,9 @@ export function generateChart(rawConfig: GeneratorConfig): ChartData {
   const usesSoflan =
     config.mode === 'soflan' ||
     (config.mode === 'mix' && config.mixModes.includes('soflan'));
-  const referenceBpm = usesSoflan ? Math.max(soflanMinBpm, soflanMaxBpm) : bpm;
+  // 段階加速は基本の速さに戻るので、表示も基本の速さに合わせる。最高速に合わせると、基本の所が遅く見える
+  const hasBaseSpeed = config.mode === 'soflan' && config.soflanType === 'step-up';
+  const referenceBpm = usesSoflan && !hasBaseSpeed ? Math.max(soflanMinBpm, soflanMaxBpm) : bpm;
   const initialBpm =
     config.mode === 'soflan'
       ? resolveSoflanMeasureBpm(config, 0, measures)

@@ -121,7 +121,7 @@ describe('レベルの範囲', () => {
     const { config } = configForTraits({ ...DEFAULT_GENERATOR_CONFIG, measures: 32 }, 8, ['sofran']);
     const bars = generateChart(config).measureStats.map((m) => m.bpm);
     const main = bars.filter((b) => b === config.bpm).length;
-    expect(main / bars.length).toBeCloseTo(0.5, 1);
+    expect(main / bars.length).toBeCloseTo(0.625, 1);
     expect(new Set(bars).size).toBe(4);
   });
 

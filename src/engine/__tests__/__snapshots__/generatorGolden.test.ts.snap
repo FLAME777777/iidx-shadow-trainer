@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`生成結果の固定 (generator 1.13.0) > 12系統 × 代表レベル × 縦連制御 1`] = `
+exports[`生成結果の固定 (generator 1.14.0) > 12系統 × 代表レベル × 縦連制御 1`] = `
 {
   "axis/Lv1/standard": "6f0378d1cc97a127",
   "axis/Lv1/strict": "6f0378d1cc97a127",
@@ -98,18 +98,18 @@ exports[`生成結果の固定 (generator 1.13.0) > 12系統 × 代表レベル 
   "scratch/Lv5/standard": "cec0104d70ed0f79",
   "scratch/Lv5/strict": "cec0104d70ed0f79",
   "scratch/Lv5/wild": "cec0104d70ed0f79",
-  "soflan/Lv1/standard": "8f788c163f9feee5",
-  "soflan/Lv1/strict": "8f788c163f9feee5",
-  "soflan/Lv1/wild": "0e7d6f528ef52e9f",
-  "soflan/Lv10/standard": "10240cfd6fc5d2e6",
-  "soflan/Lv10/strict": "04b4ae28b5c43271",
-  "soflan/Lv10/wild": "57e691e7dfb6b7eb",
-  "soflan/Lv16/standard": "0222c5db4410702f",
-  "soflan/Lv16/strict": "123732fc1b09eddc",
-  "soflan/Lv16/wild": "dc98467d25b7adec",
-  "soflan/Lv5/standard": "65977e963a884059",
-  "soflan/Lv5/strict": "65977e963a884059",
-  "soflan/Lv5/wild": "923d531b21bb6a13",
+  "soflan/Lv1/standard": "f5eec7073f8cf6da",
+  "soflan/Lv1/strict": "f5eec7073f8cf6da",
+  "soflan/Lv1/wild": "f632a7f6319ee3b4",
+  "soflan/Lv10/standard": "083fb518e37a3177",
+  "soflan/Lv10/strict": "f0c667bab7dac5b7",
+  "soflan/Lv10/wild": "cfba648158de97de",
+  "soflan/Lv16/standard": "706977885315cb48",
+  "soflan/Lv16/strict": "dd54fc09720fb6a7",
+  "soflan/Lv16/wild": "41f38dc1eec930ba",
+  "soflan/Lv5/standard": "539b1b0ebc54266d",
+  "soflan/Lv5/strict": "539b1b0ebc54266d",
+  "soflan/Lv5/wild": "5eff94de7483ea7b",
   "sran/Lv1/standard": "e60303e4c9689acb",
   "sran/Lv1/strict": "9de25f7d3c20032a",
   "sran/Lv1/wild": "e60303e4c9689acb",
@@ -149,7 +149,7 @@ exports[`生成結果の固定 (generator 1.13.0) > 12系統 × 代表レベル 
 }
 `;
 
-exports[`生成結果の固定 (generator 1.13.0) > 17プリセットと8種ドリル 1`] = `
+exports[`生成結果の固定 (generator 1.14.0) > 17プリセットと8種ドリル 1`] = `
 {
   "all-mix": "1a2cdb028592e37f",
   "axis-trill": "2d186d4cb3b6ee78",
@@ -171,7 +171,7 @@ exports[`生成結果の固定 (generator 1.13.0) > 17プリセットと8種ド�
   "heavy-randa": "a997799eb3a74370",
   "scratch-complex": "a4756cd29425842e",
   "scratch-rensara-mix": "8357e4954f69e2df",
-  "soflan-step": "c7ad0c91b2d80e61",
+  "soflan-step": "64342b97bcbd3303",
   "sran-tateren": "410a56a1d19beeed",
   "stairs-24": "285fd118bb87373d",
   "stairs-32": "0dbad44fd66fbed1",
@@ -179,7 +179,7 @@ exports[`生成結果の固定 (generator 1.13.0) > 17プリセットと8種ド�
 }
 `;
 
-exports[`生成結果の固定 (generator 1.13.0) > 配置10種（無限モードの追記込み） 1`] = `
+exports[`生成結果の固定 (generator 1.14.0) > 配置10種（無限モードの追記込み） 1`] = `
 {
   "all-scratch": "edeaece551a799c7",
   "alt-mirror": "6f698b0e564a95f0",
