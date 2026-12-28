@@ -32,7 +32,7 @@ const RECIPES: Record<TraitTag, Recipe> = {
     presetId: 'axis-trill',
     mode: 'axis',
     patch: { axisTrillRate: 0.8 },
-    variants: [{}, { mode: 'drill', drillPattern: 'double-trill' }],
+    variants: [{}, { axisTrillRate: 1 }, { mode: 'drill', drillPattern: 'double-trill' }],
   },
   // BPM 214 を超えると8分の間隔が軸の範囲より短くなる
   axis: {

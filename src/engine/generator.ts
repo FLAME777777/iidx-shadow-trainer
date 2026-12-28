@@ -2,6 +2,7 @@ import { capDensity } from './densityGuard';
 import { ALL_KEYS, laneDensityScale, usedKeys } from './keyLanes';
 import { atLevel, contrastAt, getLevelMeta, modeDensity } from './levels';
 import type { LevelSpan } from './levels';
+import { SLOPE_GAP_MS } from './chartTraits';
 import { createRng } from './prng';
 import { RELAY_GAP_BEATS, cnLengths, cnLoadAt, cnTapStep, startsCnAt } from './cnDesign';
 import { applyLongNotes } from './longNotes';
@@ -704,7 +705,22 @@ const CHORD_SPREAD = 2.2;
 /** その強さ。実譜面では ☆10 でも、打鍵の3割ほどが2鍵以上になる。Lv.13 からの乱打は1まで強める */
 const CHORD_AMOUNT: LevelSpan = [0.3, 0.6];
 /** 軸と軸の間を、少なくとも1鍵で埋める確率 */
-const AXIS_BETWEEN_CHANCE = 0.9;
+const AXIS_BETWEEN_CHANCE: LevelSpan = [0.7, 0.9];
+/** 軸・トリルの起伏を強める指数（Lv.12 まで）。1打に1鍵は置くので、そのままだと山も谷も浅くなる */
+const AXIS_WAVE_POWER = 1.4;
+/** トリルの小節で、後半を8分に落として手を休める確率（Lv.12 まで、山を除く） */
+const TRILL_REST_CHANCE = 0.4;
+/**
+ * ガチ押しを続ける小節（16小節のうち）。実譜面のガチ押しも、曲の一部に固まって出る。
+ * 残りの小節は手を休める所で、設定の密度が全体の平均になるように薄くする。
+ */
+const GACHI_ZONE = [2, 3, 10, 11, 12, 13, 14];
+const GACHI_ZONE_HIGH = [1, 2, 3, 9, 10, 11, 12, 13, 14];
+const GACHI_ZONE_HIGH_FROM = 9;
+/** ガチ押しの小節の、1打の平均鍵数 */
+const GACHI_ZONE_KEYS: LevelSpan = [1.9, 2.1];
+/** 混合の坂で、1小節のうち坂を流す拍の数。残りは8分で手を戻す。Lv.12 からは切らない */
+const slopeBeats = (level: DifficultyLevel): number => (level <= 9 ? 2 : level <= 11 ? 3 : 4);
 /** 階段で、拍の頭にもう1鍵を添える確率 */
 const STAIRS_BACKING: LevelSpan = [0.3, 0.6];
 /** 乱打で、2つ前の打鍵の鍵盤も避ける確率。和音が増える高いレベルでは少し上げる。実譜面にもある折り返しは残す */
@@ -1163,7 +1179,18 @@ function generateChunkMeasures(
       const stepMs = stepSec * 1000;
 
       const maxGachiSimul = Math.min(7, levelMeta.gachiMaxSimul);
-      const gachiWave = 0.88 + (barWave - 0.84) * 0.72;
+      // 混合では、番が来た小節だけがガチ押しなので、休みを作らない
+      const zone = config.level >= GACHI_ZONE_HIGH_FROM ? GACHI_ZONE_HIGH : GACHI_ZONE;
+      const inZone = config.mode === 'mix' || zone.includes(measureIdx % 16);
+      const zoneShare = zone.length / 16;
+      const zoneFactor =
+        (atLevel(GACHI_ZONE_KEYS, config.level) * 1000) / (levelMeta.gachiTargetMs * modeDensity('gachi', config.level));
+      const gachiWave =
+        config.mode === 'mix'
+          ? 0.88 + (barWave - 0.84) * 0.72
+          : inZone
+            ? zoneFactor * (1 + (barWave - 1.1) * 0.35 * contrast)
+            : Math.max(0.3, (1 - zoneShare * zoneFactor) / (1 - zoneShare));
 
       for (let s = 0; s < div; s++) {
         const beat = measureStartBeat + s * stepBeats;
@@ -1172,7 +1199,10 @@ function generateChunkMeasures(
         const expected = density * gachiWave * stepSec;
         const accent = s % 2 === 0 ? 0.3 : -0.2;
         const spread = (rng() - 0.5) * 1.5 + accent;
-        const rawCount = Math.max(1, Math.min(maxGachiSimul, keyCount, Math.round(expected + spread)));
+        const loose = expected + chordShape(s, chordAmount);
+        const rawCount = inZone
+          ? Math.max(1, Math.min(maxGachiSimul, keyCount, Math.round(expected + spread)))
+          : Math.max(0, Math.min(maxGachiSimul, keyCount, Math.floor(loose) + (rng() < loose - Math.floor(loose) ? 1 : 0)));
 
         const count = applyCnRelief(rawCount, timeMs);
         const chosen = new Set<number>();
@@ -1620,10 +1650,12 @@ function generateChunkMeasures(
       }
       const stepBeats = 4 / div;
       const stepSec = (stepBeats * 60) / bpm;
+      const isSlopeBar = config.mode === 'mix' && stepSec * 1000 <= SLOPE_GAP_MS + 1;
 
       for (let s = 0; s < div; s++) {
         // 谷の小節は、後半を8分にして手を休ませる
         if (sparse && s >= div / 2 && s % (div / 8) !== 0) continue;
+        if (isSlopeBar && s >= (div / 4) * slopeBeats(config.level) && s % (div / 8) !== 0) continue;
         const beat = measureStartBeat + s * stepBeats;
         const timeMs = beatToTimeMs(bpmTimeline, beat);
         const expected = density * barWave * stepSec;
@@ -1732,6 +1764,7 @@ function generateChunkMeasures(
       const stepBeats = 0.25;
       const stepSec = (stepBeats * 60) / bpm;
       const useTrillBar = rng() < config.axisTrillRate;
+      const axisWave = contrast === 0 ? barWave ** AXIS_WAVE_POWER : barWave;
 
       if (useTrillBar) {
         const whites = keys.filter((k) => k % 2 === 1);
@@ -1744,13 +1777,15 @@ function generateChunkMeasures(
           : shuffleInPlace(keys.filter((k) => !groupA.includes(k)), rng).slice(0, 2);
 
         // 1打の鍵数は小節ごとに決める。打鍵ごとに変えると、トリルとして続かなくなる
-        const perStep = density * barWave * stepSec;
+        const perStep = density * axisWave * stepSec;
         const amount = Math.floor(perStep) + (rng() < perStep % 1 ? 1 : 0);
+        const restsLate = contrast === 0 && !isPeak && !isValley && rng() < TRILL_REST_CHANCE;
         for (let s = 0; s < 16; s++) {
           const beat = measureStartBeat + s * stepBeats;
           const timeMs = beatToTimeMs(bpmTimeline, beat);
           const group = s % 2 === 0 ? groupA : groupB;
-          if (isValley && s % 8 >= 4 && s % 2 === 1) continue;
+          if (isValley && s % 8 >= 3 && s % 2 === 1) continue;
+          if (restsLate && s >= 8 && s % 2 === 1) continue;
           const accent = s % 4 === 0 && (isPeak || rng() < chordAmount * barWave) ? 1 : 0;
           const rawMax = Math.max(1, Math.min(group.length, amount + accent));
           const maxN = applyCnRelief(rawMax, timeMs);
@@ -1762,6 +1797,8 @@ function generateChunkMeasures(
       } else {
         const axisStepMod = config.axisDivision === 8 ? 2 : 1;
         const freeKeys = keys.filter((k) => !currentAxisLanes.includes(k));
+        // 軸の鍵が加わるぶん、ほかの鍵を控える
+        const axisEase = contrast === 0 ? 0.88 : 1;
         for (let s = 0; s < 16; s++) {
           const beat = measureStartBeat + s * stepBeats;
           const timeMs = beatToTimeMs(bpmTimeline, beat);
@@ -1775,9 +1812,9 @@ function generateChunkMeasures(
             }
           }
 
-          const expected = Math.max(0, density * barWave * stepSec + chordShape(s, chordAmount));
+          const expected = Math.max(0, density * axisWave * axisEase * stepSec + chordShape(s, isValley ? chordAmount * 0.4 : chordAmount));
           // 軸と軸の間に打鍵がないと、軸として押す形にならない
-          const between = s % axisStepMod !== 0 && barWave >= VALLEY_WAVE && rng() < AXIS_BETWEEN_CHANCE ? 1 : 0;
+          const between = s % axisStepMod !== 0 && barWave >= VALLEY_WAVE && rng() < atLevel(AXIS_BETWEEN_CHANCE, config.level) ? 1 : 0;
           const rawTotal = Math.min(
             randaMaxSimul,
             Math.max(between, Math.floor(expected) + (rng() < expected % 1 ? 1 : 0))
