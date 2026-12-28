@@ -97,6 +97,7 @@ const SIMILARITY_ROWS = [
 
 function PracticeReport({ practice }: { practice: Practice }) {
   const { reports } = practice;
+  const compared = reports.some((r) => r.similarity);
   const missed = new Map<string, number>();
   for (const r of reports) for (const f of r.features) if (!f.ok) missed.set(f.label, (missed.get(f.label) ?? 0) + 1);
   const steady = reports.some((r) => r.check?.steadyRhythm);
@@ -105,7 +106,8 @@ function PracticeReport({ practice }: { practice: Practice }) {
       <summary>
         特徴の保持 {percent(practice.kept)}・負荷は元の難所の {practice.difficulty.toFixed(2)} 倍・{practice.tries} 回目で採用
       </summary>
-      <table className="lane-table">
+      {!compared && <p className="panel-sub">元の譜面が手元にないので、近さは測っていません。解説から書き起こした特徴だけで作っています。</p>}
+      {compared && <table className="lane-table">
         <thead><tr><th>元の譜面との近さ</th><th>いちばん近い区間</th><th>基準</th><th>元をずらして自分と重ねると</th></tr></thead>
         <tbody>
           {SIMILARITY_ROWS.map(([key, label, format]) => {
@@ -121,35 +123,81 @@ function PracticeReport({ practice }: { practice: Practice }) {
             );
           })}
         </tbody>
-      </table>
+      </table>}
       {steady && <p className="panel-sub">同じリズムが続く区間では、どんな譜面でも時刻や数がそろいます。そこでは基準の代わりに、元の譜面を数拍ずらして自分と重ねたときと同じくらいまでを、よしとしています。</p>}
       {missed.size > 0 && <p className="panel-sub">元より外れた特徴: {[...missed].map(([label, n]) => `${label}（${n} 区間）`).join('、')}</p>}
     </details>
   );
 }
 
-interface SongPracticeProps {
-  data: BmsChartData;
-  source: ChartSource;
+interface DrillMakerProps {
+  blueprint: Blueprint;
+  original: { data: BmsChartData; analysis: SongAnalysis } | null;
+  /** 最初に選んでおく難しさ */
+  suggested?: Strength;
   onPlay: (chart: ChartData) => void;
 }
 
-/** 曲の難所を調べ、その特徴だけから新しい練習譜面を作る */
-export function SongPractice({ data, source, onPlay }: SongPracticeProps) {
-  const [strength, setStrength] = useState<Strength>('same');
+/** 難しさを選んで難所ドリルを作り、そのまま練習する */
+export function DrillMaker({ blueprint, original, suggested = 'same', onPlay }: DrillMakerProps) {
+  const [strength, setStrength] = useState<Strength>(suggested);
   const [practice, setPractice] = useState<Practice | null>(null);
   const [focus, setFocus] = useState(false);
   const { data: points } = useAbility('weakPoints', null);
-  const { analysis, blueprint } = useMemo((): { analysis: SongAnalysis; blueprint: Blueprint } => {
-    const found = analyzeSong(data);
-    return { analysis: found, blueprint: makeBlueprint(data, { songId: source.md5, chartId: source.md5, title: source.title, artist: source.artist, level: source.level }, LOCAL_FILE, found) };
-  }, [data, source]);
-  const start = analysis.curve[0].timeMs;
-  if (analysis.sections.length === 0) return <span className="panel-sub">練習にするほどの難所は見つかりませんでした</span>;
   const weak = [...new Set((points ?? []).map((p) => LOAD_OF_AXIS[p.axis]))].filter((l) => blueprint.hard.some((h) => hasLoad(h, l)));
   const main = blueprint.overall.mainLoad;
   const tooClose = practice?.reports.some((r) => r.check && !r.check.passed) ?? false;
   const usable = practice !== null && !tooClose && practice.issues.length === 0;
+  return (
+    <>
+      <h4 className="analysis-sub">難所ドリル（30〜60秒）</h4>
+      <div className="inline-row">
+        {STRENGTHS.map((s) => (
+          <button key={s} className={`pill ${strength === s ? 'active' : ''}`} aria-pressed={strength === s} onClick={() => { setStrength(s); setPractice(null); }}>{STRENGTH_LABELS[s]}</button>
+        ))}
+      </div>
+      <span className="panel-sub">
+        守るもの: {SCALING_NOTES[main].keep}{strength !== 'same' && `。変えるもの: ${SCALING_NOTES[main][strength]}`}
+      </span>
+      <label className="panel-sub">
+        <input type="checkbox" checked={focus && weak.length > 0} disabled={weak.length === 0} onChange={(e) => { setFocus(e.target.checked); setPractice(null); }} /> 重点練習
+        {weak.length > 0
+          ? `: この曲にある苦手（${weak.slice(0, 2).map((l) => LOAD_LABELS[l]).join('・')}）を濃くし、その分だけ速さを抑える`
+          : points && points.length > 0 ? ': あなたの苦手な要素は、この曲の難所にほとんどありません' : ': 苦手がまだ分かりません（リコメンドの「地力と得意・不得意」で、プレイ記録から推定します）'}
+      </label>
+      <div className="inline-row">
+        <button className={practice ? 'btn' : 'btn btn-primary'} onClick={() => setPractice(practiceFor(blueprint, strength, randomSeed(), original, focus ? weak : []))}>
+          {practice ? '別の譜面を作る' : 'ドリルを作る'}
+        </button>
+        {usable && <button className="btn btn-primary" onClick={() => onPlay(practiceChart(blueprint, practice, STRENGTH_LABELS[strength]))}>このドリルを練習する</button>}
+      </div>
+      {practice && !usable && (
+        <div className="error-text" role="alert">
+          {tooClose ? '元の譜面に近いものしかできなかったので、使えません。もう一度作ると変わることがあります。' : `譜面として成り立ちませんでした: ${practice.issues[0]}`}
+        </div>
+      )}
+      {practice && <PracticeReport practice={practice} />}
+      <span className="panel-sub">元の譜面のノーツは使わず、傾向と統計の値だけから新しく合成した練習譜面です。元の譜面の再現ではありません。</span>
+    </>
+  );
+}
+
+interface SongPracticeProps {
+  data: BmsChartData;
+  source: ChartSource;
+  suggested?: Strength;
+  onPlay: (chart: ChartData) => void;
+}
+
+/** 曲の難所を調べ、その特徴だけから新しい練習譜面を作る */
+export function SongPractice({ data, source, suggested, onPlay }: SongPracticeProps) {
+  const { analysis, blueprint } = useMemo((): { analysis: SongAnalysis; blueprint: Blueprint } => {
+    const found = analyzeSong(data);
+    return { analysis: found, blueprint: makeBlueprint(data, { songId: source.md5, chartId: source.md5, title: source.title, artist: source.artist, level: source.level }, LOCAL_FILE, found) };
+  }, [data, source]);
+  const original = useMemo(() => ({ data, analysis }), [data, analysis]);
+  const start = analysis.curve[0].timeMs;
+  if (analysis.sections.length === 0) return <span className="panel-sub">練習にするほどの難所は見つかりませんでした</span>;
   return (
     <div className="song-practice">
       <DifficultyChart analysis={analysis} data={data} />
@@ -177,34 +225,7 @@ export function SongPractice({ data, source, onPlay }: SongPracticeProps) {
           {LOADS.map((k) => <li key={k}>{LOAD_LABELS[k]} {analysis.average[k].toFixed(1)}<span className="panel-sub">　{LOAD_CONFIDENCE[k] === 'sure' ? '確か' : '推定'}</span></li>)}
         </ul>
       </details>
-      <h4 className="analysis-sub">難所ドリル（30〜60秒）</h4>
-      <div className="inline-row">
-        {STRENGTHS.map((s) => (
-          <button key={s} className={`pill ${strength === s ? 'active' : ''}`} aria-pressed={strength === s} onClick={() => { setStrength(s); setPractice(null); }}>{STRENGTH_LABELS[s]}</button>
-        ))}
-      </div>
-      <span className="panel-sub">
-        守るもの: {SCALING_NOTES[main].keep}{strength !== 'same' && `。変えるもの: ${SCALING_NOTES[main][strength]}`}
-      </span>
-      <label className="panel-sub">
-        <input type="checkbox" checked={focus && weak.length > 0} disabled={weak.length === 0} onChange={(e) => { setFocus(e.target.checked); setPractice(null); }} /> 重点練習
-        {weak.length > 0
-          ? `: この曲にある苦手（${weak.slice(0, 2).map((l) => LOAD_LABELS[l]).join('・')}）を濃くし、その分だけ速さを抑える`
-          : points && points.length > 0 ? ': あなたの苦手な要素は、この曲の難所にほとんどありません' : ': 苦手がまだ分かりません（リコメンドの「地力と得意・不得意」で、プレイ記録から推定します）'}
-      </label>
-      <div className="inline-row">
-        <button className={practice ? 'btn' : 'btn btn-primary'} onClick={() => setPractice(practiceFor(blueprint, strength, randomSeed(), { data, analysis }, focus ? weak : []))}>
-          {practice ? '別の譜面を作る' : 'ドリルを作る'}
-        </button>
-        {usable && <button className="btn btn-primary" onClick={() => onPlay(practiceChart(blueprint, practice, STRENGTH_LABELS[strength]))}>このドリルを練習する</button>}
-      </div>
-      {practice && !usable && (
-        <div className="error-text" role="alert">
-          {tooClose ? '元の譜面に近いものしかできなかったので、使えません。もう一度作ると変わることがあります。' : `譜面として成り立ちませんでした: ${practice.issues[0]}`}
-        </div>
-      )}
-      {practice && <PracticeReport practice={practice} />}
-      <span className="panel-sub">元の譜面のノーツは使わず、傾向と統計の値だけから新しく合成した練習譜面です。元の譜面の再現ではありません。</span>
+      <DrillMaker blueprint={blueprint} original={original} suggested={suggested} onPlay={onPlay} />
     </div>
   );
 }

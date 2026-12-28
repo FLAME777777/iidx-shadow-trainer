@@ -32,8 +32,9 @@ import { FirstTableChoice } from './TableChooser';
 import { TournamentView } from './TournamentView';
 import type { TournamentAttempt } from './TournamentView';
 import { NoteDesignPanel } from './NoteDesignPanel';
+import { SongListView } from './SongListView';
 
-export type HomeTab = 'hub' | 'bms' | 'recommend' | 'rival' | 'arena' | 'tournament' | 'analytics' | 'saved' | 'config';
+export type HomeTab = 'hub' | 'songs' | 'bms' | 'recommend' | 'rival' | 'arena' | 'tournament' | 'analytics' | 'saved' | 'config';
 
 interface HomeViewProps {
   initialTab: HomeTab;
@@ -43,7 +44,7 @@ interface HomeViewProps {
   runHistory: RunHistory;
   /** 保存してある記録のリザルトを開く */
   onOpenRun: (record: RunRecord) => void;
-  onPlayBms: (chart: ChartData) => void;
+  onPlayBms: (chart: ChartData, from?: HomeTab) => void;
   connectedGamepad: string | null;
   suddenMedia: CoverMediaAsset | null;
   liftMedia: CoverMediaAsset | null;
@@ -147,6 +148,12 @@ export function HomeView({
             onClick={() => setTab('hub')}
           >
             ホーム
+          </button>
+          <button
+            className={`pill ${tab === 'songs' ? 'active' : ''}`}
+            onClick={() => setTab('songs')}
+          >
+            選曲リスト
           </button>
           <button
             className={`pill ${tab === 'bms' ? 'active' : ''}`}
@@ -303,6 +310,7 @@ export function HomeView({
         </div>
       )}
 
+      {tab === 'songs' && <SongListView runs={runHistory.bmsRuns} practiceRuns={completeRuns} onPlay={(chart) => onPlayBms(chart, 'songs')} onLaunchSpec={onLaunchSpec} />}
       {tab === 'bms' && <BmsSelectView onPlay={onPlayBms} runs={runHistory.bmsRuns} onOpenRun={onOpenRun} />}
       {tab === 'arena' && <ArenaView arena={arena} current={arenaSpec} savedCharts={savedCharts} settings={settings} />}
       {tab === 'rival' && (

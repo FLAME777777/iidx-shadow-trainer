@@ -7,6 +7,7 @@ import { traitConfidence } from './model';
 import { CONFIDENT, autoMinLevel, recommendFifty, recoverFolder, surpriseFolder, traitFolder } from './folders';
 import { makePractice, weakPoints } from './practice';
 import type { PracticeStage } from './practice';
+import { buildCatalog } from '../song/catalog';
 import type { FolderOptions, TraitFolderOptions } from './folders';
 
 const confidentIn = (p: Profile) => (axis: BmsRadarAxis): boolean => traitConfidence(p.ability, axis) >= CONFIDENT;
@@ -27,6 +28,7 @@ export const QUERIES = {
   /** 人に渡すカードの中身 */
   card: (p: Profile, player: PlayerProfile) => serializeCard(buildCard(p, player, p.rivals.map((r) => r.id), confidentIn(p))),
   rivals: (p: Profile, { myId }: { myId: string }) => p.rivals.map((card) => compareRival(p, card, myId, confidentIn(p))),
+  songs: (p: Profile) => buildCatalog(p),
   diagnosis: (p: Profile) => diagnose(p),
   surprise: (p: Profile) => surpriseFolder(p),
   trait: (p: Profile, { axis, ...options }: TraitFolderOptions & { axis: BmsRadarAxis }) => traitFolder(p, axis, options),

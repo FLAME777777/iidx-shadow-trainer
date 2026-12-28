@@ -6,6 +6,7 @@ import type { CalibrationTapHandler } from './components/CalibrationModal';
 import { ControllerModal } from './components/ControllerModal';
 import { TraitPicker, TraitTagList, formatTags } from './components/ChartTraits';
 import { PLACEMENT_OPTIONS } from './components/placementOptions';
+import { pressMenu, turnMenu } from './menuInput';
 import { HomeView } from './components/HomeView';
 import type { HomeTab } from './components/HomeView';
 import { InlineNumberInput } from './components/InlineNumberInput';
@@ -248,6 +249,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ControlTab>('generator');
   /** 選曲から始めた BMS。null なら、下の設定から生成した譜面を流す */
   const [bmsChart, setBmsChart] = useState<ChartData | null>(null);
+  /** 選曲した画面。「選曲に戻る」で開く */
+  const [pickedFrom, setPickedFrom] = useState<HomeTab>('bms');
   const [attempt, setAttempt] = useState<TournamentAttempt | null>(null);
   /** アリーナ・大会の設定に切り替える前の、自分の設定。終わったら戻す */
   const [ownSetup, setOwnSetup] = useState<OwnSetup | null>(null);
@@ -1346,6 +1349,7 @@ export default function App() {
               return;
             }
             if (viewRef.current === 'home') {
+              if (turnMenu(scaledDelta * (settingsRef.current.side === '1P' ? -1 : 1))) return;
               const home = document.querySelector('.home-container');
               if (home) home.scrollTop += scrollPx;
               return;
@@ -1385,6 +1389,10 @@ export default function App() {
               return;
             }
             if (overlayRef.current) return;
+            if (viewRef.current === 'home') {
+              if (kind === 'press' && !showControllerModalRef.current) pressMenu(lane);
+              return;
+            }
             if (viewRef.current === 'play' && engine.isPlaying() && engine.getCountdownMs() <= 0) {
               if (kind === 'press') actionsRef.current.bumpDailyPress();
               session.input(
@@ -1710,7 +1718,8 @@ export default function App() {
     setView('play');
   };
 
-  const handlePlayBms = (next: ChartData) => {
+  const handlePlayBms = (next: ChartData, from: HomeTab = 'bms') => {
+    setPickedFrom(from);
     pausePlayback();
     setPlayResult(null);
     setBmsChart(next);
@@ -2455,7 +2464,7 @@ export default function App() {
                   <RandomTrainer config={chart.config} seed={settings.placementSeed} onSeed={(seed) => setSettings((s) => ({ ...s, placementSeed: seed }))} />
                 )}
                 <div className="inline-row">
-                  <button className="btn btn-sm" onClick={() => handleLeaveToHome('bms')}>選曲に戻る</button>
+                  <button className="btn btn-sm" onClick={() => handleLeaveToHome(pickedFrom)}>選曲に戻る</button>
                   <button className="btn btn-sm" onClick={() => setBmsChart(null)}>生成した譜面に戻る</button>
                 </div>
               </div>
