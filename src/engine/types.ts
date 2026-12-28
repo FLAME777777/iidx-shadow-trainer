@@ -209,7 +209,10 @@ export interface BpmSegment {
 /** 生成したのではない譜面の出どころ */
 export interface ChartSource {
   kind: 'bms';
+  /** 譜面を指す鍵。記録・難易度表・ほかのプレイヤーの成績と、これで結びつける */
   md5: string;
+  /** ファイルの中身の確認用。譜面を受け渡すときだけ、計算できれば付ける */
+  sha256?: string;
   title: string;
   artist: string;
   level: string;

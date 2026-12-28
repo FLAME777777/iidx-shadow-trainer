@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { songKeyOf, termsOf } from '../engine/runIndex';
 import { loadRunBundle } from '../engine/runStore';
 import type { RunBundle, RunRecord } from '../engine/runTypes';
 import type { PlayResultPayload, PlaySide } from '../engine/types';
@@ -29,7 +30,7 @@ export function SavedRunResult({ record, runs, side, onReplay, onSelect, startTa
     void (async () => {
       try {
         const bundle = await loadRunBundle(record);
-        const best = await loadBestRun(runs, record.chartHash, record.judgeTiming?.id ?? 'normal', record.id);
+        const best = await loadBestRun(runs, songKeyOf(record), termsOf(record), record);
         if (alive) setLoaded(bundle ? { bundle, result: resultOfRun(bundle, best) } : 'error');
       } catch {
         if (alive) setLoaded('error');

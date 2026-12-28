@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { loadOwnChart } from '../bmsSongs';
+import { loadOwnChart, sourceOfSong } from '../bmsSongs';
 import { chartOfSource } from '../engine/arena/chart';
 import { ARENA_PLACEMENTS } from '../engine/arena/protocol';
 import type { ArenaSource } from '../engine/arena/protocol';
@@ -26,7 +26,7 @@ const save = (text: string, name: string): void => downloadBlob(new Blob([text],
 const when = (ms: number): string => new Date(ms).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 const findOwn = async (source: ChartSource): Promise<ChartData | null> => {
-  const data = await loadOwnChart(source.md5);
+  const data = await loadOwnChart(source);
   return data && bmsToChart(data, source);
 };
 const baseOf = (song: TournamentSong): Promise<ChartData | null> => songBase(song, findOwn);
@@ -81,8 +81,7 @@ function CreateForm({ current, settings, run, onCreated }: { current: ArenaSourc
     setSongs([...songs, song]);
   };
   const addBms = (picked: BmsSong) => run(async () => {
-    const { md5, title: name, artist, level } = picked;
-    const source: ChartSource = { kind: 'bms', md5, title: name, artist, level };
+    const source = await sourceOfSong(picked);
     const base = await findOwn(source);
     if (!base) throw new Error('この譜面を読めません');
     add(songOf(source, base));

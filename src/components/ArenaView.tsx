@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from 'react';
-import { bmsSongs, loadOwnChart } from '../bmsSongs';
+import { bmsSongs, loadOwnChart, sourceOfSong } from '../bmsSongs';
 import { ARENA_PLACEMENTS, HASH_PREFIX, MAX_PLAYERS } from '../engine/arena/protocol';
 import type { ArenaChart, RoomChart } from '../engine/arena/protocol';
 import type { BmsSong } from '../engine/bms/bmsFile';
@@ -107,10 +107,9 @@ export function ArenaView({ arena, current, savedCharts, settings }: ArenaViewPr
   const proposeBms = async (song: BmsSong) => {
     setProblem(null);
     try {
-      const data = await loadOwnChart(song.md5);
+      const data = await loadOwnChart(song);
       if (!data) throw new Error('この譜面を読めません');
-      const { md5, title, artist, level } = song;
-      client.proposeChart({ ...current, source: { kind: 'bms', md5, title, artist, level } }, data);
+      client.proposeChart({ ...current, source: await sourceOfSong(song) }, data);
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
     }

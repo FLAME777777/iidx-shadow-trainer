@@ -9,7 +9,9 @@ import { ReplayPlayer, buildDigest, replayRun } from '../replay';
 import type { RunBundle } from '../runTypes';
 import { DEFAULT_GENERATOR_CONFIG, DEFAULT_PLAY_SETTINGS } from '../share';
 import type { ChartData } from '../types';
-import { findBestRun } from '../../playResult';
+import { bestSummary, songKeyOf, termsOf } from '../runIndex';
+import { toPlayHistory } from '../runStore';
+import type { RunRecord } from '../runTypes';
 
 const config = { ...DEFAULT_GENERATOR_CONFIG, measures: 16, cnEnabled: true, cnRate: 0.2, seed: 77 };
 
@@ -108,16 +110,42 @@ describe('レーンの並び', () => {
 });
 
 describe('自己ベスト', () => {
-  it('同じ譜面・同じ判定幅の、いちばん高いスコアを選ぶ', () => {
-    const run = (id: string, exScore: number, startedAt: string, timing = 'normal') =>
-      ({ ...bundle.record, id, startedAt, judgeTiming: { ...bundle.record.judgeTiming!, id: timing as 'normal' }, digest: { ...bundle.record.digest, exScore } });
-    const runs = [run('d', 900, '2026-04', 'strict'), run('c', 500, '2026-03'), run('b', 700, '2026-02'), run('a', 700, '2026-01')];
-    const hash = bundle.record.chartHash;
-    expect(findBestRun(runs, hash, 'normal')?.id).toBe('a');
-    expect(findBestRun(runs, 'other', 'normal')).toBeNull();
+  const run = (id: string, exScore: number, startedAt: string, patch: Partial<RunRecord> = {}): RunRecord =>
+    ({ ...bundle.record, id, startedAt, digest: { ...bundle.record.digest, exScore }, ...patch });
+  const key = songKeyOf(bundle.record);
+  const terms = termsOf(bundle.record);
+
+  it('同じ譜面・同じ条件の、いちばん高いスコアを選ぶ', () => {
+    const easy = { judgeTiming: { ...bundle.record.judgeTiming!, id: 'easy' as const } };
+    const runs = [run('d', 900, '2026-04', easy), run('e', 950, '2026-05', { initialRate: 0.5 }), run('f', 990, '2026-06', { placement: 'h-random' }), run('c', 500, '2026-03'), run('b', 700, '2026-02'), run('a', 700, '2026-01')];
+    expect(bestSummary(runs, key, terms)).toMatchObject({ record: { id: 'a' }, count: 3 });
+    expect(bestSummary(runs, 'other', terms)).toBeNull();
     // その記録より前だけを比べる
-    expect(findBestRun(runs, hash, 'normal', 'b')?.id).toBe('a');
-    expect(findBestRun(runs, hash, 'normal', 'a')).toBeNull();
+    expect(bestSummary(runs, key, terms, runs[4])?.record.id).toBe('a');
+    expect(bestSummary(runs, key, terms, runs[5])).toBeNull();
+  });
+
+  it('RANDOM を引き直しても同じ曲とみなし、配置後のハッシュでは分けない', () => {
+    const runs = [run('new', 600, '2026-02', { placement: 'random', placementSeed: 2, chartHash: '2'.repeat(16) }), run('old', 800, '2026-01', { placement: 'random', placementSeed: 1, chartHash: '1'.repeat(16) })];
+    expect(bestSummary(runs, key, { ...terms, placement: 'mirror' })).toMatchObject({ record: { id: 'old' }, count: 2 });
+    expect(toPlayHistory(runs).map((e) => e.playCount)).toEqual([2, 2]);
+    // 設定（Seed を含む）か生成の版が違えば、別の譜面
+    expect(songKeyOf(run('x', 0, '', { config: { ...bundle.record.config, seed: 99 } }))).not.toBe(key);
+    expect(songKeyOf(run('x', 0, '', { versions: { ...bundle.record.versions, generator: '1.0.0' } }))).not.toBe(key);
+    const bms = (md5: string, chartHash: string) => songKeyOf(run('x', 0, '', { source: { kind: 'bms', md5, title: '', artist: '', level: '' }, chartHash }));
+    expect(bms('a', '1')).toBe(bms('a', '2'));
+    expect(bms('a', '1')).not.toBe(bms('b', '1'));
+  });
+
+  it('1万件の記録があっても、引くのに時間がかからない', () => {
+    const many = Array.from({ length: 10_000 }, (_, i) => run(`m${i}`, i % 900, '2026-01', { config: { ...bundle.record.config, seed: i % 500 } }));
+    const first = performance.now();
+    bestSummary(many, key, terms);
+    const built = performance.now() - first;
+    const again = performance.now();
+    for (let i = 0; i < 1000; i++) bestSummary(many, key, terms);
+    expect((performance.now() - again) / 1000).toBeLessThan(1);
+    expect(built).toBeLessThan(500);
   });
 });
 

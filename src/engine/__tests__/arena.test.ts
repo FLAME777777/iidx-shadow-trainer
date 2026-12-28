@@ -314,7 +314,7 @@ describe('中継サーバーとの通信', () => {
     const path = '../../../tools/arena/server';
     const { startArenaServer } = (await import(/* @vite-ignore */ path)) as { startArenaServer: (port: number, host: string) => Promise<{ port: number; close: () => void }> };
     const server = await startArenaServer(0, '127.0.0.1');
-    const [a, b] = [new ArenaClient((md5) => Promise.resolve(md5 === 'b'.repeat(32) ? BMS : null)), new ArenaClient()];
+    const [a, b] = [new ArenaClient(({ md5 }) => Promise.resolve(md5 === 'b'.repeat(32) ? BMS : null)), new ArenaClient()];
     const until = async (test: () => boolean) => {
       for (let i = 0; i < 300 && !test(); i++) await new Promise((r) => setTimeout(r, 10));
       expect(test()).toBe(true);

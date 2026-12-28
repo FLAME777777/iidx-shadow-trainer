@@ -2,7 +2,7 @@ import { bmsToChart, packBms } from '../bms/bmsChart';
 import type { BmsChartData } from '../bms/bmsChart';
 import { serializeBundle } from '../runArchive';
 import type { RunBundle } from '../runTypes';
-import type { ChartData, PlacementOption } from '../types';
+import type { ChartData, ChartSource, PlacementOption } from '../types';
 import { chartOfSource, cleanArenaSource, placedHash } from './chart';
 import { ServerClock } from './clock';
 import { EVENT_SIZE, MAX_EVENTS } from './ghost';
@@ -29,7 +29,7 @@ const PING_GAP_MS = 120;
 const PING_EVERY_MS = 5000;
 
 /** 手元の BMS を md5 で探す。なければ null */
-export type OwnChartLookup = (md5: string) => Promise<BmsChartData | null>;
+export type OwnChartLookup = (source: Pick<ChartSource, 'md5' | 'sha256'>) => Promise<BmsChartData | null>;
 
 /** 出どころから譜面を作り、相手と照合するためのハッシュを付ける */
 export function describeChart(spec: Omit<ArenaChart, 'chartHash'>, data?: unknown): ArenaChart {
@@ -162,7 +162,7 @@ export class ArenaClient {
     try {
       if (source.kind === 'generated') chart = chartOfSource(source);
       else {
-        const own = await this.findOwn(source.md5);
+        const own = await this.findOwn(source);
         chart = own && bmsToChart(own, source);
       }
     } catch {

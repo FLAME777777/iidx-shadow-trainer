@@ -90,6 +90,10 @@ export interface TraitGenerationResult {
   missing: TraitTag[];
   /** レベルと傾向の想定を超えたレーダーの指標。空なら想定内 */
   excess: RadarExcess[];
+  /** 傾向が出るまでに試した設定の数 */
+  tried?: number;
+  /** 想定を超えて作り直した回数。0回なら付かない */
+  fits?: number;
 }
 
 export function analyzeGenerated(chart: ChartData, rate = 1): ChartTraits {
@@ -186,16 +190,18 @@ export function configForTraits(
   }
   if (targets.length === 0) return { config: { ...base, level }, missing: [], excess: [] };
   let best: TraitGenerationResult | null = null;
+  let tried = 0;
   const candidates = targets.length === 1 ? singleCandidates : mixedCandidates;
   for (const candidate of candidates(base, level, targets, wantSlope)) {
     // 長い譜面は先頭部分で試し、採用候補だけ全体で確かめる
     const long = !candidate.infinite && candidate.measures > MAX_TRIAL_MEASURES;
     let result = check(long ? { ...candidate, measures: MAX_TRIAL_MEASURES } : candidate);
     if (result.missing.length === 0 && long) result = check(candidate);
-    if (result.missing.length === 0) return fitToLimits({ ...result, config: candidate }, check);
+    tried++;
+    if (result.missing.length === 0) return fitToLimits({ ...result, config: candidate, tried }, check);
     if (!best || result.missing.length < best.missing.length) best = { ...result, config: candidate };
   }
-  return best!;
+  return { ...best!, tried };
 }
 
 function checkTraits(
@@ -224,7 +230,10 @@ function fitToLimits(
   check: (config: GeneratorConfig) => TraitGenerationResult
 ): TraitGenerationResult {
   let result = first;
-  for (let i = 0; i < MAX_FITS && result.excess.length > 0; i++) {
+  let fits = 0;
+  const { tried } = first;
+  while (fits < MAX_FITS && result.excess.length > 0) {
+    fits++;
     const config = { ...result.config };
     const ratioOf = (axes: readonly string[]) =>
       Math.min(
@@ -242,9 +251,9 @@ function fitToLimits(
     config.scratchRate = Number((config.scratchRate * scratch).toFixed(2));
     config.cnRate = Number((config.cnRate * ratioOf(['CHARGE'])).toFixed(2));
     result = check(config);
-    if (result.missing.length > 0) return first;
+    if (result.missing.length > 0) return { ...first, fits };
   }
-  return result.excess.length === 0 ? result : first;
+  return { ...(result.excess.length === 0 ? result : first), ...(tried === undefined ? {} : { tried }), ...(fits > 0 ? { fits } : {}) };
 }
 
 /** Seed だけを変える。狙いが外れたら設定から決め直す。 */

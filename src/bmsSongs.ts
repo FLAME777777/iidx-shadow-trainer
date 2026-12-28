@@ -5,6 +5,7 @@ import type { BmsSong } from './engine/bms/bmsFile';
 import type { BmsSound } from './engine/bms/bmsMixer';
 import { decodeBms, parseBms } from './engine/bms/parseBms';
 import { decodeSounds, folderOf, groupFiles, isSoundName } from './engine/bms/soundFiles';
+import type { ChartSource } from './engine/types';
 import { LiveStore } from './liveStore';
 
 /** 画面を止めないよう、この数ごとに一覧を更新する */
@@ -39,10 +40,25 @@ export async function addBmsFiles(files: readonly File[]): Promise<void> {
   bmsScan.set(failed > 0 ? `${failed} 譜面は読めませんでした` : null);
 }
 
-/** 手元にある譜面だけを読む。なければ null */
-export async function loadOwnChart(md5: string): Promise<BmsChartData | null> {
+/** https と localhost 以外では計算できず、null になる */
+async function sha256Of(bytes: ArrayBuffer): Promise<string | null> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) return null;
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** ほかの人と受け渡すときの、譜面の出どころ */
+export async function sourceOfSong({ md5, title, artist, level, file }: BmsSong): Promise<ChartSource> {
+  const sha256 = await sha256Of(await file.arrayBuffer());
+  return { kind: 'bms', md5, title, artist, level, ...(sha256 ? { sha256 } : {}) };
+}
+
+/** 手元にある譜面だけを読む。ないときと、md5 が同じでも sha256 が違うときは null */
+export async function loadOwnChart({ md5, sha256 }: Pick<ChartSource, 'md5' | 'sha256'>): Promise<BmsChartData | null> {
   const song = bmsSongs.get().get(md5);
-  return song ? readBmsChart(new Uint8Array(await song.file.arrayBuffer())).data : null;
+  if (!song) return null;
+  const bytes = await song.file.arrayBuffer();
+  const own = sha256 ? await sha256Of(bytes) : null;
+  return own && own !== sha256 ? null : readBmsChart(new Uint8Array(bytes)).data;
 }
 
 /** 譜面の音を読み込む。譜面が手元にないとき、音が1つも見つからないときは null */

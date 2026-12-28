@@ -1,6 +1,6 @@
 // レーダー6指標を公式値と照合する。譜面・公式値はリポジトリ外に置く。
-// 使い方: node tools/calibration/radarCompare.ts <照合用JSONのフォルダ...> [--charts]
-import { readFileSync, readdirSync } from 'node:fs';
+// 使い方: node tools/calibration/radarCompare.ts <照合用JSONのフォルダ...> [--charts] [--errors=誤差の一覧.csv]
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ChartNote } from '../../src/engine/types.ts';
 import { RADAR_AXES, RADAR_REFERENCE, analyzeChart, radarValue, type RadarValues } from '../../src/engine/chartTraits.ts';
@@ -80,8 +80,9 @@ for (const axis of RADAR_AXES) {
     const es = rs.map((r) => Math.abs(radarValue(axis, r.amounts[axis]) - r.official[axis])).sort((a, b) => a - b);
     if (es.length === 0) return '—';
     const mean = es.reduce((a, b) => a + b, 0) / es.length;
-    return `平均${mean.toFixed(1)} 中央${median(es).toFixed(1)} 90%${es[Math.floor(es.length * 0.9)].toFixed(1)}（${es.length}）`;
+    return `平均${mean.toFixed(1)} 中央${median(es).toFixed(1)} 90%${es[Math.floor(es.length * 0.9)].toFixed(1)} 最大${es.at(-1)!.toFixed(1)}（${es.length}）`;
   };
+  const signed = used.map((r) => radarValue(axis, r.amounts[axis]) - r.official[axis]);
   const low = used.filter((r) => r.official[axis] <= 100);
   const high = used.filter((r) => r.official[axis] > 100);
   const capped = rows.filter((r) => isCapped(r.official[axis]));
@@ -91,9 +92,23 @@ for (const axis of RADAR_AXES) {
     `\n[${axis}] n=${used.length} 相関=${correlation(xs, ys).toFixed(3)} 順位相関=${correlation(ranks(xs), ranks(ys)).toFixed(3)}`,
     `\n  基準量の候補=${refOf(low).toFixed(3)}（現在 ${RADAR_REFERENCE[axis]}）`,
     `\n  ズレ: 100以下 ${errors(low)}  100超 ${errors(high)}`,
+    `\n  偏り（符号つき）: 平均${(signed.reduce((a, b) => a + b, 0) / signed.length).toFixed(1)} 中央${median(signed).toFixed(1)}`,
     `\n  上限張り付き=${capped.length} うち200未満に出たもの=${capped.filter((r) => r.radar[axis] < OFFICIAL_CAP).length}`,
     `\n  公式0なのに実測あり=${rows.filter((r) => r.official[axis] === 0 && r.radar[axis] > 0).length} 公式ありで実測0=${rows.filter((r) => r.official[axis] > 0 && r.amounts[axis] === 0).length}`
   );
+}
+// 1譜面ごとの誤差。平均だけでは、大きく外れた譜面が隠れる。--errors=出力先.csv（リポジトリの外に置くこと）
+const errorsTo = flags.find((f) => f.startsWith('--errors='))?.slice('--errors='.length);
+if (errorsTo) {
+  const lines = rows.flatMap((r) =>
+    RADAR_AXES.filter((a) => r.official[a] >= 5).map((a) => {
+      const value = radarValue(a, r.amounts[a]);
+      const error = isCapped(r.official[a]) ? '' : (value - r.official[a]).toFixed(2);
+      return { a, size: Math.abs(Number(error)), text: [a, r.chart.tag, r.chart.diff, r.official[a], value.toFixed(2), error, isCapped(r.official[a]) ? '上限張り付き' : ''].join(',') };
+    })
+  );
+  lines.sort((x, y) => x.a.localeCompare(y.a) || y.size - x.size);
+  writeFileSync(errorsTo, `\uFEFF指標,譜面,難易度,公式値,本アプリ,誤差,備考\n${lines.map((l) => l.text).join('\n')}\n`);
 }
 if (flags.includes('--charts')) {
   console.log(`\n| 譜面 | ${RADAR_AXES.join(' | ')} |\n|---|${RADAR_AXES.map(() => '---').join('|')}|`);

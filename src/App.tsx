@@ -107,6 +107,7 @@ import {
 } from './engine/renderer';
 import type { RunBundle, RunOutcome, RunRecord } from './engine/runTypes';
 import type { BestRun } from './engine/playAnalysis';
+import { songKeyOfChart } from './engine/runIndex';
 import { buildPlayResult, findBestOfSong, loadBestRun } from './playResult';
 import {
   DEFAULT_GENERATOR_CONFIG,
@@ -116,6 +117,7 @@ import {
   savePlaySettings,
   saveSavedCharts,
 } from './engine/share';
+import { tallied } from './engine/refitStats';
 import { analyzeGenerated, configForTraits, reseedForTraits } from './engine/traitGenerator';
 import { createWarmUpSteps } from './engine/warmUp';
 import { Live, useLiveStore } from './liveStore';
@@ -849,7 +851,7 @@ export default function App() {
     // BMS を選んでいる間に E4 に触れても、生成した譜面に変えない
     if (bmsChart) return;
     const seed = randomSeed();
-    changeChart(() => setGenConfig((c) => reseedForTraits(c, targetTags, seed, wantSlope).config));
+    changeChart(() => setGenConfig((c) => tallied(reseedForTraits(c, targetTags, seed, wantSlope), targetTags).config));
   };
 
   const toggleTargetTag = (tag: TraitTag) => changeChart(() => applyTargetTag(tag));
@@ -869,14 +871,14 @@ export default function App() {
       !next.includes('rensara');
     setGenConfig((c) => {
       const base = dropsScratch ? { ...c, scratchKeys: undefined, scratchOverlap: undefined } : c;
-      return next.length > 0 ? configForTraits(base, base.level, next, slope).config : base;
+      return next.length > 0 ? tallied(configForTraits(base, base.level, next, slope), next).config : base;
     });
   };
 
   const changeSlope = (slope: boolean) => {
     setWantSlope(slope);
     setSelectedPresetId('');
-    setGenConfig((c) => configForTraits(c, c.level, targetTags, slope).config);
+    setGenConfig((c) => tallied(configForTraits(c, c.level, targetTags, slope), targetTags).config);
   };
 
   /** 鍵盤や皿絡みの指定を変える。傾向を選んでいれば、その傾向が出るように作り直す */
@@ -884,7 +886,7 @@ export default function App() {
     setGenConfig((c) => {
       const next = { ...c, ...patch };
       return targetTags.length > 0
-        ? configForTraits(next, next.level, targetTags, wantSlope).config
+        ? tallied(configForTraits(next, next.level, targetTags, wantSlope), targetTags).config
         : next;
     });
   };
@@ -894,7 +896,7 @@ export default function App() {
     setGenConfig((c) => {
       const next = { ...c, rensaraStyles };
       return targetTags.length > 0
-        ? configForTraits(next, next.level, targetTags, wantSlope).config
+        ? tallied(configForTraits(next, next.level, targetTags, wantSlope), targetTags).config
         : applyLevelScaling(next, next.level, selectedPresetId || undefined);
     });
   };
@@ -1086,14 +1088,15 @@ export default function App() {
   const { completeRuns, bmsRuns: playedBms } = runHistory;
   useEffect(() => {
     let alive = true;
-    const found = chart.config.infinite ? Promise.resolve(null) : loadBestRun(chart.source ? playedBms : completeRuns, computeChartHash(chart), settings.judgeTiming);
+const terms = { timing: settings.judgeTiming, rate: settings.playbackRate, placement: settings.placement };
+    const found = baseChart.config.infinite ? Promise.resolve(null) : loadBestRun(baseChart.source ? playedBms : completeRuns, songKeyOfChart(baseChart, GENERATOR_VERSION), terms);
     void found.catch(() => null).then((best) => {
       if (alive) setBestRun(best);
     });
     return () => {
       alive = false;
     };
-  }, [chart, completeRuns, playedBms, settings.judgeTiming]);
+  }, [baseChart, completeRuns, playedBms, settings.judgeTiming, settings.playbackRate, settings.placement]);
 
   // 配置が違っても、同じ曲の中でいちばん良いプレイを並べる
   const bestOfSong = useMemo(
@@ -1751,7 +1754,7 @@ export default function App() {
     setGenConfig((prev) => {
       const next = pick(prev);
       return targetTags.length > 0
-        ? configForTraits({ ...next, seed }, next.level, targetTags, wantSlope).config
+        ? tallied(configForTraits({ ...next, seed }, next.level, targetTags, wantSlope), targetTags).config
         : { ...rescaleLevelKeepingEdits(next, next.level, selectedPresetId || undefined), seed };
     });
   });
