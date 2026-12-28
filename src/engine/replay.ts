@@ -32,49 +32,96 @@ export const windowsOf = (record: RunRecord): JudgeWindows =>
 /** 離れた空打ちも空POORになっていた版 */
 const EMPTY_POOR_ANYWHERE_VERSIONS: ReadonlySet<string> = new Set(['1.0.0', '1.1.0']);
 
-/** 保存した記録から、画面も音も使わずに判定を最初からやり直す。空打ちの扱いと判定幅は、記録したときに合わせる。 */
-export function replayRun({ record, chart, inputs }: RunBundle): JudgeEngine {
-  const judge = new JudgeEngine({
-    emptyPoorAnywhere: EMPTY_POOR_ANYWHERE_VERSIONS.has(record.versions.judge),
-  });
-  judge.reset(
-    chart.notes.slice(0, record.initialNoteCount),
-    record.initialGaugeType,
-    windowsOf(record)
-  );
-  if (record.start.kind !== 'start') judge.resetFromTime(record.start.chartMs);
+/**
+ * 保存した記録を、譜面の時刻に合わせて少しずつ再演する。空打ちの扱いと判定幅は、記録したときに合わせる。
+ * 判定は打鍵の時刻だけで決まるので、どんな刻みや速さで進めても、最後の成績は記録と同じになる。
+ */
+export class ReplayPlayer {
+  public readonly bundle: RunBundle;
+  /** 今押している鍵盤 */
+  public activeLanes: boolean[] = new Array<boolean>(8).fill(false);
+  private engine!: JudgeEngine;
+  private nextInput = 0;
+  private nextControl = 0;
 
-  const advance = (ms: number | null) => {
-    if (ms !== null && Number.isFinite(ms)) judge.update(ms, 0);
-  };
-  const apply = (c: RunControl) => {
-    if (c.type === 'gauge') {
-      advance(c.watermarkMs);
-      judge.setGaugeType(c.gaugeType);
-    } else if (c.type === 'extend') {
-      advance(c.watermarkMs);
-      judge.updateNotes(chart.notes.slice(0, c.noteCount));
-    }
-  };
+  public constructor(bundle: RunBundle) {
+    this.bundle = bundle;
+    this.rewind();
+  }
 
-  let ci = 0;
-  for (let i = 0; i <= inputs.count; i++) {
-    while (ci < record.controls.length && record.controls[ci].atInput <= i) {
-      apply(record.controls[ci++]);
-    }
-    if (i === inputs.count) break;
-    advance(inputs.watermarkMs[i]);
-    if (inputs.judged[i]) {
-      judge.handleInput(
-        inputs.lane[i],
-        inputs.kind[i] === 0 ? 'press' : 'release',
-        inputs.chartMs[i],
-        0
-      );
+  public get judge(): JudgeEngine {
+    return this.engine;
+  }
+
+  private rewind(): void {
+    const { record, chart } = this.bundle;
+    this.engine = new JudgeEngine({
+      emptyPoorAnywhere: EMPTY_POOR_ANYWHERE_VERSIONS.has(record.versions.judge),
+    });
+    this.engine.reset(
+      chart.notes.slice(0, record.initialNoteCount),
+      record.initialGaugeType,
+      windowsOf(record)
+    );
+    if (record.start.kind !== 'start') this.engine.resetFromTime(record.start.chartMs);
+    this.nextInput = 0;
+    this.nextControl = 0;
+    this.activeLanes = new Array<boolean>(8).fill(false);
+  }
+
+  private settle(ms: number | null, perfMs: number): void {
+    if (ms !== null && Number.isFinite(ms)) this.engine.update(ms, perfMs);
+  }
+
+  private applyControls(perfMs: number): void {
+    const { record, chart } = this.bundle;
+    while (this.nextControl < record.controls.length && record.controls[this.nextControl].atInput <= this.nextInput) {
+      const c: RunControl = record.controls[this.nextControl++];
+      if (c.type === 'gauge') {
+        this.settle(c.watermarkMs, perfMs);
+        this.engine.setGaugeType(c.gaugeType);
+      } else if (c.type === 'extend') {
+        this.settle(c.watermarkMs, perfMs);
+        this.engine.updateNotes(chart.notes.slice(0, c.noteCount));
+      }
     }
   }
-  advance(record.finalWatermarkMs);
-  return judge;
+
+  /** chartMs（判定に使う時刻）までの打鍵を流す。perfMs は、判定の表示が始まる時刻になる */
+  public advance(chartMs: number, perfMs: number): void {
+    const { inputs, record } = this.bundle;
+    for (;;) {
+      this.applyControls(perfMs);
+      if (this.nextInput >= inputs.count || inputs.chartMs[this.nextInput] > chartMs) break;
+      const i = this.nextInput++;
+      this.settle(inputs.watermarkMs[i], perfMs);
+      this.activeLanes[inputs.lane[i]] = inputs.kind[i] === 0;
+      if (inputs.judged[i]) {
+        this.engine.handleInput(inputs.lane[i], inputs.kind[i] === 0 ? 'press' : 'release', inputs.chartMs[i], perfMs);
+      }
+    }
+    // 見逃しは、記録したときに確定していた所までしか進めない
+    const next = this.nextInput < inputs.count ? inputs.watermarkMs[this.nextInput] : record.finalWatermarkMs;
+    if (next !== null && Number.isFinite(next)) this.settle(Math.min(chartMs, next), perfMs);
+  }
+
+  /** 残りを最後まで流す */
+  public finish(perfMs = 0): void {
+    this.advance(Number.POSITIVE_INFINITY, perfMs);
+  }
+
+  /** 好きな所へ移る。戻るときは、最初から流し直す */
+  public seek(chartMs: number): void {
+    this.rewind();
+    this.advance(chartMs, 0);
+  }
+}
+
+/** 画面も音も使わずに、判定を最初からやり直す */
+export function replayRun(bundle: RunBundle): JudgeEngine {
+  const player = new ReplayPlayer(bundle);
+  player.finish();
+  return player.judge;
 }
 
 export interface ReplayCheck {

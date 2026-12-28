@@ -8,6 +8,7 @@ import {
 } from '../engine/analytics';
 import { JUDGE_TIMING_LABELS } from '../engine/judge';
 import type { CountermeasureLaunchSpec, DifficultyLevel, JudgeTiming } from '../engine/types';
+import type { RunRecord } from '../engine/runTypes';
 import type { RunHistory } from '../useRunHistory';
 import { PLACEMENT_LABELS } from './placementOptions';
 import { BackupPanel } from './BackupPanel';
@@ -18,6 +19,7 @@ interface AnalyticsViewProps {
   currentLevel: DifficultyLevel;
   judgeTiming: JudgeTiming;
   onLaunchSpec: (spec: CountermeasureLaunchSpec) => void;
+  onOpenRun: (record: RunRecord) => void;
 }
 
 const LANE_LABELS = ['皿', '1鍵', '2鍵', '3鍵', '4鍵', '5鍵', '6鍵', '7鍵'];
@@ -39,8 +41,10 @@ export function AnalyticsView({
   currentLevel,
   judgeTiming,
   onLaunchSpec,
+  onOpenRun,
 }: AnalyticsViewProps) {
   const history = runHistory.entries;
+  const records = useMemo(() => new Map(runHistory.completeRuns.map((r) => [r.id, r])), [runHistory.completeRuns]);
   const profile = useMemo(
     () => computeAnalyticsProfile(history.filter((e) => (e.judgeTiming ?? 'normal') === judgeTiming)),
     [history, judgeTiming]
@@ -257,7 +261,12 @@ export function AnalyticsView({
                     <td>{item.playCount ?? '-'}</td>
                     <td>{item.sdMs !== null ? `±${item.sdMs}ms` : '-'}</td>
                     <td>{item.weakestLane !== null ? LANE_LABELS[item.weakestLane] : '-'}</td>
-                    <td>
+                    <td className="history-actions">
+                      {records.has(item.id) && (
+                        <button className="btn btn-sm" style={{ padding: '2px 7px', fontSize: 11 }} onClick={() => onOpenRun(records.get(item.id)!)}>
+                          リザルト
+                        </button>
+                      )}
                       <button
                         className="btn btn-sm btn-danger"
                         style={{ padding: '2px 7px', fontSize: 11 }}

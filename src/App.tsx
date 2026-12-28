@@ -16,7 +16,10 @@ import { NoteColorPanel } from './components/NoteColorPanel';
 import { NoteDesignPanel } from './components/NoteDesignPanel';
 import { RensaraGapField } from './components/RensaraGapField';
 import { RensaraStylePicker } from './components/RensaraStylePicker';
+import { ReplayView } from './components/ReplayView';
 import { ResultView } from './components/ResultView';
+import { SavedRunResult } from './components/SavedRunResult';
+import { ScorePace } from './components/ScorePace';
 import type { ScratchKeysSetting } from './components/ScratchKeysPicker';
 import { HandclapEngine } from './engine/audio';
 import { showingFullCombo } from './engine/fullCombo';
@@ -92,8 +95,9 @@ import {
   computeHiSpeed,
   renderPlayfield,
 } from './engine/renderer';
-import { computeResultSummary } from './engine/resultStats';
-import type { RunBundle, RunOutcome } from './engine/runTypes';
+import type { RunBundle, RunOutcome, RunRecord } from './engine/runTypes';
+import type { BestRun } from './engine/playAnalysis';
+import { buildPlayResult, findBestRun, loadBestRun } from './playResult';
 import {
   DEFAULT_GENERATOR_CONFIG,
   encodeShareCode,
@@ -136,6 +140,7 @@ import type {
   ScratchRhythmMode,
   ScratchSoundPreset,
   RensaraStyle,
+  ScoreTarget,
   ScratchStyle,
   ScratchVisualMode,
   SoflanType,
@@ -296,6 +301,16 @@ export default function App() {
   const [showControllerModal, setShowControllerModal] = useState(false);
   const [showCalibrationModal, setShowCalibrationModal] = useState(false);
   const [playResult, setPlayResult] = useState<PlayResultPayload | null>(null);
+  /** 直前に保存した打鍵と、開いているリザルトの打鍵 */
+  const lastRunRef = useRef<RunBundle | null>(null);
+  const [resultRun, setResultRun] = useState<RunBundle | null>(null);
+  const [replayBundle, setReplayBundle] = useState<RunBundle | null>(null);
+  /** 履歴から開いた、保存済みの記録 */
+  const [savedRun, setSavedRun] = useState<RunRecord | null>(null);
+  /** 今の譜面の自己ベスト */
+  const [bestRun, setBestRun] = useState<BestRun | null>(null);
+  const bestRunRef = useRef(bestRun);
+  bestRunRef.current = bestRun;
   const dailyStore = useLiveStore(loadDailyPractice);
   const setDailyPractice = dailyStore.set;
   const continuousStore = useLiveStore(() => 0);
@@ -346,6 +361,7 @@ export default function App() {
         appVersion: __APP_VERSION__,
       }),
       (bundle) => {
+        lastRunRef.current = bundle;
         runHistory.record(bundle);
         finishMatchRef.current(bundle);
       }
@@ -586,8 +602,10 @@ export default function App() {
   showControllerModalRef.current = showControllerModal;
   const showCalibrationModalRef = useRef(showCalibrationModal);
   showCalibrationModalRef.current = showCalibrationModal;
-  const playResultRef = useRef(playResult);
-  playResultRef.current = playResult;
+  /** 譜面の上に、リザルトやリプレイを開いている */
+  const overlayOpen = playResult !== null || replayBundle !== null || savedRun !== null;
+  const overlayRef = useRef(overlayOpen);
+  overlayRef.current = overlayOpen;
   const suddenMediaRef = useRef(suddenMedia);
   suddenMediaRef.current = suddenMedia;
   const liftMediaRef = useRef(liftMedia);
@@ -769,34 +787,23 @@ export default function App() {
   };
 
   const openResultModal = (outcome: RunOutcome) => {
-    const completed = outcome === 'full';
     const curChart = chartRef.current;
-    const snap = session.judge.getSnapshot();
-    const summary = computeResultSummary(
-      curChart.notes,
-      session.judge.getRecords(),
-      snap,
-      completed
+    const { estimatedHz, isLowRefreshWarning } = frameMonitorRef.current.getStats();
+    setResultRun(lastRunRef.current);
+    setPlayResult(
+      buildPlayResult({
+        outcome,
+        chart: curChart,
+        placement: settingsRef.current.placement,
+        placementSeed: settingsRef.current.placementSeed,
+        playbackRate: liveRateRef.current,
+        records: session.judge.getRecords(),
+        snapshot: session.judge.getSnapshot(),
+        gaugeHistory: session.judge.getGaugeHistory(),
+        refresh: { estimatedHz, isLowRefreshWarning },
+        best: bestRunRef.current,
+      })
     );
-    const plInfo = PLACEMENT_OPTIONS.find((p) => p.id === settingsRef.current.placement);
-    const fr = frameMonitorRef.current.getStats();
-
-    setPlayResult({
-      outcome,
-      traitLabel: formatTags(analyzeGenerated(curChart, liveRateRef.current)),
-      levelLabel: configLevelLabel(curChart.config),
-      tableTag: configBandLabel(curChart.config),
-      bpm: curChart.config.bpm,
-      playbackRate: liveRateRef.current,
-      placementLabel: plInfo?.label ?? '正規',
-      seed: curChart.config.seed,
-      snapshot: snap,
-      gaugeHistory: [...session.judge.getGaugeHistory()],
-      summary,
-      chartDurationMs: curChart.totalDurationMs,
-      estimatedHz: fr.estimatedHz,
-      isLowRefreshWarning: fr.isLowRefreshWarning,
-    });
   };
 
   /** 生成に時間がかかる長い譜面では、先に「生成中」を画面に出してから変える */
@@ -974,6 +981,7 @@ export default function App() {
       clockMapRef.current.sample(performance.now());
     }
     session.resume(startMs);
+    lastRunRef.current = null;
     frameLog.reset();
     setIsPlaying(true);
   };
@@ -1035,6 +1043,37 @@ export default function App() {
 
   useEffect(() => beginMatchRef.current(), [chart]);
 
+  // スコアグラフで比べる自己ベスト。結果が出たあとは、開いている間のリザルトには影響しない
+  const { completeRuns } = runHistory;
+  useEffect(() => {
+    let alive = true;
+    const run = chart.config.infinite ? null : findBestRun(completeRuns, computeChartHash(chart), settings.judgeTiming);
+    void loadBestRun(run).catch(() => null).then((best) => {
+      if (alive) setBestRun(best);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [chart, completeRuns, settings.judgeTiming]);
+
+  /** 配置を引き直したあと、新しい譜面ができたらすぐに始める */
+  const quickStartRef = useRef(false);
+  const retrySame = () => {
+    setPlayResult(null);
+    handleReset();
+    startPlayback();
+  };
+  const retryShuffled = () => {
+    setPlayResult(null);
+    quickStartRef.current = true;
+    setSettings((s) => ({ ...s, placementSeed: randomSeed() }));
+  };
+  useEffect(() => {
+    if (!quickStartRef.current) return;
+    quickStartRef.current = false;
+    actionsRef.current.togglePlay();
+  }, [chart]);
+
   useEffect(() => {
     if (startAt === null) return;
     const id = setInterval(() => {
@@ -1065,6 +1104,20 @@ export default function App() {
     });
   };
 
+  /** リザルトを開いているときの E3（同じ配置）と E4（違う配置）。リプレイを見ている間は効かせない */
+  const retryFromResult = (kind: 'same' | 'shuffled') => {
+    if (!playResult || replayBundle) return;
+    if (kind === 'same') retrySame();
+    else if (RANDOM_PLACEMENTS.includes(settings.placement)) retryShuffled();
+  };
+
+  /** いちばん手前に開いているものを閉じる */
+  const closeOverlay = () => {
+    if (replayBundle) return setReplayBundle(null);
+    setSavedRun(null);
+    setPlayResult(null);
+  };
+
   const actionsRef = useRef({
     togglePlay,
     toggleFhsMode,
@@ -1075,6 +1128,8 @@ export default function App() {
     bumpDailyPress,
     pausePlayback,
     rerollChart,
+    retryFromResult,
+    closeOverlay,
   });
   actionsRef.current = {
     togglePlay,
@@ -1086,6 +1141,8 @@ export default function App() {
     bumpDailyPress,
     pausePlayback,
     rerollChart,
+    retryFromResult,
+    closeOverlay,
   };
 
   useEffect(() => {
@@ -1136,13 +1193,17 @@ export default function App() {
           isPlaying: () =>
             viewRef.current === 'play' &&
             !showCalibrationModalRef.current &&
-            !playResultRef.current &&
+            !overlayRef.current &&
             engine.isPlaying(),
           onTogglePlay: () => {
+            if (viewRef.current === 'play' && !showCalibrationModalRef.current && overlayRef.current) {
+              actionsRef.current.retryFromResult('same');
+              return;
+            }
             if (
               viewRef.current === 'play' &&
               !showCalibrationModalRef.current &&
-              !playResultRef.current
+              !overlayRef.current
             ) {
               actionsRef.current.togglePlay();
             }
@@ -1151,7 +1212,7 @@ export default function App() {
             if (
               viewRef.current !== 'play' ||
               showCalibrationModalRef.current ||
-              playResultRef.current
+              overlayRef.current
             ) {
               return;
             }
@@ -1164,7 +1225,7 @@ export default function App() {
             if (
               viewRef.current === 'play' &&
               !showCalibrationModalRef.current &&
-              !playResultRef.current
+              !overlayRef.current
             ) {
               actionsRef.current.toggleFhsMode();
             }
@@ -1173,7 +1234,7 @@ export default function App() {
             if (
               viewRef.current !== 'play' ||
               showCalibrationModalRef.current ||
-              playResultRef.current
+              overlayRef.current
             ) {
               return;
             }
@@ -1193,7 +1254,7 @@ export default function App() {
           onScratchScroll: (scaledDelta) => {
             if (showCalibrationModalRef.current) return;
             const scrollPx = scaledDelta * (settingsRef.current.side === '1P' ? -1 : 1) * 4.5;
-            if (showControllerModalRef.current || playResultRef.current) {
+            if (showControllerModalRef.current || overlayRef.current) {
               const modal = document.querySelector('.modal-card');
               if (modal) modal.scrollTop += scrollPx;
               return;
@@ -1209,16 +1270,20 @@ export default function App() {
             if (
               viewRef.current === 'play' &&
               !showCalibrationModalRef.current &&
-              !playResultRef.current
+              !overlayRef.current
             ) {
               actionsRef.current.adjustHiSpeedByStep(direction);
             }
           },
           onRerollChart: () => {
+            if (viewRef.current === 'play' && !showCalibrationModalRef.current && overlayRef.current) {
+              actionsRef.current.retryFromResult('shuffled');
+              return;
+            }
             if (
               viewRef.current === 'play' &&
               !showCalibrationModalRef.current &&
-              !playResultRef.current
+              !overlayRef.current
             ) {
               actionsRef.current.rerollChart();
             }
@@ -1233,7 +1298,7 @@ export default function App() {
               }
               return;
             }
-            if (playResultRef.current) return;
+            if (overlayRef.current) return;
             if (viewRef.current === 'play' && engine.isPlaying() && engine.getCountdownMs() <= 0) {
               if (kind === 'press') actionsRef.current.bumpDailyPress();
               session.input(
@@ -1424,13 +1489,11 @@ export default function App() {
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (viewRef.current !== 'play' || showCalibrationModalRef.current) return;
-      if (playResultRef.current) {
-        if (e.code === 'Escape') {
-          setPlayResult(null);
-        }
+      if (overlayRef.current) {
+        if (e.code === 'Escape') actionsRef.current.closeOverlay();
         return;
       }
+      if (viewRef.current !== 'play' || showCalibrationModalRef.current) return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLSelectElement ||
@@ -1478,7 +1541,7 @@ export default function App() {
         if (
           viewRef.current === 'play' &&
           !showCalibrationModalRef.current &&
-          !playResultRef.current &&
+          !overlayRef.current &&
           audioRef.current?.isPlaying() &&
           audioRef.current.getCountdownMs() <= 0
         ) {
@@ -1956,6 +2019,7 @@ export default function App() {
           currentLevel={genConfig.level}
           savedCharts={savedCharts}
           runHistory={runHistory}
+          onOpenRun={setSavedRun}
           connectedGamepad={connectedGamepad}
           suddenMedia={suddenMedia}
           liftMedia={liftMedia}
@@ -2077,6 +2141,9 @@ export default function App() {
                 <div className="chart-busy" role="status">{isGenerating ? '譜面を生成中…' : '準備中…'}</div>
               )}
             </div>
+            {settings.judgeEnabled && settings.scoreGraphEnabled && !genConfig.infinite && (
+              <ScorePace store={judgeStore} best={bestRun} target={settings.scoreTarget} nowMs={() => audioRef.current?.getCurrentTimeMs() ?? 0} />
+            )}
 
             <div
               className={`resize-handle ${isResizing ? 'active' : ''}`}
@@ -3206,6 +3273,26 @@ export default function App() {
                           />
                           誤差(ms)併記
                         </label>
+                        <label className="toggle-chip">
+                          <input
+                            type="checkbox"
+                            disabled={!settings.judgeEnabled}
+                            checked={settings.scoreGraphEnabled}
+                            onChange={(e) => setSettings((s) => ({ ...s, scoreGraphEnabled: e.target.checked }))}
+                          />
+                          スコアグラフ
+                        </label>
+                        <label className="toggle-chip">
+                          目標
+                          <select
+                            className="select-input"
+                            disabled={!settings.judgeEnabled || !settings.scoreGraphEnabled}
+                            value={settings.scoreTarget}
+                            onChange={(e) => setSettings((s) => ({ ...s, scoreTarget: e.target.value as ScoreTarget }))}
+                          >
+                            {(['AAA', 'AA', 'A'] as const).map((t) => <option key={t}>{t}</option>)}
+                          </select>
+                        </label>
                       </div>
                     </div>
                   </div>
@@ -4192,16 +4279,30 @@ export default function App() {
           continuousPlaySec={continuousStore.get()}
           breakReminderMinutes={settings.breakReminderMinutes}
           onOpenAnalytics={() => handleLeaveToHome('analytics')}
-          onRetrySame={() => {
-            setPlayResult(null);
-            handleReset();
-          }}
+          side={settings.side}
+          onRetrySame={retrySame}
+          onRetryShuffled={RANDOM_PLACEMENTS.includes(settings.placement) ? retryShuffled : null}
+          onReplay={resultRun && (() => setReplayBundle(resultRun))}
           onNextNewSeed={() => {
             setPlayResult(null);
             rerollChart();
           }}
           onResetBreakTimer={() => setContinuousPlaySec(0)}
           onClose={() => setPlayResult(null)}
+        />
+      )}
+      {savedRun && (
+        <SavedRunResult key={savedRun.id} record={savedRun} runs={runHistory.completeRuns} side={settings.side} onReplay={setReplayBundle} onClose={() => setSavedRun(null)} />
+      )}
+      {replayBundle && (
+        <ReplayView
+          key={replayBundle.record.id}
+          bundle={replayBundle}
+          settings={settings}
+          suddenMedia={suddenMedia}
+          liftMedia={liftMedia}
+          judgeSkins={judgeSkins}
+          onClose={() => setReplayBundle(null)}
         />
       )}
     </div>

@@ -1,3 +1,4 @@
+import type { BestRun, PlayAnalysis } from './playAnalysis';
 import type { TraitTag } from './chartTraits';
 
 export type ChartMode =
@@ -328,6 +329,9 @@ export interface ChartData {
   };
 }
 
+/** スコアグラフの目標 */
+export type ScoreTarget = 'AAA' | 'AA' | 'A';
+
 export interface PlaySettings {
   side: PlaySide;
   laneWidth: number;
@@ -374,6 +378,9 @@ export interface PlaySettings {
   /** レーンの枠と、下の台座を描く */
   frameEnabled: boolean;
   fullComboEffect: boolean;
+  /** プレイ中に、レーンの横へ縦のスコアグラフを出す */
+  scoreGraphEnabled: boolean;
+  scoreTarget: ScoreTarget;
   showFastSlow: boolean;
   showEarlyLateMs: boolean;
   scratchVisualMode: ScratchVisualMode;
@@ -479,6 +486,12 @@ export interface PlayResultPayload {
   snapshot: JudgeLiveSnapshot;
   gaugeHistory: GaugeSample[];
   summary: ResultSummary;
+  /** FAST・SLOW 別、小節別、レーン別の内訳と、スコアの伸び方 */
+  analysis: PlayAnalysis;
+  /** 左の鍵盤から順に、元の譜面の何番が来ているか。ノーツごとに変わる配置では null */
+  laneOrder: number[] | null;
+  /** このプレイより前の、同じ譜面の最高記録 */
+  best: BestRun | null;
   chartDurationMs: number;
   estimatedHz: number;
   isLowRefreshWarning: boolean;

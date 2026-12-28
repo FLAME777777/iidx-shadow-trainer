@@ -152,6 +152,8 @@ export const DEFAULT_PLAY_SETTINGS: PlaySettings = {
   noteThickness: 'normal',
   frameEnabled: true,
   fullComboEffect: true,
+  scoreGraphEnabled: true,
+  scoreTarget: 'AAA',
   showFastSlow: true,
   showEarlyLateMs: true,
   scratchVisualMode: 'normal',
@@ -554,6 +556,8 @@ export function loadPlaySettings(): PlaySettings {
       noteThickness: oneOf(NOTE_THICKNESS, obj.noteThickness, d.noteThickness),
       frameEnabled: obj.frameEnabled !== false,
       fullComboEffect: obj.fullComboEffect !== false,
+      scoreGraphEnabled: obj.scoreGraphEnabled !== false,
+      scoreTarget: obj.scoreTarget === 'AA' || obj.scoreTarget === 'A' ? obj.scoreTarget : d.scoreTarget,
       showFastSlow: obj.showFastSlow === undefined ? d.showFastSlow : Boolean(obj.showFastSlow),
       showEarlyLateMs:
         obj.showEarlyLateMs === undefined ? d.showEarlyLateMs : Boolean(obj.showEarlyLateMs),

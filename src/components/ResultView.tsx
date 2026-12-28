@@ -1,4 +1,9 @@
-import type { PlayResultPayload } from '../engine/types';
+import { useState } from 'react';
+import { APP_NAME } from '../engine/identity';
+import { saveResultImage } from '../engine/resultImage';
+import type { PlayResultPayload, PlaySide } from '../engine/types';
+import { PlayAnalysisView } from './PlayAnalysisView';
+import { ScoreGraph } from './ScoreGraph';
 
 interface ResultViewProps {
   result: PlayResultPayload;
@@ -6,9 +11,17 @@ interface ResultViewProps {
   dailyPressCount: number;
   continuousPlaySec: number;
   breakReminderMinutes: number;
+  side: PlaySide;
+  /** 保存した記録を開いているとき。プレイを続ける操作は出さない */
+  playedAt?: string;
   onOpenAnalytics: () => void;
+  /** 同じ配置で、すぐにもう一度始める */
   onRetrySame: () => void;
+  /** 配置だけ引き直して、すぐに始める。引き直すものがない配置では null */
+  onRetryShuffled: (() => void) | null;
   onNextNewSeed: () => void;
+  /** 打鍵が残っていなければ null */
+  onReplay: (() => void) | null;
   onResetBreakTimer: () => void;
   onClose: () => void;
 }
@@ -37,13 +50,25 @@ export function ResultView({
   dailyPressCount,
   continuousPlaySec,
   breakReminderMinutes,
+  side,
+  playedAt,
   onOpenAnalytics,
   onRetrySame,
+  onRetryShuffled,
   onNextNewSeed,
+  onReplay,
   onResetBreakTimer,
   onClose,
 }: ResultViewProps) {
   const { snapshot, summary, gaugeHistory } = result;
+  const [tab, setTab] = useState<'result' | 'analysis'>('result');
+  const [imageError, setImageError] = useState<string | null>(null);
+  const saveImage = (): void => {
+    setImageError(null);
+    saveResultImage(result, { appName: APP_NAME, date: playedAt ? new Date(playedAt) : new Date(), side }).catch((e: unknown) =>
+      setImageError(e instanceof Error ? e.message : '画像を作れませんでした。')
+    );
+  };
   const maxBinCount = Math.max(1, ...summary.histogram.map((b) => b.count));
 
   // 仮想ゲージ推移 SVG の折れ線ポイント計算
@@ -98,7 +123,8 @@ export function ResultView({
             </div>
             <div className="panel-sub" style={{ marginTop: 4 }}>
               BPM {result.bpm} × {result.playbackRate.toFixed(2)}x ／ 配置:{' '}
-              {result.placementLabel} ／ Seed {result.seed} ／{' '}
+              {result.placementLabel}
+              {result.laneOrder && result.placementLabel !== '正規' ? `（${result.laneOrder.map((l) => l || '−').join('')}）` : ''} ／ Seed {result.seed} ／{' '}
               {result.outcome === 'full'
                 ? '完走リザルト'
                 : result.outcome === 'partial'
@@ -111,8 +137,20 @@ export function ResultView({
           </button>
         </div>
 
+        <div className="result-tools">
+          <div className="inline-row" role="tablist" aria-label="リザルトの表示">
+            <button role="tab" aria-selected={tab === 'result'} className={`pill ${tab === 'result' ? 'active' : ''}`} onClick={() => setTab('result')}>リザルト</button>
+            <button role="tab" aria-selected={tab === 'analysis'} className={`pill ${tab === 'analysis' ? 'active' : ''}`} onClick={() => setTab('analysis')}>プレーアナライズ</button>
+          </div>
+          <div className="inline-row">
+            {onReplay && <button className="btn btn-sm" onClick={onReplay}>リプレイを見る</button>}
+            <button className="btn btn-sm" onClick={saveImage}>画像で保存</button>
+          </div>
+        </div>
+        {imageError && <p className="error-text" role="alert">{imageError}</p>}
+
         {/* 任意の休憩リマインド */}
-        {breakDue && (
+        {!playedAt && breakDue && (
           <div className="break-banner">
             <span>
               連続プレイ時間が {formatDuration(continuousPlaySec)} に達しました（目安{' '}
@@ -124,6 +162,7 @@ export function ResultView({
           </div>
         )}
 
+        {tab === 'analysis' ? <PlayAnalysisView result={result} side={side} /> : <>
         {/* 上段：スコア・判定内訳 ＋ 仮想ゲージ推移グラフ */}
         <div className="result-top-grid">
           <div className="result-card">
@@ -255,6 +294,11 @@ export function ResultView({
           </div>
         </div>
 
+        <div className="result-card">
+          <h3 className="panel-title" style={{ fontSize: 13 }}>スコアグラフ</h3>
+          <ScoreGraph result={result} />
+        </div>
+
         {/* 中段：FAST / SLOW 偏差ヒストグラム */}
         <div className="result-card">
           <div className="panel-header" style={{ marginBottom: 6 }}>
@@ -349,23 +393,37 @@ export function ResultView({
           </div>
         </div>
 
+        </>}
+
         {/* フッター：本日の練習量 ＋ 次アクション */}
         <div className="modal-footer">
-          <span className="panel-sub">
+          <span className="panel-sub" hidden={playedAt !== undefined}>
             本日の練習量：実プレイ <strong>{formatDuration(dailyPlaySec)}</strong> ／ 累積打鍵{' '}
             <strong>{dailyPressCount.toLocaleString()} 打</strong>（連続{' '}
             {formatDuration(continuousPlaySec)}）
           </span>
           <div className="inline-row">
-            <button className="btn btn-sm" onClick={onOpenAnalytics}>
-              系統別分析を見る
-            </button>
-            <button className="btn btn-sm" onClick={onRetrySame}>
-              同じ譜面をリトライ
-            </button>
-            <button className="btn btn-primary btn-sm" onClick={onNextNewSeed}>
-              別Seedで新譜面へ
-            </button>
+            {!playedAt && (
+              <>
+                <button className="btn btn-sm" onClick={onOpenAnalytics}>
+                  系統別分析を見る
+                </button>
+                <button className="btn btn-sm" onClick={onNextNewSeed}>
+                  別Seedで新譜面へ
+                </button>
+                <button
+                  className="btn btn-sm"
+                  disabled={!onRetryShuffled}
+                  title={onRetryShuffled ? undefined : 'RANDOM など、引き直せる配置を選んでいるときに使えます'}
+                  onClick={onRetryShuffled ?? undefined}
+                >
+                  違う配置でもう一度（E4）
+                </button>
+                <button className="btn btn-primary btn-sm" onClick={onRetrySame}>
+                  同じ配置でもう一度（E3）
+                </button>
+              </>
+            )}
             <button className="btn btn-sm" onClick={onClose}>
               閉じる
             </button>
