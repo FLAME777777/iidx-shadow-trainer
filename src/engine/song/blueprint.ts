@@ -28,9 +28,10 @@ export interface Blueprint {
 /** データの出どころ。分からないものは、いちばん狭い扱いにする */
 export interface Provenance {
   /** どこから手に入れたか */
-  obtained: 'local-file' | 'bundled';
+  obtained: 'local-file' | 'commentary';
   note: string;
-  license: 'unknown' | 'permitted';
+  /** own-summary は、解説を読んで自分で書いた要約。元の文章も譜面も含まない */
+  license: 'unknown' | 'own-summary';
   /** 解析してよい範囲。local は、この端末の中だけ */
   analysis: 'local' | 'any';
   /** 作った練習譜面を、保存・配布してよいか */
