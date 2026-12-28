@@ -200,7 +200,7 @@ export function HomeView({
             <div className="hub-badge muted">一部対応</div>
             <h2>6. BMSモード</h2>
             <p>
-              手元の BMS フォルダを読み込み、譜面ごとのノーツレーダー（10軸・上限なし）を表示します。再生は準備中です。
+              手元の BMS フォルダを読み込み、譜面ごとのノーツレーダー（10軸・上限なし）を表示します。難易度表からも選べます。再生は準備中です。
             </p>
             <div className="hub-cta">BMS 選曲を開く →</div>
           </div>

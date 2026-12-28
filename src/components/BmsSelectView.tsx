@@ -1,14 +1,52 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { analyzeBmsSong, isBmsFileName, readBmsSong } from '../engine/bms/bmsFile';
 import type { BmsDetail, BmsSong } from '../engine/bms/bmsFile';
+import type { DifficultyTable, TableEntry } from '../engine/bms/difficultyTable';
 import { BmsRadar } from './BmsRadar';
+import { BmsTablePanel, useBmsTables } from './BmsTablePanel';
 import { TraitTagList } from './ChartTraits';
 
 const MAX_ROWS = 300;
 /** 画面を止めないよう、この数ごとに一覧を更新する */
 const BATCH = 40;
 
+interface Row {
+  key: string;
+  level: string;
+  title: string;
+  artist: string;
+  song?: BmsSong;
+  entry?: TableEntry;
+}
+
+function tableRows(table: DifficultyTable, level: string, owned: ReadonlyMap<string, BmsSong>): Row[] {
+  const rank = new Map(table.levels.map((l, i) => [l, i]));
+  return table.entries
+    .map((entry, i) => ({
+      key: `${entry.md5 || entry.sha256}-${i}`,
+      level: `${table.symbol}${entry.level}`,
+      title: entry.title,
+      artist: entry.artist,
+      song: owned.get(entry.md5),
+      entry,
+    }))
+    .filter((r) => level === '' || r.entry.level === level)
+    .sort((a, b) => rank.get(a.entry.level)! - rank.get(b.entry.level)! || a.title.localeCompare(b.title, 'ja'));
+}
+
 type Detail = { md5: string; result?: BmsDetail; error?: string };
+
+function MissingPanel({ entry }: { entry: TableEntry }) {
+  return (
+    <div className="bms-detail">
+      <strong>{entry.title}</strong>
+      <span className="panel-sub">{entry.artist}</span>
+      <span className="panel-sub">この譜面は、読み込んだフォルダにありません。入手すると、レーダーを表示できます。</span>
+      {entry.url && <a href={entry.url} target="_blank" rel="noreferrer noopener">曲の配布ページ</a>}
+      {entry.urlDiff && <a href={entry.urlDiff} target="_blank" rel="noreferrer noopener">差分の配布ページ</a>}
+    </div>
+  );
+}
 
 function BmsDetailPanel({ song }: { song: BmsSong }) {
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -51,7 +89,12 @@ export function BmsSelectView() {
   const [songs, setSongs] = useState<BmsSong[]>([]);
   const [progress, setProgress] = useState<string | null>(null);
   const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState<BmsSong | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [source, setSource] = useState('');
+  const [level, setLevel] = useState('');
+  const [ownedOnly, setOwnedOnly] = useState(false);
+  const bmsTables = useBmsTables();
+  const table = bmsTables.tables.find((t) => t.source === source);
   const runId = useRef(0);
   useEffect(() => () => void runId.current++, []);
 
@@ -77,10 +120,17 @@ export function BmsSelectView() {
 
   const rows = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    return songs
-      .filter((s) => words.every((w) => `${s.title} ${s.artist}`.toLowerCase().includes(w)))
-      .sort((a, b) => a.title.localeCompare(b.title, 'ja'));
-  }, [songs, query]);
+    const owned = new Map(songs.map((s) => [s.md5, s]));
+    const all: Row[] = table
+      ? tableRows(table, level, owned)
+      : songs
+          .map((song) => ({ key: song.md5, level: song.level, title: song.title, artist: song.artist, song }))
+          .sort((a, b) => a.title.localeCompare(b.title, 'ja'));
+    return all.filter(
+      (r) => (!ownedOnly || r.song) && words.every((w) => `${r.title} ${r.artist}`.toLowerCase().includes(w))
+    );
+  }, [songs, query, table, level, ownedOnly]);
+  const selected = rows.find((r) => r.key === selectedKey);
 
   return (
     <div className="panel">
@@ -108,26 +158,59 @@ export function BmsSelectView() {
           aria-label="曲名・アーティストで絞り込み"
           onChange={(e) => setQuery(e.target.value)}
         />
+        {table && (
+          <label className="panel-sub">
+            <input type="checkbox" checked={ownedOnly} onChange={(e) => setOwnedOnly(e.target.checked)} /> 手元にある譜面だけ
+          </label>
+        )}
         {progress && <span className="panel-sub" role="status">{progress}</span>}
       </div>
+      <BmsTablePanel {...bmsTables} />
+      <div className="mode-pills" role="group" aria-label="並べる譜面">
+        <button className={`pill ${table ? '' : 'active'}`} aria-pressed={!table} onClick={() => setSource('')}>
+          手元の譜面（{songs.length}）
+        </button>
+        {bmsTables.tables.map((t) => (
+          <button
+            key={t.source}
+            className={`pill ${t === table ? 'active' : ''}`}
+            aria-pressed={t === table}
+            onClick={() => {
+              setSource(t.source);
+              setLevel('');
+            }}
+          >
+            {t.symbol} {t.name}
+          </button>
+        ))}
+      </div>
+      {table && (
+        <div className="bms-levels" role="group" aria-label="難易度">
+          {['', ...table.levels].map((l) => (
+            <button key={l} className={`pill ${l === level ? 'active' : ''}`} aria-pressed={l === level} onClick={() => setLevel(l)}>
+              {l === '' ? 'すべて' : `${table.symbol}${l}`}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="bms-body">
         <div className="bms-list">
           {rows.slice(0, MAX_ROWS).map((s) => (
             <button
-              key={s.md5}
-              className={`bms-row ${selected?.md5 === s.md5 ? 'active' : ''}`}
-              aria-pressed={selected?.md5 === s.md5}
-              onClick={() => setSelected(s)}
+              key={s.key}
+              className={`bms-row ${selected?.key === s.key ? 'active' : ''} ${s.song ? '' : 'missing'}`}
+              aria-pressed={selected?.key === s.key}
+              onClick={() => setSelectedKey(s.key)}
             >
               <span className="bms-level">{s.level || '-'}</span>
               <span>{s.title}</span>
               <span className="panel-sub">{s.artist}</span>
             </button>
           ))}
-          {songs.length === 0 && <p className="panel-sub">フォルダを選ぶと、中の譜面がここに並びます。ファイルは端末の外に送りません。</p>}
+          {!table && songs.length === 0 && <p className="panel-sub">フォルダを選ぶと、中の譜面がここに並びます。ファイルは端末の外に送りません。</p>}
           {rows.length > MAX_ROWS && <p className="panel-sub">ほか {rows.length - MAX_ROWS} 譜面。絞り込むと表示されます。</p>}
         </div>
-        {selected && <BmsDetailPanel song={selected} />}
+        {selected?.song ? <BmsDetailPanel song={selected.song} /> : selected?.entry && <MissingPanel entry={selected.entry} />}
       </div>
     </div>
   );
