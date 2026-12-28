@@ -45,6 +45,7 @@ export function SavedRunResult({ record, runs, side, onReplay, onClose }: SavedR
   return (
     <ResultView
       result={loaded.result}
+      run={loaded.bundle}
       side={side}
       playedAt={record.startedAt}
       dailyPlaySec={0}

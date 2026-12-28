@@ -1,7 +1,10 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { gaugeOutcomes } from '../engine/gaugeOutcomes';
 import type { JudgeSplit, LaneScore } from '../engine/playAnalysis';
+import type { RunBundle } from '../engine/runTypes';
 import type { PlayResultPayload, PlaySide } from '../engine/types';
 import { CHART_COLORS } from './chartColors';
+import { GAUGE_LABELS } from './ruleLabels';
 import { ScoreGraph } from './ScoreGraph';
 import { ScrubChart } from './ScrubChart';
 
@@ -11,11 +14,17 @@ const pct = (n: number, total: number): string => (total === 0 ? '−' : `${((n 
 const ms = (v: number | null): string => (v === null ? '−' : `${v >= 0 ? '+' : ''}${v.toFixed(1)}ms`);
 
 /** 1プレイを、時間・小節・レーンに分けて振り返る */
-export function PlayAnalysisView({ result, side }: { result: PlayResultPayload; side: PlaySide }) {
-  const { analysis, snapshot, summary, chartDurationMs, gaugeHistory } = result;
+export function PlayAnalysisView({ result, run, side }: { result: PlayResultPayload; run: RunBundle | null; side: PlaySide }) {
+  const { analysis, snapshot, summary, chartDurationMs } = result;
+  const outcomes = useMemo(() => (run ? gaugeOutcomes(run) : []), [run]);
+  const [gaugeType, setGaugeType] = useState(snapshot.gaugeType);
+  // 途中でゲージを変えたプレイもあるので、遊んだゲージは記録のまま見せる
+  const other = gaugeType === snapshot.gaugeType ? undefined : outcomes.find((o) => o.gaugeType === gaugeType);
+  const gaugeHistory = other?.history ?? result.gaugeHistory;
+  const [finalGauge, deadAtMs] = other ? [other.gauge, other.deadAtMs] : [snapshot.gauge, snapshot.gaugeDeadAtMs];
   const [at, setAt] = useState<number | null>(null);
   const measure = at === null ? null : analysis.measures.findLast((m) => m.startMs <= at) ?? analysis.measures[0];
-  const gauge = at === null ? snapshot.gauge : (gaugeHistory.findLast((g) => g.timeMs <= at)?.gauge ?? snapshot.gauge);
+  const gauge = at === null ? finalGauge : (gaugeHistory.findLast((g) => g.timeMs <= at)?.gauge ?? finalGauge);
   const facts: [string, string | number][] = [
     ['CLEAR TYPE', summary.clearLamp],
     ['DJ LEVEL', snapshot.djLevel],
@@ -40,12 +49,21 @@ export function PlayAnalysisView({ result, side }: { result: PlayResultPayload; 
 
       <section className="result-card">
         <h3 className="panel-title">グルーヴゲージの推移</h3>
+        {outcomes.length > 0 && (
+          <div className="inline-row" role="group" aria-label="ゲージの種類">
+            {outcomes.map((o) => (
+              <button key={o.gaugeType} className={`pill ${o.gaugeType === gaugeType ? 'active' : ''}`} aria-pressed={o.gaugeType === gaugeType} onClick={() => setGaugeType(o.gaugeType)}>
+                {GAUGE_LABELS[o.gaugeType]}{o.gaugeType === snapshot.gaugeType ? '（今回）' : ` なら ${o.lamp}`}
+              </button>
+            ))}
+          </div>
+        )}
         <ScrubChart
           label="ゲージの推移"
           valueText={measure ? `${measure.measure}小節 ${gauge.toFixed(1)}%` : `終了時 ${gauge.toFixed(1)}%`}
           lines={[{ id: 'gauge', label: 'ゲージ', color: CHART_COLORS.mine, points: gaugeHistory.map((g) => ({ x: g.timeMs, y: g.gauge })) }]}
-          guides={snapshot.gaugeType === 'normal' ? [{ y: 80, label: 'クリア 80%' }] : []}
-          marks={snapshot.gaugeDeadAtMs === null ? [] : [{ x: snapshot.gaugeDeadAtMs, label: 'ゲージ 0' }]}
+          guides={gaugeType === 'normal' ? [{ y: 80, label: 'クリア 80%' }] : []}
+          marks={deadAtMs === null ? [] : [{ x: deadAtMs, label: 'ゲージ 0' }]}
           xMax={chartDurationMs}
           yMax={100}
           at={at}

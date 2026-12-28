@@ -153,6 +153,7 @@ export const DEFAULT_PLAY_SETTINGS: PlaySettings = {
   frameEnabled: true,
   fullComboEffect: true,
   scoreGraphEnabled: true,
+  bestLaneEnabled: false,
   scoreTarget: 'AAA',
   showFastSlow: true,
   showEarlyLateMs: true,
@@ -557,6 +558,7 @@ export function loadPlaySettings(): PlaySettings {
       frameEnabled: obj.frameEnabled !== false,
       fullComboEffect: obj.fullComboEffect !== false,
       scoreGraphEnabled: obj.scoreGraphEnabled !== false,
+      bestLaneEnabled: obj.bestLaneEnabled === true,
       scoreTarget: obj.scoreTarget === 'AA' || obj.scoreTarget === 'A' ? obj.scoreTarget : d.scoreTarget,
       showFastSlow: obj.showFastSlow === undefined ? d.showFastSlow : Boolean(obj.showFastSlow),
       showEarlyLateMs:

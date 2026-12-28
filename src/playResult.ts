@@ -78,6 +78,14 @@ export function findBestRun(runs: readonly RunRecord[], chartHash: string, judge
     }, null);
 }
 
+/** 配置が違っても、元が同じ譜面なら同じ曲とみなす */
+export function findBestOfSong(runs: readonly RunRecord[], { source, config }: ChartData): RunRecord | null {
+  const key = source ? '' : JSON.stringify(config);
+  return runs
+    .filter((r) => r.outcome === 'full' && r.initialRate === 1 && r.controls.length === 0 && (source ? r.source?.md5 === source.md5 : !r.source && JSON.stringify(r.config) === key))
+    .reduce<RunRecord | null>((top, r) => (!top || r.digest.exScore > top.digest.exScore ? r : top), null);
+}
+
 export async function loadBestRun(record: RunRecord | null): Promise<BestRun | null> {
   const bundle = record && (await loadRunBundle(record));
   if (!bundle) return null;

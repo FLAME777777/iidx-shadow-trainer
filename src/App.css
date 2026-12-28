@@ -2695,3 +2695,78 @@
   border: 1px solid #1e293b;
   border-radius: 8px;
 }
+
+/* 選曲の一覧と内訳 */
+.bms-list .bms-row {
+  border-left: 5px solid #334155;
+}
+
+.lamp-bar {
+  margin: 8px 0 12px;
+}
+
+.lamp-bar-track {
+  display: flex;
+  height: 14px;
+  gap: 2px;
+}
+
+.lamp-bar-track button {
+  flex-basis: 3px;
+  min-width: 3px;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}
+
+.lamp-bar-track button[aria-pressed='true'] {
+  outline: 2px solid #f8fafc;
+  outline-offset: 1px;
+}
+
+.lamp-bar-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 6px 0 0;
+  padding: 0;
+  color: #94a3b8;
+  font-size: 12px;
+  list-style: none;
+}
+
+.lamp-bar-legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+}
+
+.lamp-bar-legend strong {
+  color: #e2e8f0;
+}
+
+/* RANDOM の並びの指定 */
+.random-trainer > * {
+  margin-bottom: 6px;
+}
+
+.random-trainer .text-input {
+  width: 110px;
+}
+
+.trainer-key {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 34px;
+  border-radius: 3px;
+  background: #e2e8f0;
+  color: #0f172a;
+  font-weight: 700;
+}
+
+.trainer-key.black {
+  background: #1d4ed8;
+  color: #f8fafc;
+}

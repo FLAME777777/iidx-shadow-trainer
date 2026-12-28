@@ -1,16 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { placeChart } from '../engine/arena/chart';
 import { GhostLane } from '../engine/arena/ghost';
 import { GHOST_DELAY_MS } from '../engine/arena/protocol';
 import { storageKey } from '../engine/identity';
-import { computeEffectiveWhite, computeHiSpeed, renderPlayfield } from '../engine/renderer';
 import type { PlaySettings } from '../engine/types';
 import type { Arena } from '../useArena';
+import { GhostCanvas } from './GhostCanvas';
+import type { LanePlayer } from './GhostCanvas';
 import { PLACEMENT_LABELS } from './placementOptions';
 
 const SHOW_KEY = storageKey('arena-opponent-lane');
-/** 自分のレーンの描画を妨げないよう、相手のほうは2コマに1回だけ描く */
-const FRAME_SKIP = 2;
 
 interface OpponentLaneProps {
   arena: Arena;
@@ -24,11 +23,6 @@ export function OpponentLane({ arena: { client, state }, settings, nowMs }: Oppo
   const { room, myId } = state;
   const [show, setShow] = useState(() => localStorage.getItem(SHOW_KEY) !== 'off');
   const [picked, setPicked] = useState<string | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const live = useRef({ settings, nowMs });
-  useEffect(() => {
-    live.current = { settings, nowMs };
-  });
 
   const others = room?.players.filter((p) => p.id !== myId && p.placement !== null) ?? [];
   const player = others.find((p) => p.id === picked) ?? others[0];
@@ -42,36 +36,10 @@ export function OpponentLane({ arena: { client, state }, settings, nowMs }: Oppo
     return base && placement && seed !== undefined ? placeChart(base, placement, seed) : null;
   }, [client, placement, seed, startAt, chartHash]);
 
-  useEffect(() => {
-    if (!show || !chart || !id || !gaugeType || !judgeTiming) return;
-    const ghost = new GhostLane(chart, gaugeType, judgeTiming);
-    let raf = 0;
-    let count = 0;
-    const frame = () => {
-      raf = requestAnimationFrame(frame);
-      if (count++ % FRAME_SKIP !== 0) return;
-      const canvas = canvasRef.current;
-      const ctx = canvas?.getContext('2d');
-      if (!canvas || !ctx) return;
-      const now = performance.now();
-      const ms = live.current.nowMs() - GHOST_DELAY_MS;
-      ghost.advance(client.inputs.get(id) ?? [], ms, now);
-      const box = canvas.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
-      const [w, h] = [Math.max(1, Math.floor(box.width * dpr)), Math.max(1, Math.floor(box.height * dpr))];
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
-      }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      // 見やすさは自分の設定のまま。演出は、自分のレーンの邪魔にならないように切る
-      const view: PlaySettings = { ...live.current.settings, bombLevel: 'off', fullComboEffect: false, showEarlyLateMs: false };
-      const hs = computeHiSpeed(Math.max(1, Math.round(chart.referenceBpm)), view.greenNumber, computeEffectiveWhite(view));
-      renderPlayfield(ctx, box.width, box.height, chart, view, hs, Math.max(0, ms), 1, 0, ghost.activeLanes, null, null, ghost.judge.getSnapshot(), null, now, null);
-    };
-    raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(raf);
-  }, [show, chart, id, gaugeType, judgeTiming, client]);
+  const createPlayer = useCallback((): LanePlayer => {
+    const ghost = new GhostLane(chart!, gaugeType!, judgeTiming!);
+    return { judge: ghost.judge, activeLanes: ghost.activeLanes, advance: (ms, perfMs) => ghost.advance(client.inputs.get(id!) ?? [], ms, perfMs) };
+  }, [chart, gaugeType, judgeTiming, client, id]);
 
   if (!chart || !player) return null;
   const toggle = (): void => {
@@ -94,7 +62,7 @@ export function OpponentLane({ arena: { client, state }, settings, nowMs }: Oppo
       </div>
       {show && (
         <>
-          <canvas ref={canvasRef} />
+          <GhostCanvas chart={chart} createPlayer={createPlayer} settings={settings} nowMs={() => nowMs() - GHOST_DELAY_MS} />
           <span className="panel-sub">{placement && PLACEMENT_LABELS[placement]} ／ {GHOST_DELAY_MS / 1000}秒遅れ</span>
         </>
       )}
