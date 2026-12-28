@@ -226,7 +226,7 @@ const VALID_DRILLS: DrillPatternId[] = [
   'jack-pattern',
   'cn-stairs',
 ];
-const VALID_PLACEMENTS: PlacementOption[] = [
+export const VALID_PLACEMENTS: readonly PlacementOption[] = [
   'regular',
   'mirror',
   'random',

@@ -22,12 +22,16 @@
 - 打鍵判定・リザルト・系統別分析。プレイごとに譜面・全打鍵・操作を端末内へ保存し、同じ成績を再計算できる
 - 分析画面で、密度の近い別の配置と比べてミスが多い配置を示す（記録が少ないうちは判断しない）
 - プレイ記録のファイル書き出し・読み込み
+- beatoraja・LR2 の記録から地力と得意・不得意を推定し、選曲をすすめる（`docs/ability.md`、`docs/recommend.md`）。苦手を埋める練習譜面も作る（`docs/weak-practice.md`）
+- ライバルとの比較と、打鍵から採点し直して確かめる挑戦状（`docs/versus.md`）
+- 同じ譜面を同じ時刻に始めるアリーナ（`docs/arena.md`）。これだけは中継サーバーが要る
 
 ## 開発・テストコマンド
 ```powershell
 npm install
 npm run dev    # ローカル起動
 npm test       # Vitest 自動テスト実行
+npm run arena  # アリーナの中継サーバーを、この PC で動かす
 npm run build  # TypeScript型チェック＆本番ビルド確認
 npm audit --omit=dev --audit-level=high
 ```

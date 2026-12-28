@@ -47,6 +47,10 @@ import {
   resolveEffectiveJackGuardMs,
 } from './engine/generator';
 import type { PlacementProcessor } from './engine/generator';
+import { ArenaStandings } from './components/ArenaStandings';
+import { PROGRESS_MS } from './engine/arena/protocol';
+import { computeChartHash } from './engine/chartHash';
+import { useArena } from './useArena';
 import { buildPlayChart } from './engine/playChart';
 import { densestSection } from './engine/arrange';
 import { APP_NAME, SHARE_PREFIX, storageKey } from './engine/identity';
@@ -87,7 +91,7 @@ import {
   renderPlayfield,
 } from './engine/renderer';
 import { computeResultSummary } from './engine/resultStats';
-import type { RunOutcome } from './engine/runTypes';
+import type { RunBundle, RunOutcome } from './engine/runTypes';
 import {
   DEFAULT_GENERATOR_CONFIG,
   encodeShareCode,
@@ -321,6 +325,11 @@ export default function App() {
   const clockMapRef = useRef<ClockMap | null>(null);
   const frameMonitorRef = useRef<FrameRateMonitor>(new FrameRateMonitor(30));
   const calibrationTapRef = useRef<CalibrationTapHandler | null>(null);
+  const arena = useArena();
+  const { client: arenaClient, state: arenaState } = arena;
+  /** 今の対戦。null なら対戦中ではない */
+  const matchRef = useRef<{ chartHash: string; started: boolean } | null>(null);
+  const finishMatchRef = useRef<(bundle: RunBundle) => void>(() => {});
   const sessionRef = useRef<PlaySession | null>(null);
   if (!sessionRef.current) {
     sessionRef.current = new PlaySession(
@@ -331,7 +340,10 @@ export default function App() {
         estimatedHz: frameMonitorRef.current.getStats().estimatedHz,
         appVersion: __APP_VERSION__,
       }),
-      (bundle) => runHistory.record(bundle)
+      (bundle) => {
+        runHistory.record(bundle);
+        finishMatchRef.current(bundle);
+      }
     );
   }
   const session = sessionRef.current;
@@ -858,6 +870,12 @@ export default function App() {
     }
   };
 
+  const retireMatch = () => {
+    if (!matchRef.current) return;
+    matchRef.current = null;
+    arenaClient.send({ type: 'retire' });
+  };
+
   /** 再生を止める唯一の経路。音声の停止と記録の途中保存を必ず揃える。 */
   const cancelWaitingStart = () => {
     cancelStartRef.current?.();
@@ -867,6 +885,8 @@ export default function App() {
 
   const pausePlayback = () => {
     cancelWaitingStart();
+    // 対戦は途中から再開できないので、止めたら棄権にする
+    retireMatch();
     const engine = audioRef.current;
     if (!engine?.isPlaying()) return;
     session.pause(engine.pause());
@@ -876,6 +896,8 @@ export default function App() {
   const togglePlay = () => {
     const engine = audioRef.current;
     if (!engine) return;
+    // 打鍵の途中で触れてしまっても、対戦は止めない。やめるときは「棄権」を押す
+    if (matchRef.current) return;
     if (engine.isPlaying() || cancelStartRef.current) {
       pausePlayback();
     } else if (startedChartRef.current !== chartRef.current || pendingChangesRef.current > 0) {
@@ -891,7 +913,8 @@ export default function App() {
     } else startPlayback();
   };
 
-  const startPlayback = () => {
+  /** delayMs を渡すと、先頭から、ちょうどその時間のあとに始める */
+  const startPlayback = (delayMs?: number) => {
     const engine = audioRef.current;
     if (!engine) return;
     const curChart = chartRef.current;
@@ -899,7 +922,10 @@ export default function App() {
     const lr = loopRangeRef.current;
     let startMs: number;
     let shouldResetJudge = false;
-    if (lr.start !== null && lr.end !== null) {
+    if (delayMs !== undefined) {
+      startMs = 0;
+      shouldResetJudge = true;
+    } else if (lr.start !== null && lr.end !== null) {
       const loopStartMs = beatToTimeMs(
         curChart.bpmTimeline,
         curChart.leadInBeats + (lr.start - 1) * 4
@@ -932,7 +958,7 @@ export default function App() {
     engine.start(
       curChart.notes,
       startMs,
-      Math.round(settingsRef.current.startDelaySec * 1000),
+      delayMs ?? Math.round(settingsRef.current.startDelaySec * 1000),
       liveRateRef.current
     );
     const ctx = engine.getAudioContext();
@@ -945,6 +971,73 @@ export default function App() {
     session.resume(startMs);
     setIsPlaying(true);
   };
+
+  const finishMatch = (bundle: RunBundle) => {
+    const match = matchRef.current;
+    if (!match?.started) return;
+    if (bundle.record.outcome !== 'full' || bundle.record.chartHash !== match.chartHash) return retireMatch();
+    matchRef.current = null;
+    arenaClient.result(bundle);
+  };
+
+  // 開始の合図が届いたら、部屋の譜面と設定に切り替える。実際に始めるのは、譜面ができてから
+  const { room, myId } = arenaState;
+  const startAt = room?.phase === 'playing' ? room.startAt : null;
+  const enterMatch = () => {
+    const spec = room?.chart;
+    if (!spec || room.players.find((p) => p.id === myId)?.state !== 'playing') return;
+    pausePlayback();
+    matchRef.current = { chartHash: spec.chartHash, started: false };
+    setPlayResult(null);
+    setShowCalibrationModal(false);
+    setLoopStartMeasure(null);
+    setLoopEndMeasure(null);
+    setTargetTags([]);
+    setSelectedPresetId('');
+    setGenConfig(structuredClone(spec.config));
+    setSettings((s) => ({
+      ...s,
+      placement: spec.placement,
+      placementSeed: spec.placementSeed,
+      gaugeType: spec.gaugeType,
+      judgeTiming: spec.judgeTiming,
+      playbackRate: 1,
+      judgeEnabled: true,
+      autoStepUpEnabled: false,
+    }));
+    setView('play');
+  };
+  const enterMatchRef = useRef(enterMatch);
+  const beginMatch = () => {
+    const match = matchRef.current;
+    if (!match || match.started || computeChartHash(chart) !== match.chartHash) return;
+    match.started = true;
+    startPlayback(Math.max(0, arenaClient.msUntilStart()));
+  };
+  const beginMatchRef = useRef(beginMatch);
+
+  // 下の2つより先に、毎回の描画の最新の中身へ入れ替える
+  useEffect(() => {
+    finishMatchRef.current = finishMatch;
+    enterMatchRef.current = enterMatch;
+    beginMatchRef.current = beginMatch;
+  });
+  useEffect(() => {
+    if (startAt === null) matchRef.current = null;
+    else enterMatchRef.current();
+  }, [startAt]);
+
+  useEffect(() => beginMatchRef.current(), [chart]);
+
+  useEffect(() => {
+    if (startAt === null) return;
+    const id = setInterval(() => {
+      if (!matchRef.current?.started) return;
+      const s = session.judge.getSnapshot();
+      arenaClient.progress({ exScore: s.exScore, judged: s.judgedCount, combo: s.combo, bp: s.counts.BAD + s.counts.POOR, gauge: s.gauge, dead: s.gaugeDeadAtMs !== null });
+    }, PROGRESS_MS);
+    return () => clearInterval(id);
+  }, [arenaClient, session, startAt]);
 
   const handleCaptureComplete = (target: Exclude<CaptureTarget, null>, index: number) => {
     setCaptureTarget(null);
@@ -1401,6 +1494,7 @@ export default function App() {
   }, []);
 
   const handleReset = () => {
+    retireMatch();
     audioRef.current?.reset();
     session.restart('start', 0);
     setLiveJudge(session.judge.getSnapshot());
@@ -1851,6 +1945,8 @@ export default function App() {
           liftMedia={liftMedia}
           judgeSkins={judgeSkins}
           mediaError={mediaError}
+          arena={arena}
+          arenaSpec={{ config: genConfig, placement: settings.placement, placementSeed: settings.placementSeed, gaugeType: settings.gaugeType, judgeTiming: settings.judgeTiming }}
           onStartTraining={() => setView('play')}
           onLaunchSpec={handleLaunchSpec}
           onLoadSavedChart={handleLoadSavedChart}
@@ -1871,6 +1967,7 @@ export default function App() {
             isTheaterActive ? 'theater' : ''
           }`}
         >
+          <ArenaStandings arena={arena} onRetire={pausePlayback} onReturn={() => handleLeaveToHome('arena')} />
           <section className="play-section">
             <div className="hud-column">
               <div className="hud-box">

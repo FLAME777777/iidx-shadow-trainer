@@ -2169,3 +2169,35 @@
 .versus-score strong {
   font-size: 18px;
 }
+
+.arena-standings {
+  position: fixed;
+  right: 16px;
+  bottom: 88px;
+  z-index: 1200;
+  width: 330px;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 10px 12px;
+  background: #111622;
+  border: 1px solid #1f2937;
+  border-radius: 8px;
+}
+
+.arena-table {
+  width: 100%;
+}
+
+.arena-me {
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.arena-code {
+  font-size: 22px;
+  letter-spacing: 0.15em;
+}
+
+.side-2p .arena-standings {
+  right: auto;
+  left: 16px;
+}

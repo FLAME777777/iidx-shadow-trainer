@@ -61,6 +61,12 @@ describe('打鍵ログの検証', () => {
     expect(tamper((b) => void (b.record.outcome = 'interrupted')).ok).toBe(false);
   });
 
+  it('こっそり遅くして遊んだ記録には印を付け、一瞬のもたつきには付けない', () => {
+    expect(tamper((b) => void (b.inputs.perfMs = b.inputs.perfMs.map((v) => v / 0.9))).notes.join()).toContain('0.90 倍');
+    const mid = good.inputs.count >> 1;
+    expect(tamper((b) => void (b.inputs.perfMs = b.inputs.perfMs.map((v, i) => (i === mid ? v + 200 : v)))).notes).toEqual([]);
+  });
+
   it('人の打鍵とは思えないほど正確な記録には、印を付ける', () => {
     const check = verifyRun(play({ spread: 0 }));
     expect(check.ok).toBe(true);
