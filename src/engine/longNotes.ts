@@ -115,10 +115,15 @@ export function applyLongNotes(
 
     const from = ctx.timeAt(start);
     endMs = ctx.timeAt(beats.at(-1)!);
-    next = next.filter(
-      (n) => n.l !== 0 || n.timeMs < from - SCRATCH_REST_MS || n.timeMs > endMs + SCRATCH_REST_MS
-    );
-    next = leaveOneHand(next, from, endMs, mode === 'cn' ? cnKeysWhileSpinning(config.level) : ONE_HAND);
+    // 長い譜面で遅くならないよう、皿の長押しと重なるノーツだけを取り出して直す
+    const during: ChartNote[] = [];
+    next = next.filter((n) => {
+      if (n.l === 0) return n.timeMs < from - SCRATCH_REST_MS || n.timeMs > endMs + SCRATCH_REST_MS;
+      if (n.timeMs > endMs || (n.endTimeMs ?? n.timeMs) < from - 1) return true;
+      during.push(n);
+      return false;
+    });
+    next.push(...leaveOneHand(during, from, mode === 'cn' ? cnKeysWhileSpinning(config.level) : ONE_HAND));
     const isMulti = beats.length > 2;
     for (let k = 0; k + 1 < beats.length; k++) {
       const note: ChartNote = {
@@ -147,11 +152,10 @@ function pickSpans(level: number, isMss: boolean, rng: () => number, bpm: number
   return Array.from({ length: count }, () => pick(spans));
 }
 
-/** 皿を回している間は片手なので、CN は1本まで、同時に押す鍵盤は limit までにする */
+/** 皿を回している間は片手なので、CN は1本まで、同時に押す鍵盤は limit までにする。notes は重なる鍵盤のノーツだけ */
 function leaveOneHand(
   notes: readonly ChartNote[],
   fromMs: number,
-  toMs: number,
   limit: typeof ONE_HAND
 ): ChartNote[] {
   const out: ChartNote[] = [];
@@ -160,10 +164,6 @@ function leaveOneHand(
   let used = 0;
   for (const n of [...notes].sort((a, b) => a.timeMs - b.timeMs || b.type - a.type || a.l - b.l)) {
     const endMs = n.endTimeMs ?? n.timeMs;
-    if (n.l === 0 || n.timeMs > toMs || endMs < fromMs - 1) {
-      out.push(n);
-      continue;
-    }
     const overlapping = !limit.keepsCn || heldUntil > n.timeMs + 1;
     if (n.timeMs < fromMs - 1) {
       // 皿の前から押さえている CN。1本だけ残し、ほかは皿の前で離せる普通のノーツにする
