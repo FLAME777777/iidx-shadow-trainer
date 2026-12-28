@@ -54,7 +54,7 @@ const ANCHORS: Record<keyof CnLoad, readonly [number, number, number, number]> =
   endTap: [0.1, 0.45, 0.4, 0.5],
   holdScratch: [0, 0, 0.1, 0.05],
   freeTaps: [1.22, 1.38, 1.4, 1.45],
-  freeRest: [0, 0.4, 0.36, 0.14],
+  freeRest: [0, 0.4, 0.36, 0.08],
   splitEnd: [0, 0.1, 1, 1],
   freeScratch: [1, 2, 3, 5],
 };

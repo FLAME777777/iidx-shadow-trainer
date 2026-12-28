@@ -190,7 +190,7 @@ describe('レベルの範囲', () => {
         expect(missing, name).toEqual([]);
         expect(returnShare(chart), name).toBeGreaterThan(0.08);
         expect(returnShare(chart), name).toBeLessThan(0.18);
-        expect(analyzeGenerated(chart).shares.delay, name).toBeLessThan(0.22);
+        expect(analyzeGenerated(chart).shares.delay, name).toBeLessThan(0.25);
       }
   });
 
@@ -211,8 +211,8 @@ describe('レベルの範囲', () => {
 
   it('傾向ごとに、参考にした帯が違う', () => {
     expect([levelBandLabel('randa', 1), levelBandLabel('randa', 16)]).toEqual(['☆9', '☆12 S+']);
-    expect([1, 6, 11, 16].map((lv) => levelBandLabel('cn', lv as DifficultyLevel))).toEqual(['☆5', '☆9', '☆11上', '☆12 A+〜S']);
-    expect([levelBandLabel('gachi', 1), levelBandLabel('gachi', 16)]).toEqual(['☆10', '☆12 A+〜S']);
+    expect([1, 6, 11, 16].map((lv) => levelBandLabel('cn', lv as DifficultyLevel))).toEqual(['☆5', '☆9', '☆11上', '☆12 S+']);
+    expect([levelBandLabel('gachi', 1), levelBandLabel('gachi', 16)]).toEqual(['☆10', '☆12 S+']);
   });
 
   it('皿が多い所の鍵盤は、密度を上げても上限を超えない', () => {

@@ -1,6 +1,6 @@
 import { capDensity } from './densityGuard';
 import { ALL_KEYS, laneDensityScale, usedKeys } from './keyLanes';
-import { atLevel, contrastAt, getLevelMeta, modeDensity } from './levels';
+import { atLevel, contrastAt, getLevelMeta, modeDensity, topProgress } from './levels';
 import type { LevelSpan } from './levels';
 import { SLOPE_GAP_MS } from './chartTraits';
 import { createRng } from './prng';
@@ -236,7 +236,7 @@ export function applyLevelScaling(
     cnMaxHolds: isBms ? 3 : meta.cnMaxHolds,
     stairsDivision,
     zureRate:
-      preset && merged.mode === 'zure' ? Number(atLevel(ZURE_RATE, level).toFixed(2)) : merged.zureRate,
+      preset && merged.mode === 'zure' ? Number((atLevel(ZURE_RATE, level) + ZURE_TOP_RATE * topProgress(level)).toFixed(2)) : merged.zureRate,
     cnStyle: preset && merged.mode === 'cn' && level <= 3 && !isBms ? 'hold-and-tap' : merged.cnStyle,
     soflanMinBpm: isSoflan ? Math.round(100 * meta.bpmScale) : merged.soflanMinBpm,
     soflanMaxBpm: isSoflan ? Math.round((bpm * atLevel(SOFLAN_FAST, level)) / 5) * 5 : merged.soflanMaxBpm,
@@ -709,6 +709,8 @@ const ZURE_SHARE_PER_RATE = 1.5;
 const ZURE_DENSITY_SCALE = 1.27;
 /** ズレの混ぜ具合。全体のノーツに占める割合のつもりで決める */
 const ZURE_RATE: LevelSpan = [0.05, 0.18];
+/** Lv.13 からさらに足す分。密度はもう ☆12 S+ の上端なので、ズレの量で難しくする */
+const ZURE_TOP_RATE = 0.03;
 /** ズレの譜面で、2つ前の打鍵と同じ鍵へ戻しにいく確率。できた譜面では、戻る割合が10〜15%になる */
 const ZURE_TURN_CHANCE = 0.16;
 /** 乱打に混ぜる、直前と同じ鍵盤も選べる打鍵の割合。実譜面の乱打の縦連率は、中央値でほぼ0% */
@@ -733,6 +735,8 @@ const GACHI_ZONE_HIGH = [1, 2, 3, 9, 10, 11, 12, 13, 14];
 const GACHI_ZONE_HIGH_FROM = 9;
 /** ガチ押しの小節の、1打の平均鍵数 */
 const GACHI_ZONE_KEYS: LevelSpan = [1.9, 2.1];
+/** Lv.13 からさらに足す鍵数。Lv.16 で全部足す */
+const GACHI_ZONE_TOP_KEYS = 0.15;
 /** 混合の坂で、1小節のうち坂を流す拍の数。残りは8分で手を戻す。Lv.12 からは切らない */
 const slopeBeats = (level: DifficultyLevel): number => (level <= 9 ? 2 : level <= 11 ? 3 : 4);
 /** 階段で、拍の頭にもう1鍵を添える確率 */
@@ -1222,7 +1226,7 @@ function generateChunkMeasures(
       const inZone = config.mode === 'mix' || zone.includes(measureIdx % 16);
       const zoneShare = zone.length / 16;
       const zoneFactor =
-        (atLevel(GACHI_ZONE_KEYS, config.level) * 1000) / (levelMeta.gachiTargetMs * modeDensity('gachi', config.level));
+        ((atLevel(GACHI_ZONE_KEYS, config.level) + GACHI_ZONE_TOP_KEYS * topProgress(config.level)) * 1000) / (levelMeta.gachiTargetMs * modeDensity('gachi', config.level));
       const gachiWave =
         config.mode === 'mix'
           ? 0.88 + (barWave - 0.84) * 0.72

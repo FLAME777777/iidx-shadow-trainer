@@ -1,6 +1,6 @@
 import { RADAR_AXES } from './chartTraits';
 import type { RadarAxis, RadarValues, TraitTag } from './chartTraits';
-import { atLevel, modeBandSpan } from './levels';
+import { modeBandAt } from './levels';
 import type { ChartMode, DifficultyLevel, GeneratorConfig } from './types';
 
 /**
@@ -65,7 +65,7 @@ function atBand(values: readonly number[], band: number): number {
 }
 
 function traitLimits(tag: TraitTag, level: DifficultyLevel): RadarValues {
-  const band = atLevel(modeBandSpan(TRAIT_MODE[tag]), level);
+  const band = modeBandAt(TRAIT_MODE[tag], level);
   const own = OWN_AXES[tag] ?? [];
   const limit = (axis: RadarAxis): number => {
     // 練習用に濃くしてあるので、密度と得意な指標は1つ上の帯まで認める
@@ -113,7 +113,7 @@ export const notesFloor = (targets: readonly TraitTag[], level: DifficultyLevel)
   Math.round(
     Math.min(
       ...targets.map(
-        (t) => atBand(THIN_NOTES, atLevel(modeBandSpan(TRAIT_MODE[t]), level)) * (t === 'cn' ? CN_THIN : 1)
+        (t) => atBand(THIN_NOTES, modeBandAt(TRAIT_MODE[t], level)) * (t === 'cn' ? CN_THIN : 1)
       )
     )
   );
