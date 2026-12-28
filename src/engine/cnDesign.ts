@@ -1,3 +1,4 @@
+import { topProgress } from './levels';
 import type { CnLength, CnStyle, DifficultyLevel } from './types';
 
 /**
@@ -63,6 +64,9 @@ const ANCHORS: Record<keyof CnLoad, readonly [number, number, number, number]> =
 const SWELL_MEASURES = 8;
 const SWELL_MAX = 0.4;
 
+/** Lv.13 から、押さえている間の打鍵に足す量。CN の時間が減る分、CN の区間の中は濃くする */
+const TOP_HOLD_TAPS = 0.1;
+
 const between = (values: readonly number[], level: number): number => {
   const i = Math.min(2, Math.floor((level - 1) / 5));
   return values[i] + ((values[i + 1] - values[i]) * (level - ANCHOR_LEVELS[i])) / 5;
@@ -91,7 +95,8 @@ export function cnLoadAt(
     const tuning = LENGTH_TUNING[length];
     for (const key of Object.keys(tuning) as (keyof typeof tuning)[]) base[key] *= tuning[key];
   }
-  const depth = SWELL_MAX * Math.min(1, Math.max(0, (level - 5) / 5));
+  // 後半が CN のない区間になる所では、前半を軽くしない
+  const depth = isPlainHalf(level, measureIdx | 8) ? 0 : SWELL_MAX * Math.min(1, Math.max(0, (level - 5) / 5));
   const swell = Math.floor(measureIdx / SWELL_MEASURES) % 2 === 0 ? 1 - depth : 1 + depth;
   const load: CnLoad = {
     ...base,
@@ -99,7 +104,7 @@ export function cnLoadAt(
     relay: Math.min(0.9, base.relay * swell),
     double: base.double * swell,
     overlap: base.overlap * swell,
-    holdTaps: base.holdTaps * swell ** 1.6,
+    holdTaps: (base.holdTaps + TOP_HOLD_TAPS * topProgress(level)) * swell ** 1.6,
   };
   if (!isSwapMeasure(style, measureIdx)) return load;
   return {
@@ -141,8 +146,26 @@ export const cnKeysWhileSpinning = (level: DifficultyLevel) => ({
  */
 const CN_ZONE = [true, true, true, false, true, true, false, false];
 
+/**
+ * 16小節の後半8小節を、CN のない濃い区間にするか。実譜面の ☆12 S+ は A+〜S より CN の時間が短く、CN と合間が別の区間に分かれる。
+ * Lv.13 で4回に1回、Lv.16 で毎回。
+ */
+export const isPlainHalf = (level: DifficultyLevel, measureIdx: number): boolean => {
+  if (measureIdx % 16 < 8) return false;
+  const cycle = Math.floor(measureIdx / 16);
+  const share = topProgress(level);
+  return Math.floor((cycle + 1) * share) > Math.floor(cycle * share);
+};
+
+/** Lv.13 からは、CN の区間の終わりの1小節で手を休める。目標密度に対する割合 */
+const BREATHER = 0.4;
+export const breatherAt = (level: DifficultyLevel, measureIdx: number): number =>
+  topProgress(level) > 0 && measureIdx % 16 === 7 ? BREATHER : 1;
+
 export const startsCnAt = (level: DifficultyLevel, measureIdx: number): boolean =>
-  level <= 3 ? measureIdx % 4 !== 3 : CN_ZONE[measureIdx % CN_ZONE.length];
+  level <= 3
+    ? measureIdx % 4 !== 3
+    : CN_ZONE[measureIdx % CN_ZONE.length] && !isPlainHalf(level, measureIdx);
 
 /**
  * CN の譜面で、皿の長押しを置く間隔（小節）。CN と組み合わさると難しくなるので、低いレベルほど減らす。

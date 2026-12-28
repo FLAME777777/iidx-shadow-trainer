@@ -132,6 +132,8 @@ describe('レベルの範囲', () => {
         const base = { ...DEFAULT_GENERATOR_CONFIG, measures: 64, seed };
         const { config, missing } = configForTraits(base, 16, tags);
         const name = `${tags.join('+')} seed${seed}`;
+        // ディレイだけの譜面は、☆12 S+ 帯の密度（平均 15.3〜19.4）に合わせて薄い
+        const thin = tags.length === 1 && tags[0] === 'delay' ? 3 : 0;
         expect(missing, name).toEqual([]);
         const chart = generateChart(config);
         const times = keyTimes(chart);
@@ -139,12 +141,12 @@ describe('レベルの範囲', () => {
         const means: number[] = [];
         for (let at = times[0]; at + 8000 <= times.at(-1)!; at += 1000)
           means.push(times.filter((t) => t >= at && t < at + 8000).length / 8);
-        expect(Math.min(...means), name).toBeGreaterThan(11);
-        const runs = means.map((m) => (m >= 21 ? '1' : '0')).join('').split(/0+/).filter((r) => r.length + 7 >= 20);
+        expect(Math.min(...means), name).toBeGreaterThan(11 - thin);
+        const runs = means.map((m) => (m >= 21 - thin ? '1' : '0')).join('').split(/0+/).filter((r) => r.length + 7 >= 20);
         expect(runs.length, name).toBe(2);
         const average = (times.length / (times.at(-1)! - times[0])) * 1000;
-        expect(average, name).toBeGreaterThan(19);
-        expect(average, name).toBeLessThan(22.5);
+        expect(average, name).toBeGreaterThan(19 - thin);
+        expect(average, name).toBeLessThan(22.5 - thin);
       }
   });
 
