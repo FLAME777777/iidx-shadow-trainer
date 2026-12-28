@@ -7,11 +7,13 @@ import { BMS_OPTION_LABELS } from '../engine/bms/bmsPlay';
 import { BMS_AXIS_LABELS, BMS_RADAR_AXES } from '../engine/bms/bmsRadar';
 import type { BmsRadarAxis } from '../engine/bms/bmsRadar';
 import { randomSeed } from '../engine/prng';
+import type { CountermeasureLaunchSpec } from '../engine/types';
 import { useAbility } from '../useAbility';
 import { useLibraryStatus } from '../useBmsLibrary';
 import { AbilityPanel } from './AbilityPanel';
 import { BmsFolderButton } from './BmsFolderButton';
 import { BmsPlayImport } from './BmsPlayImport';
+import { WeakPractice } from './WeakPractice';
 
 const FOLDERS = [
   { id: 'fifty', label: 'リコメンド50選', note: '今遊んだら、ランプを更新できる見込みが 45〜85% の譜面' },
@@ -103,8 +105,16 @@ function SurpriseFolder() {
   return <Answered answer={useAbility('surprise', null)}>{(groups) => <SurpriseList groups={groups} />}</Answered>;
 }
 
-function AbilityFolder() {
-  return <Answered answer={useAbility('diagnosis', null)}>{(d) => <AbilityPanel diagnosis={d} />}</Answered>;
+type OnLaunchSpec = (spec: CountermeasureLaunchSpec) => void;
+
+function AbilityFolder({ onLaunchSpec }: { onLaunchSpec: OnLaunchSpec }) {
+  const weak = useAbility('weakPoints', null);
+  return (
+    <>
+      <Answered answer={useAbility('diagnosis', null)}>{(d) => <AbilityPanel diagnosis={d} />}</Answered>
+      <Answered answer={weak}>{(points) => <WeakPractice points={points} onLaunchSpec={onLaunchSpec} />}</Answered>
+    </>
+  );
 }
 
 function TraitFolder({ includeMissing }: { includeMissing: boolean }) {
@@ -136,7 +146,7 @@ function TraitFolder({ includeMissing }: { includeMissing: boolean }) {
   );
 }
 
-export function RecommendView() {
+export function RecommendView({ onLaunchSpec }: { onLaunchSpec: OnLaunchSpec }) {
   const [folder, setFolder] = useState<FolderId>('fifty');
   const [includeMissing, setIncludeMissing] = useState(false);
   const status = useLibraryStatus();
@@ -175,7 +185,7 @@ export function RecommendView() {
       </div>
       <p className="panel-sub">{FOLDERS.find((f) => f.id === folder)!.note}</p>
       {folder === 'surprise' && <SurpriseFolder />}
-      {folder === 'ability' && <AbilityFolder />}
+      {folder === 'ability' && <AbilityFolder onLaunchSpec={onLaunchSpec} />}
       {folder === 'trait' && <TraitFolder includeMissing={includeMissing} />}
       {(folder === 'fifty' || folder === 'recover') && <PlainFolder key={folder} query={folder} includeMissing={includeMissing} />}
     </div>
