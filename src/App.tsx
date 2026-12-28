@@ -51,6 +51,8 @@ import { ArenaStandings } from './components/ArenaStandings';
 import { PROGRESS_MS } from './engine/arena/protocol';
 import { computeChartHash } from './engine/chartHash';
 import { useArena } from './useArena';
+import { FrameLog } from './engine/frameLog';
+import { FrameReportNote } from './components/FrameReportNote';
 import { buildPlayChart } from './engine/playChart';
 import { densestSection } from './engine/arrange';
 import { APP_NAME, SHARE_PREFIX, storageKey } from './engine/identity';
@@ -314,6 +316,9 @@ export default function App() {
     recordedPressCount: 0,
   }));
 
+  /** 直前のプレイのコマの乱れ */
+  const [frameLog] = useState(() => new FrameLog());
+  const [frameReport, setFrameReport] = useState<ReturnType<FrameLog['report']>>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const controlSectionRef = useRef<HTMLElement | null>(null);
   const audioRef = useRef<HandclapEngine | null>(null);
@@ -969,6 +974,7 @@ export default function App() {
       clockMapRef.current.sample(performance.now());
     }
     session.resume(startMs);
+    frameLog.reset();
     setIsPlaying(true);
   };
 
@@ -1038,6 +1044,12 @@ export default function App() {
     }, PROGRESS_MS);
     return () => clearInterval(id);
   }, [arenaClient, session, startAt]);
+
+  // 再生が止まるたびに、その回のコマの乱れをまとめる
+  useEffect(() => {
+    if (!isPlaying) return;
+    return () => setFrameReport(frameLog.report());
+  }, [isPlaying, frameLog]);
 
   const handleCaptureComplete = (target: Exclude<CaptureTarget, null>, index: number) => {
     setCaptureTarget(null);
@@ -1275,6 +1287,7 @@ export default function App() {
               engine.start(currentChart.notes, loopStartMs, preRollMs, liveRateRef.current);
               session.restart('loop', loopStartMs);
               session.resume(loopStartMs);
+              frameLog.pause();
               nowPlayMs = getAudibleChartMs(performance.now());
             }
           } else if (
@@ -1323,6 +1336,9 @@ export default function App() {
             perfNow,
             judgeSnapshot?.fullComboAtPerfMs ?? null
           );
+          if (engine.isPlaying() && countdownMs <= 0) {
+            frameLog.frame(perfNow, nowPlayMs, liveRateRef.current, performance.now() - perfNow);
+          }
 
           liveBpmRef.current = hud.currentBpm;
 
@@ -4096,6 +4112,7 @@ export default function App() {
           <span className="panel-sub" style={{ marginLeft: 8 }}>
             約<Live store={diagnosticsStore} pick={(d) => d.estimatedHz}>{(hz) => hz}</Live>Hz / 判定補正{' '}
             {settings.judgeOffsetMs >= 0 ? `+${settings.judgeOffsetMs}` : settings.judgeOffsetMs}ms
+            {frameReport && !isPlaying && <FrameReportNote report={frameReport} chart={chart} />}
           </span>
         </div>
         <div className="shortcut-chips">
