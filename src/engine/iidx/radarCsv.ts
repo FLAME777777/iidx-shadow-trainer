@@ -15,6 +15,8 @@ export interface IidxRadar {
   level: number;
   notes: number;
   radar: RadarValues;
+  /** 一覧に BPM の列があるときだけ */
+  bpm?: { min: number; max: number };
 }
 
 /** 曲名の表記の違い（全角と半角、記号、アクセント）をならす */
@@ -56,7 +58,9 @@ export function readRadarCsv(bytes: Uint8Array): { rows: IidxRadar[]; skipped: n
     }
     const [NOTES, PEAK, SCRATCH, SOFRAN, CHARGE, CHORD] = values;
     const id = chartId(get('title'), difficulty);
-    rows.set(id, { id, title: get('title'), difficulty, level, notes, radar: { NOTES, PEAK, SCRATCH, SOFRAN, CHARGE, CHORD } });
+    const speeds = columns.has('bpm') ? get('bpm').split(/[-~〜]/).map(Number) : [];
+    const bpm = speeds.length > 0 && speeds.every((v) => v > 0) ? { min: Math.min(...speeds), max: Math.max(...speeds) } : null;
+    rows.set(id, { id, title: get('title'), difficulty, level, notes, radar: { NOTES, PEAK, SCRATCH, SOFRAN, CHARGE, CHORD }, ...(bpm ? { bpm } : {}) });
   }
   if (rows.size === 0) throw new Error(doubles > 0 ? 'DP の一覧です。SP の一覧を選んでください' : '使える行がありません');
   return { rows: [...rows.values()], skipped };

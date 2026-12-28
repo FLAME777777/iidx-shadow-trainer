@@ -61,7 +61,7 @@ export interface Diagnosis {
 }
 
 /** 誤差がこの難易度より大きければ、数字を出さずに「推定中」とする */
-const MAX_SD = 0.6;
+export const MAX_SD = 0.6;
 const RICH = 1;
 const DAY = 86_400_000;
 const EVIDENCE_DAYS = 180;

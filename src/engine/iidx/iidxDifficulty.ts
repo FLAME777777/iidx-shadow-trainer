@@ -1,6 +1,6 @@
-import { TRAIT_LIMIT, logValue, medianAt } from '../ability/difficulty';
+import { TRAIT_LIMIT, denserThan, logValue, medianAt } from '../ability/difficulty';
 import type { ChartFeatures } from '../ability/difficulty';
-import type { BmsRadarValues } from '../bms/bmsRadar';
+import type { BmsRadarAxis, BmsRadarValues } from '../bms/bmsRadar';
 import { RADAR_AXES } from '../chartTraits';
 import type { RadarAxis, RadarValues } from '../chartTraits';
 
@@ -68,6 +68,10 @@ export function iidxFeatures(level: number | null, radar: RadarValues | null): C
   }
   return { difficulty, difficultySd, levelLabel: level === null ? null : `☆${level}`, traits };
 }
+
+/** IIDX のレーダーにある6軸だけ。ほかは比べる基準がない */
+export const iidxTypical = (axis: BmsRadarAxis, d: number): number | null =>
+  axis in SCALES ? denserThan(medianAt(CENTERS, MEDIANS[axis as RadarAxis], d), SCALES[axis as RadarAxis]) : null;
 
 const onRanks = (d: number): boolean => d >= RANK_BASE - RANK_STEP / 2;
 

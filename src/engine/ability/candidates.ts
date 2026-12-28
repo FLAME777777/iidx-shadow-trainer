@@ -1,5 +1,6 @@
 import { TARGET_LAMPS, chartResolver, lampRank, summarizePlays } from '../bms/bmsPlay';
 import type { BmsChartInfo, BmsLamp, BmsOption, BmsPlay, TargetLamp } from '../bms/bmsPlay';
+import type { BmsRadarValues } from '../bms/bmsRadar';
 import type { DifficultyTable } from '../bms/difficultyTable';
 import type { ChartAnalysis } from '../bms/playStore';
 import type { RivalCard } from '../versus/rivalCard';
@@ -30,6 +31,8 @@ export interface Candidate {
   playCount: number;
   lastPlayedAt: number | null;
   lastOption: BmsOption | null;
+  /** 測った値。譜面を解析していなければない */
+  measured?: { radar: Partial<BmsRadarValues>; noteCount: number; analysis: string; bpm?: { min: number; max: number } };
   /** 今遊んだら、そのランプ以上を取れる見込み */
   chance: Record<TargetLamp, number>;
 }
@@ -45,6 +48,8 @@ export interface Profile {
   rivals: RivalCard[];
   /** 読み込んだ表から決めた sl・st の目盛り。表がなければ空 */
   scales: TableScale[];
+  /** 特徴は分かるが、記録の一覧に載っていない譜面。推薦には使わず、選曲リストにだけ出す */
+  others?: Candidate[];
 }
 
 export interface ProfileInput {
@@ -94,6 +99,7 @@ export function buildProfile({ plays, charts, analyses, tables, rivals = [], now
     const features = featuresOf(key);
     if (!features.traits && !features.levelLabel) continue;
     const h = histories.get(key);
+    const analysis = byMd5.get(key);
     candidates.push({
       ...info,
       key,
@@ -105,6 +111,7 @@ export function buildProfile({ plays, charts, analyses, tables, rivals = [], now
       playCount: h?.playCount ?? 0,
       lastPlayedAt: h?.lastPlayedAt ?? null,
       lastOption: h?.lastOption ?? null,
+      ...(analysis ? { measured: { radar: analysis.radar, noteCount: analysis.noteCount, analysis: `${key}@${analysis.version}`, bpm: { min: analysis.speed.minBpm, max: analysis.speed.maxBpm } } } : {}),
       chance: chanceOf(ability, features, key),
     });
   }

@@ -1,6 +1,6 @@
 import type { DifficultyTable, TableEntry } from '../bms/difficultyTable';
 import { BMS_RADAR_AXES } from '../bms/bmsRadar';
-import type { BmsRadarValues } from '../bms/bmsRadar';
+import type { BmsRadarAxis, BmsRadarValues } from '../bms/bmsRadar';
 import type { BmsOption } from '../bms/bmsPlay';
 import { BAND_CENTERS, BAND_MEDIANS, RADAR_TO_DIFFICULTY, TRAIT_SCALES } from './calibration';
 import { FITTED_SYMBOLS, entriesOf, fitTableScale, scaleValue } from './tableScale';
@@ -82,6 +82,10 @@ export function traitDeviations(radar: BmsRadarValues, difficulty: number): BmsR
     })
   ) as BmsRadarValues;
 }
+
+/** 中央値から「濃さ1」だけ上の値。中央値が 0 の傾向は、比べる基準がない */
+export const denserThan = (median: number, scale: number): number | null => (median > 0 ? Math.expm1(median + scale) : null);
+export const bmsTypical = (axis: BmsRadarAxis, d: number): number | null => denserThan(medianAt(BAND_CENTERS, BAND_MEDIANS[axis], d), TRAIT_SCALES[axis]);
 
 export interface TableLevel {
   symbol: string;

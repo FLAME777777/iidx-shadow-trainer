@@ -8,6 +8,7 @@ import type { AbilitySettings } from '../ability/settings';
 import { lampRank, summarizePlays } from '../bms/bmsPlay';
 import type { BmsLamp } from '../bms/bmsPlay';
 import { iidxFeatures } from './iidxDifficulty';
+import { hash64Hex } from '../chartHash';
 import { chartId, radarFinder } from './radarCsv';
 import type { IidxRadar } from './radarCsv';
 import type { IidxScore, IidxSnapshot } from './scoreCsv';
@@ -52,6 +53,9 @@ export interface IidxProfileInput {
 
 const SHORT: Record<IidxScore['difficulty'], string> = { BEGINNER: 'B', NORMAL: 'N', HYPER: 'H', ANOTHER: 'A', LEGGENDARIA: 'L' };
 
+const measuredOf = (r: IidxRadar | null): Pick<Candidate, 'measured'> =>
+  r ? { measured: { radar: r.radar, noteCount: r.notes, analysis: `${hash64Hex(JSON.stringify([r.notes, r.radar]))}@radar`, ...(r.bpm ? { bpm: r.bpm } : {}) } } : {};
+
 export function buildIidxProfile({ snapshots, radars, now, settings = IIDX_ABILITY_SETTINGS }: IidxProfileInput): Profile {
   const find = radarFinder(radars);
   const plays = playsOf(snapshots);
@@ -62,7 +66,7 @@ export function buildIidxProfile({ snapshots, radars, now, settings = IIDX_ABILI
   const known = new Map(
     [...charts].map(([key, c]) => {
       const radar = find(c.title, c.difficulty, c.level);
-      return [key, { features: iidxFeatures(c.level, radar?.radar ?? null), noteCount: radar?.notes }];
+      return [key, { features: iidxFeatures(c.level, radar?.radar ?? null), noteCount: radar?.notes, measured: measuredOf(radar) }];
     })
   );
   const played: PlayedChart[] = [...plays].map(([key, list]) => ({ key, plays: list, ...known.get(key)! }));
@@ -73,14 +77,25 @@ export function buildIidxProfile({ snapshots, radars, now, settings = IIDX_ABILI
 
   const candidates = (latest?.scores ?? []).map((row): Candidate => {
     const key = chartId(row.title, row.difficulty);
-    const { features } = known.get(key)!;
+    const { features, measured } = known.get(key)!;
     const h = histories.get(key);
     return {
       key, md5: '', sha256: '', title: `${row.title} [${SHORT[row.difficulty]}]`, artist: row.artist, owned: true, features,
       best: h?.best.lamp ?? 'NO PLAY', bestAt: h?.best.achievedAt ?? null, bestBp: h?.bestBp ?? null, bestExScore: h?.bestExScore ?? null,
       playCount: h?.playCount ?? 0, lastPlayedAt: h?.lastPlayedAt ?? null, lastOption: null,
+      ...measured,
       chance: chanceOf(ability, features, key),
     };
   });
-  return { domain: 'iidx', now, ability, overallOnly, observations, candidates, rivals: [], scales: [] };
+  const listed = new Set(candidates.map((c) => c.key));
+  const used = new Set((latest?.scores ?? []).map((row) => find(row.title, row.difficulty, row.level)?.id));
+  const others = radars.filter((r) => !listed.has(r.id) && !used.has(r.id)).map((r): Candidate => {
+    const features = iidxFeatures(r.level, r.radar);
+    return {
+      key: r.id, md5: '', sha256: '', title: `${r.title} [${SHORT[r.difficulty]}]`, artist: '', owned: false, features,
+      best: 'NO PLAY', bestAt: null, bestBp: null, bestExScore: null, playCount: 0, lastPlayedAt: null, lastOption: null,
+      ...measuredOf(r), chance: chanceOf(ability, features, r.id),
+    };
+  });
+  return { domain: 'iidx', now, ability, overallOnly, observations, candidates, rivals: [], scales: [], others };
 }
