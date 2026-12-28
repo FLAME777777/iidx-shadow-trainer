@@ -89,4 +89,30 @@ describe('濃さの上限', () => {
       expect(slope.notes.length / seconds(slope)).toBeLessThan(10);
     }
   });
+
+  /** 4秒間の最大（鍵盤、打/秒） */
+  const peak = ({ notes }: ChartData) => {
+    const times = notes.filter((n) => n.l > 0).map((n) => n.timeMs);
+    return Math.max(...times.map((t) => times.filter((x) => x >= t && x < t + 4000).length)) / 4;
+  };
+  const keyDensity = (chart: ChartData) => chart.notes.filter((n) => n.l > 0).length / seconds(chart);
+
+  it('乱打・坂・軸の Lv.1 は、4秒間の最大も範囲に収まる', () => {
+    for (const seed of SEEDS) {
+      expect(peak(chartOf('randa', 1, seed))).toBeLessThanOrEqual(13.3);
+      expect(peak(chartOf('stairs', 1, seed, {}, true))).toBeLessThanOrEqual(14.4);
+      expect(peak(chartOf('axis', 1, seed))).toBeLessThanOrEqual(12.6);
+    }
+  });
+
+  it('階段は低いレベルでも山を持ち、レベルを上げて薄くなることはほとんどない', () => {
+    let last = 0;
+    for (const level of [1, 3, 5, 7, 9, 10, 11, 12] as const) {
+      const chart = chartOf('stairs', level, 31);
+      const average = keyDensity(chart);
+      expect(peak(chart) / average).toBeGreaterThan(1.25);
+      expect(average).toBeGreaterThan(last - 0.3);
+      last = average;
+    }
+  });
 });
