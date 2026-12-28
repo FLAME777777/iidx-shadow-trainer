@@ -2637,3 +2637,25 @@
     width: 100%;
   }
 }
+
+/* BMS を流しているとき */
+.hud-title {
+  margin: 2px 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.bms-now {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid #38bdf8;
+  border-radius: 8px;
+  background: #0f1a2b;
+}
+
+.bms-now .inline-row {
+  flex-wrap: wrap;
+}

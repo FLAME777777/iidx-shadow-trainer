@@ -220,7 +220,23 @@ export function renderPlayfield(
   ctx.textBaseline = 'middle';
   const measureNumX = is2P ? gutterLeft + playWidth + RAIL_W + 4 : gutterLeft - RAIL_W - 4;
 
-  for (let m = firstMeasure; m <= lastMeasure; m++) {
+  if (chart.barLines) {
+    ctx.strokeStyle = LANE_SKIN.measure;
+    ctx.lineWidth = 1;
+    ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
+    chart.barLines.forEach((beat, i) => {
+      if (beat < minVisibleBeat || beat > maxVisibleBeat) return;
+      const y = beatToY(beat);
+      if (y < suddenPx - 20 || y > judgeY + 20) return;
+      ctx.beginPath();
+      ctx.moveTo(gutterLeft, y);
+      ctx.lineTo(gutterLeft + playWidth, y);
+      ctx.stroke();
+      ctx.fillText(String(i + 1), measureNumX, y);
+    });
+  }
+
+  for (let m = chart.barLines ? lastMeasure + 1 : firstMeasure; m <= lastMeasure; m++) {
     const mBeat = chart.leadInBeats + m * 4;
     const y = beatToY(mBeat);
     if (y >= suddenPx - 20 && y <= judgeY + 20) {
@@ -254,6 +270,7 @@ export function renderPlayfield(
   if (chart.bpmTimeline.length > 1) {
     for (let i = 1; i < chart.bpmTimeline.length; i++) {
       const seg = chart.bpmTimeline[i];
+      if (seg.stop || seg.bpm === chart.bpmTimeline[i - 1].bpm) continue;
       if (seg.beat < minVisibleBeat || seg.beat > maxVisibleBeat) continue;
       const y = beatToY(seg.beat);
       if (y < suddenPx || y > judgeY) continue;

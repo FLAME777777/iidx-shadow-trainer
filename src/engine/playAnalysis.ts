@@ -72,7 +72,7 @@ export interface AnalysisSource {
 /** 時刻から拍へ。小節の区切りは拍で決まる */
 function beatAt(timeline: readonly BpmSegment[], timeMs: number): number {
   const seg = timeline.findLast((s) => s.timeMs <= timeMs + 1e-6) ?? timeline[0];
-  return seg.beat + ((timeMs - seg.timeMs) * seg.bpm) / 60_000;
+  return seg.stop ? seg.beat : seg.beat + ((timeMs - seg.timeMs) * seg.bpm) / 60_000;
 }
 
 function msAt(timeline: readonly BpmSegment[], beat: number): number {

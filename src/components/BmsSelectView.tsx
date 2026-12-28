@@ -1,10 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { analyzeBmsSong, isBmsFileName, readBmsSong } from '../engine/bms/bmsFile';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { addBmsFiles, bmsScan, bmsSongs } from '../bmsSongs';
+import { bmsToChart, readBmsChart } from '../engine/bms/bmsChart';
+import { analyzeBmsSong, isBmsFileName } from '../engine/bms/bmsFile';
 import type { BmsDetail, BmsSong } from '../engine/bms/bmsFile';
 import type { DifficultyTable, TableEntry } from '../engine/bms/difficultyTable';
 import { BMS_OPTION_LABELS } from '../engine/bms/bmsPlay';
 import type { ChartHistory } from '../engine/bms/bmsPlay';
 import { requestLibrary } from '../engine/bms/library';
+import type { RunRecord } from '../engine/runTypes';
+import type { ChartData } from '../engine/types';
 import { useBmsLibrary } from '../useBmsLibrary';
 import { BmsPlayImport } from './BmsPlayImport';
 import { BmsRadar } from './BmsRadar';
@@ -12,8 +16,6 @@ import { BmsTablePanel, useBmsTables } from './BmsTablePanel';
 import { TraitTagList } from './ChartTraits';
 
 const MAX_ROWS = 300;
-/** 画面を止めないよう、この数ごとに一覧を更新する */
-const BATCH = 40;
 
 interface Row {
   key: string;
@@ -74,7 +76,38 @@ function PlayRecord({ history }: { history: ChartHistory }) {
   );
 }
 
-function BmsDetailPanel({ song, history }: { song: BmsSong; history?: ChartHistory }) {
+/** このアプリでのプレイ */
+function OwnRuns({ runs, onOpenRun }: { runs: readonly RunRecord[]; onOpenRun: (record: RunRecord) => void }) {
+  return (
+    <div>
+      <h4 className="analysis-sub">このアプリでの記録（{runs.length} 回）</h4>
+      <ul className="weak-retry">
+        {runs.slice(0, 5).map((r) => (
+          <li key={r.id}>
+            {new Date(r.startedAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} {r.entry.clearLamp} EX {r.digest.exScore} BP {r.digest.counts.BAD + r.digest.counts.POOR}{' '}
+            <button className="btn btn-sm" onClick={() => onOpenRun(r)}>リザルト</button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+interface BmsDetailProps extends BmsSelectViewProps {
+  song: BmsSong;
+  history?: ChartHistory;
+}
+
+function BmsDetailPanel({ song, history, runs, onPlay, onOpenRun }: BmsDetailProps) {
+  const [playError, setPlayError] = useState<string | null>(null);
+  const play = async () => {
+    try {
+      const { data } = readBmsChart(new Uint8Array(await song.file.arrayBuffer()));
+      onPlay(bmsToChart(data, { kind: 'bms', md5: song.md5, title: song.title, artist: song.artist, level: song.level }));
+    } catch (e) {
+      setPlayError(e instanceof Error ? e.message : String(e));
+    }
+  };
   const [detail, setDetail] = useState<Detail | null>(null);
   useEffect(() => {
     let alive = true;
@@ -95,6 +128,8 @@ function BmsDetailPanel({ song, history }: { song: BmsSong; history?: ChartHisto
       {shown?.error && <div className="error-text">この譜面は読めません: {shown.error}</div>}
       {shown?.result && (
         <>
+          <button className="btn btn-primary" onClick={() => void play()}>この譜面を練習する</button>
+          {playError && <div className="error-text" role="alert">{playError}</div>}
           <BmsRadar radar={shown.result.radar} />
           <div>
             <TraitTagList traits={shown.result.traits} />
@@ -102,6 +137,7 @@ function BmsDetailPanel({ song, history }: { song: BmsSong; history?: ChartHisto
           <span className="panel-sub">
             {shown.result.noteCount} ノーツ。値は譜面から計算した本アプリ独自の目安で、上限はありません
           </span>
+          {runs.length > 0 && <OwnRuns runs={runs} onOpenRun={onOpenRun} />}
           {shown.result.warnings.map((w) => (
             <span key={w} className="panel-sub">{w}</span>
           ))}
@@ -111,10 +147,18 @@ function BmsDetailPanel({ song, history }: { song: BmsSong; history?: ChartHisto
   );
 }
 
+interface BmsSelectViewProps {
+  onPlay: (chart: ChartData) => void;
+  /** このアプリで通しで遊んだ BMS */
+  runs: readonly RunRecord[];
+  onOpenRun: (record: RunRecord) => void;
+}
+
 /** BMS の選曲画面。譜面は端末の中だけで読み、どこにも送らない */
-export function BmsSelectView() {
-  const [songs, setSongs] = useState<BmsSong[]>([]);
-  const [progress, setProgress] = useState<string | null>(null);
+export function BmsSelectView({ onPlay, runs, onOpenRun }: BmsSelectViewProps) {
+  const owned = useSyncExternalStore(bmsSongs.subscribe, bmsSongs.get);
+  const songs = useMemo(() => [...owned.values()], [owned]);
+  const progress = useSyncExternalStore(bmsScan.subscribe, bmsScan.get);
   const [query, setQuery] = useState('');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [source, setSource] = useState('');
@@ -125,33 +169,9 @@ export function BmsSelectView() {
   const historyOf = (md5: string, sha256: string) =>
     library?.histories.get(library.keyOf({ md5: md5 || null, sha256: sha256 || null }));
   const table = bmsTables.tables.find((t) => t.source === source);
-  const runId = useRef(0);
-  useEffect(() => () => void runId.current++, []);
-
-  const addFiles = async (files: readonly File[]) => {
-    const targets = files.filter((f) => isBmsFileName(f.name));
-    const run = ++runId.current;
-    if (targets.length > 0) requestLibrary('scan', targets);
-    if (targets.length === 0) return setProgress('BMS ファイル（.bms / .bme / .bml）が見つかりませんでした');
-    const found = new Map(songs.map((s) => [s.md5, s]));
-    let failed = 0;
-    for (let i = 0; i < targets.length; i += BATCH) {
-      const rows = await Promise.all(targets.slice(i, i + BATCH).map((f) => readBmsSong(f).catch(() => null)));
-      if (run !== runId.current) return;
-      for (const row of rows) {
-        if (row) found.set(row.md5, row);
-        else failed++;
-      }
-      setSongs([...found.values()]);
-      setProgress(`${Math.min(i + BATCH, targets.length)} / ${targets.length} 譜面を読み込み中…`);
-      await new Promise((r) => setTimeout(r));
-    }
-    setProgress(failed > 0 ? `${failed} 譜面は読めませんでした` : null);
-  };
 
   const rows = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const owned = new Map(songs.map((s) => [s.md5, s]));
     const all: Row[] = table
       ? tableRows(table, level, owned)
       : songs
@@ -160,14 +180,14 @@ export function BmsSelectView() {
     return all.filter(
       (r) => (!ownedOnly || r.song) && words.every((w) => `${r.title} ${r.artist}`.toLowerCase().includes(w))
     );
-  }, [songs, query, table, level, ownedOnly]);
+  }, [songs, owned, query, table, level, ownedOnly]);
   const selected = rows.find((r) => r.key === selectedKey);
 
   return (
     <div className="panel">
       <div className="panel-header">
         <span>BMS 選曲</span>
-        <span className="panel-sub">譜面ごとのノーツレーダーを表示します（再生は準備中）</span>
+        <span className="panel-sub">選んだ譜面を、そのまま練習できます（曲は鳴らず、手拍子の音で流れます）</span>
       </div>
       <div className="bms-tools">
         <label className="btn btn-primary">
@@ -177,7 +197,9 @@ export function BmsSelectView() {
             hidden
             ref={(el) => el?.setAttribute('webkitdirectory', '')}
             onChange={(e) => {
-              void addFiles([...(e.target.files ?? [])]);
+              const files = [...(e.target.files ?? [])];
+              if (files.some((f) => isBmsFileName(f.name))) requestLibrary('scan', files.filter((f) => isBmsFileName(f.name)));
+              void addBmsFiles(files);
               e.target.value = '';
             }}
           />
@@ -243,7 +265,7 @@ export function BmsSelectView() {
           {rows.length > MAX_ROWS && <p className="panel-sub">ほか {rows.length - MAX_ROWS} 譜面。絞り込むと表示されます。</p>}
         </div>
         {selected?.song ? (
-          <BmsDetailPanel song={selected.song} history={historyOf(selected.song.md5, '')} />
+          <BmsDetailPanel key={selected.song.md5} song={selected.song} history={historyOf(selected.song.md5, '')} runs={runs.filter((r) => r.source?.md5 === selected.song!.md5)} onPlay={onPlay} onOpenRun={onOpenRun} />
         ) : (
           selected?.entry && <MissingPanel entry={selected.entry} history={historyOf(selected.entry.md5, selected.entry.sha256)} />
         )}

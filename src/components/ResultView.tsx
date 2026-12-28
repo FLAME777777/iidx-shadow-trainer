@@ -124,7 +124,7 @@ export function ResultView({
             <div className="panel-sub" style={{ marginTop: 4 }}>
               BPM {result.bpm} × {result.playbackRate.toFixed(2)}x ／ 配置:{' '}
               {result.placementLabel}
-              {result.laneOrder && result.placementLabel !== '正規' ? `（${result.laneOrder.map((l) => l || '−').join('')}）` : ''} ／ Seed {result.seed} ／{' '}
+              {result.laneOrder && result.placementLabel !== '正規' ? `（${result.laneOrder.map((l) => l || '−').join('')}）` : ''} {result.source ? '' : ` ／ Seed ${result.seed}`} ／{' '}
               {result.outcome === 'full'
                 ? '完走リザルト'
                 : result.outcome === 'partial'
@@ -408,9 +408,11 @@ export function ResultView({
                 <button className="btn btn-sm" onClick={onOpenAnalytics}>
                   系統別分析を見る
                 </button>
-                <button className="btn btn-sm" onClick={onNextNewSeed}>
-                  別Seedで新譜面へ
-                </button>
+                {!result.source && (
+                  <button className="btn btn-sm" onClick={onNextNewSeed}>
+                    別Seedで新譜面へ
+                  </button>
+                )}
                 <button
                   className="btn btn-sm"
                   disabled={!onRetryShuffled}

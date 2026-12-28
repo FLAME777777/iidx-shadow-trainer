@@ -2,6 +2,7 @@ import type { JudgeWindows } from './judge';
 import type {
   BpmSegment,
   ChartNote,
+  ChartSource,
   GaugeType,
   GeneratorConfig,
   InputEdgeKind,
@@ -85,6 +86,8 @@ export interface RunRecord {
   versions: RunVersions;
   chartHash: string;
   config: GeneratorConfig;
+  /** BMS など、生成したのではない譜面の出どころ。config は配置の計算にしか使わない */
+  source?: ChartSource;
   placement: PlacementOption;
   placementSeed: number;
   start: { kind: RunStartKind; chartMs: number };
@@ -120,6 +123,8 @@ export interface StoredChart {
   leadInBeats: number;
   bpmTimeline: BpmSegment[];
   notes: ChartNote[];
+  /** 小節線の位置。4拍ごとでない譜面だけが持つ */
+  barLines?: number[];
 }
 
 export interface RunBundle {

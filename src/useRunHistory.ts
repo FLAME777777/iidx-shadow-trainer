@@ -3,6 +3,7 @@ import { clearPlayHistory, loadPlayHistory, savePlayHistory } from './engine/ana
 import { exportRuns, importRuns } from './engine/runArchive';
 import type { ImportReport } from './engine/runArchive';
 import {
+  bmsRuns,
   clearRuns,
   completeRuns,
   deleteRun,
@@ -19,6 +20,8 @@ export interface RunHistory {
   entries: PlayHistoryEntry[];
   /** 打鍵まで残っている通しプレイ（新しい順）。苦手の集計に使う */
   completeRuns: RunRecord[];
+  /** 通しで遊んだ BMS（新しい順） */
+  bmsRuns: RunRecord[];
   /** 途中で止めたものやループも含む、保存済みの全記録数 */
   storedCount: number;
   error: string | null;
@@ -94,9 +97,11 @@ export function useRunHistory(): RunHistory {
 
   const entries = useMemo(() => toPlayHistory(runs), [runs]);
   const complete = useMemo(() => completeRuns(runs), [runs]);
+  const bms = useMemo(() => bmsRuns(runs), [runs]);
   return {
     entries,
     completeRuns: complete,
+    bmsRuns: bms,
     storedCount: runs.length,
     error,
     record,

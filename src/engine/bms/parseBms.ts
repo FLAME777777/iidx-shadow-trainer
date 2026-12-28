@@ -1,5 +1,5 @@
 import type { SpeedPoint } from '../chartTraits';
-import type { ChartNote } from '../types';
+import type { BpmSegment, ChartNote } from '../types';
 
 /**
  * BMS の譜面部分だけを読む（7鍵のみ、音声は扱わない）。
@@ -10,6 +10,10 @@ export interface ParsedBms {
   headers: Record<string, string>;
   notes: ChartNote[];
   speeds: SpeedPoint[];
+  /** 拍と時刻の対応。STOP は、拍の進まない区間で表す */
+  timeline: BpmSegment[];
+  /** 小節線の拍の位置 */
+  bars: number[];
   warnings: string[];
 }
 
@@ -105,6 +109,14 @@ export function parseBms(text: string): ParsedBms {
   let beat = 0;
   let timeMs = 0;
   const speeds: SpeedPoint[] = [{ timeMs: 0, speed: bpm }];
+  const timeline: BpmSegment[] = [{ beat: 0, bpm, timeMs: 0 }];
+  const mark = (stop?: true) => {
+    const seg: BpmSegment = { beat, bpm, timeMs, ...(stop ? { stop } : {}) };
+    const last = timeline[timeline.length - 1];
+    // 同じ時刻の区間は、最後のものだけが効く
+    if (last.timeMs === timeMs && last.beat === beat) timeline[timeline.length - 1] = seg;
+    else timeline.push(seg);
+  };
   const notes: ChartNote[] = [];
   const openLn = new Map<number, ChartNote>();
   const lastByLane = new Map<number, ChartNote>();
@@ -140,10 +152,19 @@ export function parseBms(text: string): ParsedBms {
     if (e.kind === 'stop') {
       const stopMs = ((e.value / 48) * 60_000) / bpm; // 192 = 4拍
       speeds.push({ timeMs, speed: bpm * scroll, stopMs });
+      if (stopMs <= 0) continue;
+      mark(true);
       timeMs += stopMs;
+      mark();
     } else {
-      if (e.kind === 'bpm' && e.value > 0) bpm = e.value;
-      if (e.kind === 'scroll') scroll = e.value;
+      if (e.kind === 'bpm' && e.value > 0) {
+        bpm = e.value;
+        mark();
+      }
+      if (e.kind === 'scroll') {
+        scroll = e.value;
+        warnings.push('#SCROLL は、再生の見た目には反映しません');
+      }
       speeds.push({ timeMs, speed: bpm * scroll });
     }
   }
@@ -154,5 +175,6 @@ export function parseBms(text: string): ParsedBms {
   notes.forEach((n, i) => {
     n.id = i + 1;
   });
-  return { headers, notes, speeds, warnings: [...new Set(warnings)] };
+  const lastBeat = notes.reduce((max, n) => Math.max(max, n.end ?? n.t), 0);
+  return { headers, notes, speeds, timeline, bars: starts.filter((s) => s <= lastBeat + 4), warnings: [...new Set(warnings)] };
 }

@@ -601,6 +601,7 @@ export function timeMsToBeatAndBpm(
     else hi = mid - 1;
   }
   const seg = timeline[lo];
+  if (seg.stop) return { beat: seg.beat, bpm: seg.bpm };
   return {
     beat: seg.beat + ((timeMs - seg.timeMs) * seg.bpm) / 60_000,
     bpm: seg.bpm,
