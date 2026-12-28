@@ -3,11 +3,14 @@ import type { RefObject } from 'react';
 import { loadBmsSound } from './bmsSongs';
 import type { HandclapEngine } from './engine/audio';
 import type { BmsSound } from './engine/bms/bmsMixer';
-import type { PlaySettings } from './engine/types';
+import type { ChartSource, PlaySettings } from './engine/types';
 import type { LiveStore } from './liveStore';
 
 /** 最後に読んだ1譜面分。リプレイを開いたときに、読み直さずに済む */
 let last: { md5: string; sound: BmsSound | null; note: string } | null = null;
+
+/** 音を読む譜面。合成した練習譜面には、もとの曲の音が合わない */
+export const soundOf = (source: ChartSource | undefined): string | undefined => (source?.practiceOf ? undefined : source?.md5);
 
 /** BMS を選んでいる間、その曲とキー音をエンジンに渡す。pending は読み込み中かどうか */
 export function useBmsSound(

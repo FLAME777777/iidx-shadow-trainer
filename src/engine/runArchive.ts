@@ -77,7 +77,8 @@ export function cleanSource(raw: unknown): ChartSource {
   if (!isObject(raw) || raw.kind !== 'bms' || typeof raw.md5 !== 'string' || !HASH.test(raw.md5)) throw new Error('譜面の出どころを読めません。');
   const text = (v: unknown): string => (typeof v === 'string' ? v.slice(0, TEXT_LIMIT) : '');
   const sha256 = typeof raw.sha256 === 'string' && SHA256.test(raw.sha256) ? { sha256: raw.sha256 } : {};
-  return { kind: 'bms', md5: raw.md5, title: text(raw.title), artist: text(raw.artist), level: text(raw.level), ...sha256 };
+  const practice = typeof raw.practiceOf === 'string' && HASH.test(raw.practiceOf) ? { practiceOf: raw.practiceOf } : {};
+  return { kind: 'bms', md5: raw.md5, title: text(raw.title), artist: text(raw.artist), level: text(raw.level), ...sha256, ...practice };
 }
 
 /** 外部ファイル由来の1行を検証して読む。壊れている・改変されている場合は例外。 */

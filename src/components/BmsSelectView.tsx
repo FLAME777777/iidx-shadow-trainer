@@ -11,12 +11,14 @@ import { FOLDERS, NO_RECORD, SORTS, distribution, inFolder, recordOfHistory, rec
 import type { FolderId, SortId } from '../engine/bms/selectList';
 import { storageKey } from '../engine/identity';
 import type { RunRecord } from '../engine/runTypes';
-import type { ChartData } from '../engine/types';
+import type { BmsChartData } from '../engine/bms/bmsChart';
+import type { ChartData, ChartSource } from '../engine/types';
 import { useBmsLibrary } from '../useBmsLibrary';
 import { BmsPlayImport } from './BmsPlayImport';
 import { BmsRadar } from './BmsRadar';
 import { BmsTablePanel, useBmsTables } from './BmsTablePanel';
 import { LAMP_COLORS, LampBar } from './LampBar';
+import { SongPractice } from './SongPractice';
 import { TraitTagList } from './ChartTraits';
 
 const MAX_ROWS = 300;
@@ -122,10 +124,12 @@ interface BmsDetailProps extends BmsSelectViewProps {
 
 function BmsDetailPanel({ song, history, runs, onPlay, onOpenRun }: BmsDetailProps) {
   const [playError, setPlayError] = useState<string | null>(null);
-  const play = async () => {
+  const [practiceData, setPracticeData] = useState<BmsChartData | null>(null);
+  const source = useMemo((): ChartSource => ({ kind: 'bms', md5: song.md5, title: song.title, artist: song.artist, level: song.level }), [song]);
+  const withData = async (then: (data: BmsChartData) => void) => {
     try {
       const { data } = readBmsChart(new Uint8Array(await song.file.arrayBuffer()));
-      onPlay(bmsToChart(data, { kind: 'bms', md5: song.md5, title: song.title, artist: song.artist, level: song.level }));
+      then(data);
     } catch (e) {
       setPlayError(e instanceof Error ? e.message : String(e));
     }
@@ -150,7 +154,8 @@ function BmsDetailPanel({ song, history, runs, onPlay, onOpenRun }: BmsDetailPro
       {shown?.error && <div className="error-text">この譜面は読めません: {shown.error}</div>}
       {shown?.result && (
         <>
-          <button className="btn btn-primary" onClick={() => void play()}>この譜面を練習する</button>
+          <button className="btn btn-primary" onClick={() => void withData((data) => onPlay(bmsToChart(data, source)))}>この譜面を練習する</button>
+          {practiceData ? <SongPractice data={practiceData} source={source} onPlay={onPlay} /> : <button className="btn" onClick={() => void withData(setPracticeData)}>難所を調べて、専用の練習譜面を作る</button>}
           {playError && <div className="error-text" role="alert">{playError}</div>}
           <BmsRadar radar={shown.result.radar} />
           <div>

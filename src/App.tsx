@@ -23,7 +23,7 @@ import type { TournamentAttempt } from './components/TournamentView';
 import { ReplayView } from './components/ReplayView';
 import { BmsSoundSettings } from './components/BmsSoundSettings';
 import { ResultView } from './components/ResultView';
-import { useBmsSound } from './useBmsSound';
+import { soundOf, useBmsSound } from './useBmsSound';
 import type { ResultTab } from './components/ResultView';
 import { SavedRunResult } from './components/SavedRunResult';
 import { ScorePace } from './components/ScorePace';
@@ -569,7 +569,7 @@ export default function App() {
     // リプレイの音と、曲の余韻が重ならないようにする
     if (replayBundle && !audioRef.current?.isPlaying()) audioRef.current?.pause();
   }, [replayBundle]);
-  useBmsSound(audioRef, bmsChart?.source?.md5, settings, bmsSoundStatus, bmsSoundPendingRef);
+  useBmsSound(audioRef, soundOf(bmsChart?.source), settings, bmsSoundStatus, bmsSoundPendingRef);
 
   useEffect(() => {
     session.setGaugeType(settings.gaugeType, audioRef.current?.getCurrentTimeMs() ?? 0);
@@ -2435,8 +2435,9 @@ export default function App() {
                 <span>
                   <strong>{bmsChart.source.title}</strong> <span className="panel-sub">{bmsChart.source.artist}</span>
                 </span>
+                {bmsChart.source.practiceOf && <span className="panel-sub">元の譜面のノーツは使わず、傾向と統計の値だけから新しく合成した練習譜面です。手拍子と皿の音で流れます。</span>}
                 <Live store={bmsSoundStatus}>{(text) => <span className="panel-sub" role="status">{text}</span>}</Live>
-                <BmsSoundSettings settings={settings} onChange={(patch) => setSettings((s) => ({ ...s, ...patch }))} />
+                {!bmsChart.source.practiceOf && <BmsSoundSettings settings={settings} onChange={(patch) => setSettings((s) => ({ ...s, ...patch }))} />}
                 <div className="inline-row">
                   {PLACEMENT_OPTIONS.map((o) => (
                     <button

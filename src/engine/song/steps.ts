@@ -1,0 +1,63 @@
+import type { BmsChartData } from '../bms/bmsChart';
+import type { ChartNote } from '../types';
+
+/** 解析の版。式を変えたら上げる。解析結果は、元データのハッシュとこの版に結びつける */
+export const SONG_ENGINE_VERSION = '1.0.0';
+
+/** ほぼ同時に押すひとまとまり。ズレ（数十ms の時間差）は、まとめて1つと数え、印だけ付ける */
+export interface Step {
+  timeMs: number;
+  beat: number;
+  notes: ChartNote[];
+  /** 鍵盤だけのビット。1鍵が 1 */
+  mask: number;
+  /** 鍵盤の中での時間差（ms）。そろっていれば 0 */
+  spreadMs: number;
+}
+
+const SAME_MS = 3;
+/** これ以内の時間差は、譜面の刻みに乗っていなければズレとみなす */
+const MICRO_MS = 45;
+/** 32分・24分・48分。この長さちょうどの間隔は、ズレではなく細かいリズム */
+const FINE_GRIDS = [1 / 8, 1 / 6, 1 / 12];
+const GRID_TOLERANCE = 0.006;
+
+export const popcount = (mask: number): number => {
+  let n = 0;
+  for (let m = mask; m; m &= m - 1) n++;
+  return n;
+};
+
+/** 鍵盤のまとまり。皿は含まない */
+export function stepsOf(notes: readonly ChartNote[]): Step[] {
+  const steps: Step[] = [];
+  for (const n of notes) {
+    if (n.l === 0) continue;
+    const last = steps.at(-1);
+    const gap = last ? n.timeMs - last.timeMs - last.spreadMs : Infinity;
+    const beats = last ? n.t - last.notes.at(-1)!.t : 0;
+    const joined = last && last.timeMs + MICRO_MS >= n.timeMs && (gap <= SAME_MS || !FINE_GRIDS.some((g) => Math.abs(beats - g) < GRID_TOLERANCE));
+    if (joined && !(last.mask & (1 << (n.l - 1)))) {
+      last.notes.push(n);
+      last.mask |= 1 << (n.l - 1);
+      last.spreadMs = Math.max(last.spreadMs, n.timeMs - last.timeMs);
+    } else steps.push({ timeMs: n.timeMs, beat: n.t, notes: [n], mask: 1 << (n.l - 1), spreadMs: 0 });
+  }
+  for (const s of steps) if (s.spreadMs <= SAME_MS) s.spreadMs = 0;
+  return steps;
+}
+
+export const within = <T extends { t: number }>(notes: readonly T[], from: number, to: number): T[] => notes.filter((n) => n.t >= from - 1e-6 && n.t < to - 1e-6);
+
+/** 拍から時刻へ */
+export function clockOf(timeline: BmsChartData['timeline']): (beat: number) => number {
+  return (beat) => {
+    let at = timeline[0];
+    for (const s of timeline) {
+      if (s.beat > beat + 1e-9) break;
+      // 同じ拍に停止とその次の区間が並ぶ。後ろの方が、止まり終えた時刻を持つ
+      if (!s.stop) at = s;
+    }
+    return at.timeMs + ((beat - at.beat) * 60_000) / at.bpm;
+  };
+}

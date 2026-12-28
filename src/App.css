@@ -2344,6 +2344,28 @@
 }
 
 .scrub-mark { stroke: #f87171; }
+.scrub-band { fill: rgba(148, 163, 184, 0.2); }
+.scrub-band-label {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  color: #cbd5e1;
+  font-size: 11px;
+  pointer-events: none;
+}
+.song-practice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.song-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
 .scrub-hair { stroke: #e2e8f0; }
 
 .scrub-guide-label,

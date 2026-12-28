@@ -213,6 +213,8 @@ export interface ChartSource {
   md5: string;
   /** ファイルの中身の確認用。譜面を受け渡すときだけ、計算できれば付ける */
   sha256?: string;
+  /** 曲の特徴から合成した練習譜面。もとにした譜面の鍵 */
+  practiceOf?: string;
   title: string;
   artist: string;
   level: string;

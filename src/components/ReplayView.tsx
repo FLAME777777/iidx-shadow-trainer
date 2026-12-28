@@ -9,7 +9,7 @@ import { downloadBlob, fileStamp } from '../engine/resultImage';
 import type { RunBundle } from '../engine/runTypes';
 import type { CoverMediaAsset, JudgeKind, JudgeLiveSnapshot, JudgeSkinAsset, PlaySettings } from '../engine/types';
 import { Live, useLiveStore } from '../liveStore';
-import { useBmsSound } from '../useBmsSound';
+import { soundOf, useBmsSound } from '../useBmsSound';
 
 interface ReplayViewProps {
   bundle: RunBundle;
@@ -35,7 +35,7 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
   const endMs = record.outcome === 'full' || record.outcome === 'partial' ? chart.totalDurationMs : Math.min(chart.totalDurationMs, (record.finalWatermarkMs ?? 0) + 1000);
   const engineRef = useRef<HandclapEngine | null>(engine);
   const soundStatus = useLiveStore(() => '');
-  useBmsSound(engineRef, record.source?.md5, settings, soundStatus);
+  useBmsSound(engineRef, soundOf(record.source), settings, soundStatus);
   const [playing, setPlaying] = useState(false);
   const [rate, setRate] = useState(record.initialRate);
   const [recording, setRecording] = useState(false);
