@@ -1,3 +1,4 @@
+import { libraryChanged } from './library';
 import type { SeedProgress } from './tableStore';
 import type { TableRequest } from './tableWorker';
 
@@ -13,6 +14,8 @@ function post(request: TableRequest): void {
     worker.onmessage = ({ data }: MessageEvent<SeedProgress>) => {
       progress = new Map(progress).set(data.url, data);
       for (const listener of listeners) listener(progress);
+      // 表が増えると、難易度の分かる譜面が増える
+      if (data.state === 'done') libraryChanged();
     };
   }
   worker.postMessage(request);

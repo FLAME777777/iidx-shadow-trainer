@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { DEFAULT_TABLES, MANUAL_TABLES, tableFromFiles } from '../engine/bms/difficultyTable';
 import type { DifficultyTable } from '../engine/bms/difficultyTable';
 import { requestTable, subscribeTables, tableProgress } from '../engine/bms/tableLoader';
+import { libraryChanged } from '../engine/bms/library';
 import { listTables, removeTable, saveTable } from '../engine/bms/tableStore';
 
 const ORDER = new Map(DEFAULT_TABLES.map((t, i) => [t.url, i]));
@@ -38,6 +39,7 @@ export function BmsTablePanel({ tables, progress, refresh }: ReturnType<typeof u
     setError(null);
     try {
       await saveTable(tableFromFiles(await Promise.all(files.map(async (f) => ({ name: f.name, text: await f.text() })))));
+      libraryChanged();
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -91,7 +93,7 @@ export function BmsTablePanel({ tables, progress, refresh }: ReturnType<typeof u
             {!t.source.startsWith('file:') && (
               <button className="btn btn-sm" onClick={() => requestTable(t.source)}>更新</button>
             )}
-            <button className="btn btn-sm" onClick={() => void removeTable(t.source).then(refresh)}>外す</button>
+            <button className="btn btn-sm" onClick={() => void removeTable(t.source).then(refresh).then(libraryChanged)}>外す</button>
           </li>
         ))}
         {missing.map((t) => (

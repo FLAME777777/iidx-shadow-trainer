@@ -157,6 +157,17 @@ describe('能力の推定', () => {
     expect(lamps.HARD.overall.value).toBeGreaterThan(lamps.CLEAR.overall.value);
   });
 
+  it('EASY より NORMAL、HARD より EX-HARD の方が取りやすいとは言わない', () => {
+    const charts = Array.from({ length: 100 }, (_, i) => chart(`c${i}`, features(10 + i / 25), [play(i < 50 ? 'CLEAR' : 'FAILED', 3, i < 50 ? 'normal' : 'easy')]));
+    const ability = fitAbility(observe(charts), { now: NOW });
+    for (const d of [10, 12, 14, 16]) {
+      const p = (lamp: 'EASY' | 'CLEAR' | 'HARD' | 'EX-HARD' | 'FULL COMBO') => clearProbability(ability, lamp, features(d));
+      expect(p('CLEAR')).toBeLessThanOrEqual(p('EASY'));
+      expect(p('EX-HARD')).toBeLessThanOrEqual(p('HARD'));
+      expect(p('FULL COMBO')).toBeLessThanOrEqual(p('EX-HARD'));
+    }
+  });
+
   it('同じ譜面で失敗が続けば、その譜面の見込みだけが下がる', () => {
     const base = simulate(300);
     const stuck = chart('stuck', features(11), [play('FAILED', 1), play('FAILED', 2), play('FAILED', 3)]);
