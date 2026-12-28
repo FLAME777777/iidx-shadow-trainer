@@ -265,7 +265,8 @@ export interface DrillPart { hard: number; fromBeat: number; toBeat: number }
 export interface Drill { data: BmsChartData; parts: DrillPart[] }
 
 const LEAD_BEATS = 4;
-const REST_BEATS = 4;
+/** 速さの違う難所へ移るときだけ、持ち直すための1小節を置く。同じ速さなら、休みを入れずにつなぐ */
+const GEAR_BEATS = 4;
 /** 難所ドリルの長さ（秒）。短ければ、同じ特徴で作り直したものをもう一巡つなぐ */
 export const DRILL_SECONDS = { min: 30, max: 60 };
 
@@ -283,17 +284,31 @@ export function makeDrill(blueprint: Blueprint, strength: Strength, seed: number
     timeline.push({ beat: at, bpm, timeMs: last ? last.timeMs + ((at - last.beat) * 60_000) / last.bpm : 0 });
   };
   if (targets.length > 0) speed(0, targets[0].tempo.bpm);
+  // 60秒に収まる分だけ、難しい所から先に選ぶ。並べる順番は曲の順
+  const lengthOf = (p: Target) => (p.bars * 4 * 60) / p.tempo.bpm;
+  const chosen = new Set<number>();
+  let sum = 0;
+  for (const i of targets.map((_, k) => k).sort((a, b) => blueprint.hard[b].score - blueprint.hard[a].score)) {
+    if (chosen.size > 0 && sum + lengthOf(targets[i]) > DRILL_SECONDS.max) continue;
+    chosen.add(i);
+    sum += lengthOf(targets[i]);
+  }
   for (let round = 0; round < 8 && targets.length > 0 && seconds < DRILL_SECONDS.min; round++) {
     for (const [hard, p] of targets.entries()) {
-      const length = (p.bars * 4 * 60) / p.tempo.bpm;
-      if (seconds > 0 && seconds + length > DRILL_SECONDS.max) continue;
+      const length = lengthOf(p);
+      if (!chosen.has(hard) || (seconds > 0 && seconds + length > DRILL_SECONDS.max)) continue;
       const made = synthesize(p, (seed + round * 7919 + hard * 104729) >>> 0);
-      if (parts.length > 0) speed(beat - REST_BEATS / 2, p.tempo.bpm);
+      const from = timeline.at(-1)!.bpm;
+      if (parts.length > 0 && Math.abs(from / p.tempo.bpm - 1) > 0.02) {
+        beat += GEAR_BEATS;
+        seconds += (GEAR_BEATS * 60) / p.tempo.bpm;
+      }
+      if (parts.length > 0) speed(from === timeline.at(-1)!.bpm && beat > parts.at(-1)!.toBeat ? beat - GEAR_BEATS / 2 : beat, p.tempo.bpm);
       for (const t of made.tempo) speed(beat + t.beat, p.tempo.bpm * t.ratio);
       made.notes.forEach((n, i) => raw.push({ ...n, t: beat + n.t, ...(n.end === undefined ? {} : { end: beat + n.end }), late: made.micro.get(i) ?? 0 }));
       parts.push({ hard, fromBeat: beat, toBeat: beat + made.beats });
-      beat += made.beats + REST_BEATS;
-      seconds += length + (REST_BEATS * 60) / p.tempo.bpm;
+      beat += made.beats;
+      seconds += length;
     }
   }
   const clock = clockOf(timeline.length ? timeline : [{ beat: 0, bpm: 150, timeMs: 0 }]);

@@ -32,7 +32,7 @@ interface ScrubChartProps {
   valueText: string;
   marks?: readonly { x: number; label: string }[];
   /** 目立たせる範囲。番号などの短い見出しを付ける */
-  bands?: readonly { from: number; to: number; label: string }[];
+  bands?: readonly { from: number; to: number; label: string; /** 休憩など、目立たせずに区別する範囲 */ quiet?: boolean }[];
   /** 最初の線の下を塗る。from より上と下で色を分ける */
   area?: { from: number; below: string; above: string };
   /** なぞっている位置に出す値 */
@@ -80,7 +80,7 @@ export function ScrubChart({ lines, guides = [], xMax, yMax, at, onScrub, step, 
       >
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           {bands.map((b) => (
-            <rect key={b.label} x={px(b.from)} width={px(b.to) - px(b.from)} y="0" height="100" className="scrub-band" />
+            <rect key={b.from} x={px(b.from)} width={px(b.to) - px(b.from)} y="0" height="100" className={b.quiet ? 'scrub-band quiet' : 'scrub-band'} />
           ))}
           {area && lines[0].points.length > 0 && ([['below', area.from, 0], ['above', yMax, area.from]] as const).map(([part, top, bottom]) => (
             <g key={part}>
@@ -119,7 +119,7 @@ export function ScrubChart({ lines, guides = [], xMax, yMax, at, onScrub, step, 
         ))}
         {bubble && at !== null && <span className={`scrub-bubble ${px(at) > 80 ? 'left' : ''}`} style={{ left: `${px(at)}%` }}>{bubble}</span>}
         {bands.map((b) => (
-          <span key={b.label} className="scrub-band-label" style={{ left: `${px((b.from + b.to) / 2)}%` }}>{b.label}</span>
+          <span key={b.from} className={b.quiet ? 'scrub-band-label quiet' : 'scrub-band-label'} style={{ left: `${px((b.from + b.to) / 2)}%` }}>{b.label}</span>
         ))}
         {marks.map((m) => (
           <span key={m.label} className="scrub-mark-label" style={{ left: `${px(m.x)}%` }}>{m.label}</span>

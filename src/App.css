@@ -2345,6 +2345,12 @@
 
 .scrub-mark { stroke: #f87171; }
 .scrub-band { fill: rgba(148, 163, 184, 0.2); }
+.scrub-band.quiet { fill: rgba(16, 185, 129, 0.16); }
+.scrub-band-label.quiet {
+  top: auto;
+  bottom: 0;
+  color: #6ee7b7;
+}
 .scrub-band-label {
   position: absolute;
   top: 0;

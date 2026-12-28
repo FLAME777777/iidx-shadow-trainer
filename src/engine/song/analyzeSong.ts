@@ -43,8 +43,29 @@ export interface HardSection {
   toBar: number;
   score: number;
   reasons: Reason[];
-  /** 密度ではなく、技術的な負荷で選んだ区間か */
-  technical: boolean;
+  /** peak は難しさの山、skill は密度ではなく技術で選んだ所、sustained は山ではないが落ちないまま続く所 */
+  kind: 'peak' | 'skill' | 'sustained';
+}
+
+/** 休憩とみなして、練習に入れない区間 */
+export interface Rest {
+  fromBar: number;
+  toBar: number;
+  fromMs: number;
+  toMs: number;
+  /** 曲の中央値に対する負荷 */
+  level: number;
+}
+
+/** 難所と難所の間の、短い谷 */
+export interface Valley {
+  fromBar: number;
+  toBar: number;
+  seconds: number;
+  /** 前後の難所に対する負荷 */
+  level: number;
+  /** kept: 手が休まらないので残した。rested: 手が休まるので外した。split: 休まらないが、つなぐと長すぎるので分けた */
+  outcome: 'kept' | 'rested' | 'split';
 }
 
 export interface SongAnalysis {
@@ -57,14 +78,16 @@ export interface SongAnalysis {
   peaks: { half: number; one: number; two: number };
   /** 平均の1.3倍を超える密度が、いちばん長く続いた秒数 */
   longestDense: number;
-  rests: { fromMs: number; seconds: number }[];
+  rests: Rest[];
+  valleys: Valley[];
+  /** 1秒あたりの負荷がこれ以下の小節が続くと、休憩とみなす */
+  calm: number;
   /** 難所の置かれ方 */
   shape: string;
 }
 
 const STEP_MS = 250;
 const [SHORT_MS, LONG_MS] = [2000, 6000];
-const REST_MS = 1500;
 
 /** ノーツごとの負荷。どれも「1ノーツぶん」を単位にした、決め打ちの重み（docs/song-practice.md） */
 function noteLoads({ timeline, notes }: BmsChartData): { timeMs: number; loads: Loads }[] {
@@ -173,69 +196,149 @@ export function analyzeSong(data: BmsChartData): SongAnalysis {
     run = p.loads.density >= averageDensity * 1.3 ? run + STEP_MS / 1000 : 0;
     longestDense = Math.max(longestDense, run);
   }
-  const rests = times.slice(1).flatMap((t, i) => (t - times[i] >= REST_MS ? [{ fromMs: times[i], seconds: (t - times[i]) / 1000 }] : []));
-  const sections = findSections(data, curve, average);
+  const eventTimes = events.map((e) => e.timeMs);
+  const before = [0];
+  for (const e of events) before.push(before.at(-1)! + sum(e.loads));
+  const at = (ms: number) => { const i = eventTimes.findIndex((t) => t >= ms - 1); return before[i < 0 ? events.length : i]; };
+  const divided = divideSong(data, curve, average, (from, to) => ((at(to) - at(from)) * 1000) / Math.max(1, to - from));
   return {
-    curve, average, sections, seconds, averageDensity, longestDense, rests,
+    curve, average, ...divided, seconds, averageDensity, longestDense,
     peaks: { half: peak(times, 500), one: peak(times, 1000), two: peak(times, 2000) },
-    shape: shapeOf(sections, startMs, endMs),
+    shape: shapeOf(divided.sections, startMs, endMs),
   };
 }
 
-const MAX_SECTIONS = 4;
-/** 難所の長さ（小節） */
+/** 難所の長さ（小節と時間） */
 const [MIN_BARS, MAX_BARS] = [2, 8];
 const [MIN_MS, MAX_MS] = [4000, 14_000];
+/** 難所は、密度も含めた山が3つまでと、技術で難しい所が1つまで */
+const MAX_PEAKS = 3;
+/** 曲の中央値のこの倍率までを「落ちている」とみなす。山が低い曲では、山の高さとの比で決める */
+const [CALM_OF_MEDIAN, CALM_OF_PEAK] = [1, 0.7];
+/** 1拍がふだんのこの倍率より長ければ、低速の所とみなす */
+const SLOW = 1.15;
+/** これだけ続けば休憩。難所と難所の間で、これより短い谷は、中身を見て決める */
+const REST_BLOCK_MS = 3000;
+const VALLEY_MS = 6000;
+/** 谷で、難所の負荷のこの割合を下回れば、手が休まる */
+const RECOVERY_LEVEL = 0.7;
+/** 難所でなくても、落ちないままこれだけ続けば、持続してしんどい所とする */
+const SUSTAINED_MS = 12_000;
 
-function findSections(data: BmsChartData, curve: readonly CurvePoint[], average: Loads): HardSection[] {
+/** 難所・持続区間・休憩を、小節の単位で切り分ける */
+function divideSong(data: BmsChartData, curve: readonly CurvePoint[], average: Loads, loadPerMs: (from: number, to: number) => number): Pick<SongAnalysis, 'sections' | 'rests' | 'valleys' | 'calm'> {
   const clock = clockOf(data.timeline);
   const lastBeat = data.notes.at(-1)!.t;
   const bars = [...data.bars.filter((b) => b <= lastBeat + 1e-6)];
   if (bars[0] !== 0) bars.unshift(0);
   bars.push(data.bars.find((b) => b > lastBeat + 1e-6) ?? lastBeat + 4);
   const barMs = bars.map(clock);
+  const count = bars.length - 1;
+  const barAt = (ms: number) => barMs.findLastIndex((x) => x <= ms + 1e-6);
   const meanIn = (a: number, b: number, value: (p: CurvePoint) => number): number => {
     const of = curve.filter((p) => p.timeMs >= barMs[a] && p.timeMs < barMs[b]);
     return of.length ? of.reduce((s, p) => s + value(p), 0) / of.length : 0;
   };
-  const taken = new Array<boolean>(bars.length).fill(false);
-  const found: HardSection[] = [];
-  const pick = (value: (p: CurvePoint) => number, least: number, technical: boolean): boolean => {
+  // 窓を通した曲線は、難所のすぐ後ろまで高く残る。休憩かどうかは、その小節に入っている負荷だけで見る
+  const load = Array.from({ length: count }, (_, i) => loadPerMs(barMs[i], barMs[i + 1]));
+  const played = load.filter((v) => v > 0).sort((x, y) => x - y);
+  const median = played[played.length >> 1] ?? 0;
+  const high = played[Math.floor(played.length * 0.95)] ?? 0;
+  const calm = Math.min(median * CALM_OF_MEDIAN, high * CALM_OF_PEAK);
+  // 曲のふだんより遅い所は、時間あたりでは軽く見えても、譜面は詰まっていて読みにくい。拍あたりでも軽いときだけ休憩にする
+  const msPerBeat = load.map((_, i) => (barMs[i + 1] - barMs[i]) / Math.max(1e-6, bars[i + 1] - bars[i]));
+  const usualPace = msPerBeat.toSorted((x, y) => x - y)[count >> 1];
+  const crowded = load.map((v, i) => msPerBeat[i] > usualPace * SLOW && v * msPerBeat[i] > calm * usualPace);
+  const resting = load.map((v, i) => v <= calm && !crowded[i]);
+  // 1小節だけ落ちた所は休憩に数えない（フレーズの切れ目）。続けて落ちていて、初めて休憩になる
+  const spans: { a: number; b: number }[] = [];
+  for (let i = 0; i < count; ) {
+    let j = i;
+    while (j < count && resting[j]) j++;
+    if (j > i) spans.push({ a: i, b: j });
+    i = Math.max(j, i + 1);
+  }
+  const isRest = new Array<boolean>(count).fill(false);
+  for (const { a, b } of spans) if (barMs[b] - barMs[a] >= REST_BLOCK_MS) isRest.fill(true, a, b);
+
+  const taken = [...isRest];
+  const found: { a: number; b: number; kind: HardSection['kind'] }[] = [];
+  const pick = (value: (p: CurvePoint) => number, least: number, kind: HardSection['kind']): boolean => {
     const free = curve.filter((p) => {
-      const bar = barMs.findLastIndex((ms) => ms <= p.timeMs + 1e-6);
-      return bar >= 0 && bar < bars.length - 1 && !taken[bar];
+      const bar = barAt(p.timeMs);
+      return bar >= 0 && bar < count && !taken[bar];
     });
     if (free.length === 0) return false;
     const top = free.reduce((a, b) => (value(b) > value(a) ? b : a));
     if (value(top) < least) return false;
-    let a = barMs.findLastIndex((ms) => ms <= top.timeMs + 1e-6);
+    let a = barAt(top.timeMs);
     let b = a + 1;
     // 山の両側へ、難しさが落ちない間だけ小節ごとに広げる
     while (b - a < MAX_BARS) {
       const left = a > 0 && !taken[a - 1] ? meanIn(a - 1, a, value) : -1;
-      const right = b < bars.length - 1 && !taken[b] ? meanIn(b, b + 1, value) : -1;
+      const right = b < count && !taken[b] ? meanIn(b, b + 1, value) : -1;
       const best = Math.max(left, right);
       if (best < 0 || (b - a >= MIN_BARS && barMs[b] - barMs[a] >= MIN_MS && (best < value(top) * 0.85 || barMs[b] - barMs[a] > MAX_MS))) break;
       if (left >= right) a--;
       else b++;
     }
-    // 隣り合う難所を細切れにしない
-    for (let i = Math.max(0, a - 1); i < Math.min(bars.length, b + 1); i++) taken[i] = true;
-    const reasons = LOADS.map((load) => ({ load, here: meanIn(a, b, (p) => p.loads[load]), usual: average[load] }))
-      .filter((r) => r.here - r.usual > 0.25)
-      .sort((x, y) => y.here - y.usual - (x.here - x.usual))
-      .slice(0, 4);
-    found.push({ fromBeat: bars[a], toBeat: bars[b], fromMs: barMs[a], toMs: barMs[b], fromBar: a + 1, toBar: b, score: Math.max(...curve.filter((p) => p.timeMs >= barMs[a] && p.timeMs < barMs[b]).map((p) => p.total)), reasons, technical });
+    // 突入の仕方も難所のうち。落ち着いていない小節がすぐ前にあれば、助走として1小節入れる
+    if (b - a < MAX_BARS && a > 0 && !taken[a - 1] && !resting[a - 1]) a--;
+    taken.fill(true, a, b);
+    found.push({ a, b, kind });
     return true;
   };
   const skill = (p: CurvePoint) => p.total * (1 - (p.loads.density + p.loads.chord) / Math.max(1, sum(p.loads)));
   const best = Math.max(...curve.map((p) => p.total));
-  while (found.length < MAX_SECTIONS - 1 && pick((p) => p.total, best * 0.8, false));
-  // 最後の1つは、密度が低くても技術的に難しい所のために空けておく
+  while (found.length < MAX_PEAKS && pick((p) => p.total, best * 0.8, 'peak'));
+  // 密度が低くても技術的に難しい所のために、1つ空けておく。曲の山からあまりに離れた、ただの静かな小節は選ばない
   const usualSkill = curve.reduce((s, p) => s + skill(p), 0) / curve.length;
-  // 曲の山からあまりに離れた、ただの静かな小節は選ばない
-  if (!pick((p) => (p.total >= best * 0.5 ? skill(p) : 0), Math.max(1.5, usualSkill * 1.3), true)) pick((p) => p.total, best * 0.8, false);
-  return found.sort((a, b) => a.fromMs - b.fromMs);
+  pick((p) => (p.total >= best * 0.5 ? skill(p) : 0), Math.max(1.5, usualSkill * 1.3), 'skill');
+  // 山ではないが、休みなく続いてしんどい所。いちばん長いものから、重い所を切り出す
+  let [longA, longB] = [0, 0];
+  for (let i = 0; i < count; ) {
+    let j = i;
+    while (j < count && !taken[j]) j++;
+    if (barMs[j] - barMs[i] > barMs[longB] - barMs[longA]) [longA, longB] = [i, j];
+    i = Math.max(j, i + 1);
+  }
+  if (barMs[longB] - barMs[longA] >= SUSTAINED_MS) {
+    const size = Math.min(MAX_BARS, longB - longA);
+    const starts = Array.from({ length: longB - longA - size + 1 }, (_, i) => longA + i);
+    const a = starts.reduce((x, y) => (meanIn(y, y + size, (p) => p.total) > meanIn(x, x + size, (p) => p.total) ? y : x));
+    found.push({ a, b: a + size, kind: 'sustained' });
+  }
+  found.sort((x, y) => x.a - y.a);
+
+  // 難所と難所の間の短い谷。手が休まらないものは、つながった1つの難所として残す
+  const valleys: Valley[] = [];
+  for (let i = 0; i + 1 < found.length; ) {
+    const [x, y] = [found[i], found[i + 1]];
+    const ms = barMs[y.a] - barMs[x.b];
+    if (ms > VALLEY_MS) { i++; continue; }
+    const around = (loadPerMs(barMs[x.a], barMs[x.b]) + loadPerMs(barMs[y.a], barMs[y.b])) / 2;
+    const level = y.a > x.b ? loadPerMs(barMs[x.b], barMs[y.a]) / Math.max(1e-9, around) : 1;
+    const tired = level >= RECOVERY_LEVEL;
+    const fits = y.b - x.a <= MAX_BARS * 1.5;
+    if (y.a > x.b) valleys.push({ fromBar: x.b + 1, toBar: y.a, seconds: ms / 1000, level, outcome: !tired ? 'rested' : fits ? 'kept' : 'split' });
+    if (tired && fits) found.splice(i, 2, { a: x.a, b: y.b, kind: x.kind === 'sustained' ? y.kind : x.kind });
+    else i++;
+  }
+  const inside = (i: number) => found.some((f) => i >= f.a && i < f.b);
+  const rests: Rest[] = [];
+  for (const { a, b } of spans) {
+    if (!isRest[a] || inside(a)) continue;
+    rests.push({ fromBar: a + 1, toBar: b, fromMs: barMs[a], toMs: barMs[b], level: loadPerMs(barMs[a], barMs[b]) / Math.max(1e-9, median) });
+  }
+  const sections = found.map(({ a, b, kind }): HardSection => ({
+    fromBeat: bars[a], toBeat: bars[b], fromMs: barMs[a], toMs: barMs[b], fromBar: a + 1, toBar: b, kind,
+    score: Math.max(...curve.filter((p) => p.timeMs >= barMs[a] && p.timeMs < barMs[b]).map((p) => p.total)),
+    reasons: LOADS.map((l) => ({ load: l, here: meanIn(a, b, (p) => p.loads[l]), usual: average[l] }))
+      .filter((r) => r.here - r.usual > 0.25)
+      .sort((x, y) => y.here - y.usual - (x.here - x.usual))
+      .slice(0, 4),
+  }));
+  return { sections, rests, valleys, calm };
 }
 
 function shapeOf(sections: readonly HardSection[], startMs: number, endMs: number): string {
