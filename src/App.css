@@ -1947,3 +1947,41 @@
 .radar-value.over {
   fill: #fbbf24;
 }
+
+.bms-row.missing {
+  color: #94a3b8;
+}
+
+.bms-levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.bms-levels .pill {
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
+.bms-tables {
+  margin-bottom: 12px;
+}
+
+.bms-tables .bms-tools {
+  margin: 10px 0;
+}
+
+.bms-table-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bms-table-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: 4px 0;
+}

@@ -1,0 +1,36 @@
+import type { SeedProgress } from './tableStore';
+import type { TableRequest } from './tableWorker';
+
+type Listener = (progress: ReadonlyMap<string, SeedProgress>) => void;
+
+let worker: Worker | null = null;
+let progress: ReadonlyMap<string, SeedProgress> = new Map();
+const listeners = new Set<Listener>();
+
+function post(request: TableRequest): void {
+  if (!worker) {
+    worker = new Worker(new URL('./tableWorker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = ({ data }: MessageEvent<SeedProgress>) => {
+      progress = new Map(progress).set(data.url, data);
+      for (const listener of listeners) listener(progress);
+    };
+  }
+  worker.postMessage(request);
+}
+
+let seedStarted = false;
+/** 起動時に1度だけ呼ぶ。読み終えている表は読み直さない */
+export function startSeedingTables(): void {
+  if (seedStarted || typeof Worker === 'undefined') return;
+  seedStarted = true;
+  post({ kind: 'seed' });
+}
+
+export const requestTable = (url: string): void => post({ kind: 'load', url });
+
+export const tableProgress = (): ReadonlyMap<string, SeedProgress> => progress;
+
+export function subscribeTables(listener: Listener): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}

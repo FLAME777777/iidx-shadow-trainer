@@ -51,6 +51,7 @@ import type { PlacementProcessor } from './engine/generator';
 import { createArranger, densestSection } from './engine/arrange';
 import { APP_NAME, SHARE_PREFIX, storageKey } from './engine/identity';
 import { laneDensityScale } from './engine/keyLanes';
+import { startSeedingTables } from './engine/bms/tableLoader';
 import { isBmsCn } from './engine/cnBms';
 import { DIFFICULTY_LEVELS, configBandLabel, configLevelLabel, getLevelMeta } from './engine/levels';
 import { JUDGE_TIMINGS, JUDGE_TIMING_LABELS } from './engine/judge';
@@ -372,6 +373,9 @@ export default function App() {
       placementSeed: settings.placementSeed,
     };
   }, [baseChart, settings.placement, settings.placementSeed]);
+
+  // BMS の難易度表の初期セットは、初めて起動したときに裏で読み込む
+  useEffect(startSeedingTables, []);
 
   useEffect(() => {
     let mounted = true;
