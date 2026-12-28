@@ -143,11 +143,14 @@ function noteLoads({ timeline, notes }: BmsChartData): { timeMs: number; loads: 
 const sum = (l: Loads): number => LOADS.reduce((s, k) => s + l[k], 0);
 
 /** 区間の中だけで見た、1秒あたりの負荷。前後の休みに左右されないので、作った譜面と比べるときに使う */
-export function loadIn(data: BmsChartData, fromBeat: number, toBeat: number): number {
+export function loadsIn(data: BmsChartData, fromBeat: number, toBeat: number): Loads {
   const clock = clockOf(data.timeline);
   const [from, to] = [clock(fromBeat), clock(toBeat)];
-  return (noteLoads(data).reduce((s, e) => s + (e.timeMs >= from - 1 && e.timeMs < to - 1 ? sum(e.loads) : 0), 0) * 1000) / Math.max(1, to - from);
+  const total = none();
+  for (const e of noteLoads(data)) if (e.timeMs >= from - 1 && e.timeMs < to - 1) for (const k of LOADS) total[k] += (e.loads[k] * 1000) / Math.max(1, to - from);
+  return total;
 }
+export const loadIn = (data: BmsChartData, fromBeat: number, toBeat: number): number => sum(loadsIn(data, fromBeat, toBeat));
 
 function peak(times: readonly number[], windowMs: number): number {
   let best = 0;

@@ -4,11 +4,12 @@ import { md5 } from '../bms/md5';
 import { validateChart } from '../chartValidator';
 import type { ChartData } from '../types';
 import { loadIn } from './analyzeSong';
-import type { SongAnalysis } from './analyzeSong';
+import type { Load, SongAnalysis } from './analyzeSong';
 import { profileOf } from './blueprint';
 import type { Blueprint, Profile } from './blueprint';
-import { DRILL_SECONDS, makeDrill, scaleProfile } from './drill';
-import type { Drill, Strength } from './drill';
+import { DRILL_SECONDS, makeDrill, targetsOf } from './drill';
+import type { Drill } from './drill';
+import type { Strength } from './scale';
 import { checkSimilarity, compareRegions, DEFAULT_LIMITS } from './similarity';
 import type { Similarity, SimilarityCheck, SimilarityLimits } from './similarity';
 import { SONG_ENGINE_VERSION, stepsOf } from './steps';
@@ -70,11 +71,10 @@ export interface SongPractice {
 
 export interface Original { data: BmsChartData; analysis: SongAnalysis }
 
-function inspect(blueprint: Blueprint, drill: Drill, strength: Strength, original: Original | null, limits: SimilarityLimits): Omit<SongPractice, 'drill' | 'seed' | 'strength' | 'tries'> {
+function inspect(blueprint: Blueprint, targets: readonly Profile[], drill: Drill, original: Original | null, limits: SimilarityLimits): Omit<SongPractice, 'drill' | 'seed' | 'strength' | 'tries'> {
   const whole = original && stepsOf(original.data.notes);
   const reports = drill.parts.map((part): PartReport => {
-    const target = scaleProfile(blueprint.hard[part.hard], blueprint.overall.mainLoad, strength);
-    const features = compareFeatures(target, profileOf(drill.data, part.fromBeat, part.toBeat));
+    const features = compareFeatures(targets[part.hard], profileOf(drill.data, part.fromBeat, part.toBeat));
     const section = original?.analysis.sections[part.hard];
     const similarity = original && section && whole ? compareRegions({ data: drill.data, ...part }, { data: original.data, fromBeat: section.fromBeat, toBeat: section.toBeat }, whole) : null;
     return { hard: part.hard, features, kept: features.filter((f) => f.ok).length / features.length, similarity, check: similarity && checkSimilarity(similarity, limits) };
@@ -95,13 +95,14 @@ function validateDrill(drill: Drill): string[] {
  * Blueprint から難所ドリルを作り、形式・特徴・難しさ・似すぎを確かめる。基準に届かなければ Seed を変えて作り直す。
  * original を渡さないと、似すぎの検査はできない。
  */
-export function practiceFor(blueprint: Blueprint, strength: Strength, seed: number, original: Original | null = null, limits = DEFAULT_LIMITS): SongPractice {
+export function practiceFor(blueprint: Blueprint, strength: Strength, seed: number, original: Original | null = null, weak: readonly Load[] = [], limits = DEFAULT_LIMITS): SongPractice {
+  const targets = targetsOf(blueprint, strength, weak);
   let best: SongPractice | null = null;
   const rank = (p: SongPractice) => (p.issues.length === 0 ? 4 : 0) + (p.reports.every((r) => r.check?.passed ?? true) ? 2 : 0) + p.kept;
   for (let tries = 1; tries <= MAX_TRIES; tries++) {
     const own = (seed + (tries - 1) * 15_485_863) >>> 0;
-    const drill = makeDrill(blueprint, strength, own);
-    const made: SongPractice = { drill, seed: own, strength, tries, ...inspect(blueprint, drill, strength, original, limits) };
+    const drill = makeDrill(blueprint, strength, own, weak);
+    const made: SongPractice = { drill, seed: own, strength, tries, ...inspect(blueprint, targets, drill, original, limits) };
     if (made.passed) return made;
     if (!best || rank(made) > rank(best)) best = made;
   }

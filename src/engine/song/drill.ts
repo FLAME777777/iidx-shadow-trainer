@@ -2,59 +2,10 @@ import type { BmsChartData } from '../bms/bmsChart';
 import { createRng } from '../prng';
 import type { BpmSegment, ChartNote } from '../types';
 import type { Load } from './analyzeSong';
-import type { Blueprint, Profile } from './blueprint';
+import type { Blueprint } from './blueprint';
+import { NO_TUNING, focusProfile, hasLoad, scaleProfile } from './scale';
+import type { Strength, Target } from './scale';
 import { clockOf, popcount } from './steps';
-
-export const STRENGTHS = ['gentle', 'same', 'hard'] as const;
-export type Strength = (typeof STRENGTHS)[number];
-export const STRENGTH_LABELS: Record<Strength, string> = { gentle: '控えめ', same: '同じくらい', hard: '元より難しく' };
-
-type Target = Profile & { bars: number; flow: number[] };
-
-/**
- * 難しさの3段階。その曲の主役の要素には触らず、脇の負荷と速さで上げ下げする。
- * 全体のノーツを一律に増減することはしない。
- */
-export function scaleProfile<T extends Target>(profile: T, main: Load, strength: Strength): T {
-  if (strength === 'same') return profile;
-  const up = strength === 'hard' ? 1 : -1;
-  const p: T = structuredClone(profile);
-  const speed = main === 'sofran' ? 1 : 1 + up * (up > 0 ? 0.05 : 0.08);
-  p.tempo.bpm *= speed;
-  p.jackMs /= speed;
-  p.scratch.minMs /= speed;
-  /** 同時押しの混ぜ方だけを変える。total は 1 のまま */
-  const thicken = (amount: number) => {
-    const before = [...p.sizes];
-    for (let k = 1; k < 7; k++) {
-      const moved = before[amount > 0 ? k - 1 : k] * Math.abs(amount);
-      p.sizes[amount > 0 ? k - 1 : k] -= moved;
-      p.sizes[amount > 0 ? k : k - 1] += moved;
-    }
-  };
-  const longer = (rate: number) => {
-    p.bars = Math.max(2, Math.round(p.bars * rate));
-    p.flow = Array.from({ length: p.bars }, (_, i) => p.flow[i % p.flow.length]);
-  };
-  if (main === 'density' || main === 'chord' || main === 'hand') {
-    if (main !== 'chord') thicken(up * 0.12);
-    longer(up > 0 ? 1.3 : 0.75);
-  } else if (main === 'scratch') {
-    // 皿の周期はそのまま。鍵盤の側だけを軽く・重くする
-    thicken(up * 0.15);
-    p.scratch.withKeys = Math.max(0, Math.min(1, p.scratch.withKeys + up * 0.15));
-  } else if (main === 'jack') {
-    p.jackMax = Math.max(2, Math.round(p.jackMax * (up > 0 ? 1.25 : 0.75)));
-    thicken(up * 0.12);
-  } else if (main === 'delay') {
-    p.micro.rate = Math.min(0.6, p.micro.rate * (up > 0 ? 1.3 : 0.7));
-  } else if (main === 'cn') {
-    thicken(up * 0.12);
-  } else if (main === 'sofran') {
-    thicken(up * 0.1);
-  }
-  return p;
-}
 
 /** 割合どおりの枚数を用意して切る。毎回くじを引くより、少ない回数でも割合が狂わない */
 function deck<T>(items: readonly { value: T; share: number }[], count: number, rng: () => number): T[] {
@@ -92,6 +43,17 @@ type Phrase = 'free' | 'jack' | 'axis' | 'stairs' | 'trill';
 function synthesize(p: Target, seed: number): { notes: Omit<ChartNote, 'id' | 'timeMs' | 'endTimeMs'>[]; tempo: { beat: number; ratio: number }[]; beats: number; micro: Map<number, number> } {
   const rng = createRng(seed);
   const beats = p.bars * 4;
+  const tune = p.tune ?? NO_TUNING;
+
+  // 速さの変化。起きる回数と比、上がり続けるか下がり続けるかだけを受け継ぎ、場所は決め直す
+  const spots = Array.from({ length: beats - 1 }, (_, i) => i + 1);
+  const ratios = deck(p.tempo.ratios.map((r) => ({ value: r, share: 1 })), p.tempo.ratios.length, rng);
+  if (p.tempo.trend !== 'mixed') ratios.sort((a, b) => (p.tempo.trend === 'up' ? a - b : b - a));
+  const tempo = ratios
+    .map(() => spots.splice(Math.floor(rng() * spots.length), 1)[0] ?? 0)
+    .sort((a, b) => a - b)
+    .map((beat, i) => ({ beat, ratio: ratios[i] }))
+    .filter((t) => t.beat > 0);
 
   // 1. リズム。1拍ごとの種類を割合どおりに並べ、密度の推移にいちばん合う並べ方を選ぶ
   const kinds = p.rhythms.map((r) => ({ value: r, share: r.share }));
@@ -102,6 +64,12 @@ function synthesize(p: Target, seed: number): { notes: Omit<ChartNote, 'id' | 't
     const mean = trial.reduce((s, r) => s + r.count, 0) / p.bars || 1;
     const off = p.flow.reduce((s, f, bar) => s + (trial.slice(bar * 4, bar * 4 + 4).reduce((a, r) => a + r.count, 0) / mean - f) ** 2, 0);
     if (off < fit) [rhythm, fit] = [trial, off];
+  }
+  if (tune.afterChange > 0) {
+    for (const t of tempo) {
+      const densest = rhythm.reduce((a, r, i) => (r.count > rhythm[a].count ? i : a), 0);
+      [rhythm[t.beat], rhythm[densest]] = [rhythm[densest], rhythm[t.beat]];
+    }
   }
   const onsets: number[] = [];
   const beatMs = 60_000 / p.tempo.bpm;
@@ -157,6 +125,24 @@ function synthesize(p: Target, seed: number): { notes: Omit<ChartNote, 'id' | 't
     const spare = onsets.filter((o) => (o < axisFrom || o >= axisTo || Math.abs(((o - axisFrom) / axisStep) * 2 - Math.round(((o - axisFrom) / axisStep) * 2)) > 0.02) && Math.round(o * 4) % 4 !== 0);
     for (let extra = onsets.length - planned; extra > 0 && spare.length > 0; extra--) onsets.splice(onsets.indexOf(spare.splice(Math.floor(rng() * spare.length), 1)[0]), 1);
     onsets.sort((a, b) => a - b);
+  }
+
+  // 合いの手を抜く。拍の頭と、軸の鍵が来る所は残す
+  if (tune.thinFillers > 0) {
+    const kept = onsets.filter((o) => {
+      const phrase = phrases[Math.floor(o / 2)];
+      const turn = Math.abs((o - axisFrom) / axisStep - Math.round((o - axisFrom) / axisStep)) < 0.02;
+      return (phrase !== 'axis' && phrase !== 'jack') || (phrase === 'axis' && turn) || Number.isInteger(o) || rng() >= tune.thinFillers;
+    });
+    onsets.splice(0, onsets.length, ...kept);
+  }
+
+  // 速さが変わる前後の手加減
+  if (tune.grace > 0 || tune.afterChange < 0) {
+    const near = (o: number) => tempo.some((t) => o >= t.beat - tune.grace && o < t.beat - 1e-6);
+    let after = 0;
+    const kept = onsets.filter((o) => !near(o) && !(tune.afterChange < 0 && tempo.some((t) => o > t.beat + 1e-6 && o < t.beat + 1) && after++ % 2 === 0));
+    onsets.splice(0, onsets.length, ...kept);
   }
 
   // 2. 押す数。間隔の広い所に厚いものが行きやすいようにして、無理な連打を避ける
@@ -227,6 +213,7 @@ function synthesize(p: Target, seed: number): { notes: Omit<ChartNote, 'id' | 't
       let w = 35 * repeatGoal * Math.min(1, same) + 8 * alternateGoal * Math.min(1, skip);
       w -= same > 1 && !(units.gachi ?? 0) ? 0.8 * (same - 1) : 0;
       w += 1.5 * leftGoal * (popcount(m & LEFT) - popcount(m & RIGHT));
+      if (tune.scratchSide !== 0 && scratch.some((s) => Math.abs(s - beat) * beatMs < 120)) w += tune.scratchSide * popcount(m & LEFT);
       const quick = [0, 1, 2, 3, 4, 5, 6].filter((k) => m & (1 << k) && isQuick(k)).length;
       w += quick * Math.min(1, 25 * quickGoal - 0.5);
       if (phrase === 'jack' && m & (1 << focus)) w += 7;
@@ -278,10 +265,7 @@ function synthesize(p: Target, seed: number): { notes: Omit<ChartNote, 'id' | 't
       for (const n of late.length ? late : own.slice(0, 1)) micro.set(notes.indexOf(n), Math.min(delay, gapAfter(i) - 20));
     }
   }
-  // 6. 速さの変化。起きる回数と比だけを受け継ぎ、場所と順番は決め直す
-  const spots = Array.from({ length: beats - 1 }, (_, i) => i + 1);
-  const tempo = deck(p.tempo.ratios.map((r) => ({ value: r, share: 1 })), p.tempo.ratios.length, rng).map((ratio) => ({ ratio, beat: spots.splice(Math.floor(rng() * spots.length), 1)[0] ?? 0 }));
-  return { notes, tempo: tempo.filter((t) => t.beat > 0).sort((a, b) => a.beat - b.beat), beats, micro };
+  return { notes, tempo, beats, micro };
 }
 
 export interface DrillPart { hard: number; fromBeat: number; toBeat: number }
@@ -293,9 +277,15 @@ const GEAR_BEATS = 4;
 /** 難所ドリルの長さ（秒）。短ければ、同じ特徴で作り直したものをもう一巡つなぐ */
 export const DRILL_SECONDS = { min: 30, max: 60 };
 
+/** 合成で狙う特徴。難しさの段階と重点練習を反映したもの */
+export const targetsOf = (blueprint: Blueprint, strength: Strength, weak: readonly Load[] = []) =>
+  blueprint.hard.map((h) => focusProfile(scaleProfile(h, blueprint.overall.mainLoad, strength), weak));
+
 /** 難所だけを集めたドリル。同じ引数なら、必ず同じ譜面になる */
-export function makeDrill(blueprint: Blueprint, strength: Strength, seed: number): Drill {
-  const targets = blueprint.hard.map((h) => scaleProfile(h, blueprint.overall.mainLoad, strength));
+export function makeDrill(blueprint: Blueprint, strength: Strength, seed: number, weak: readonly Load[] = []): Drill {
+  const targets = targetsOf(blueprint, strength, weak);
+  /** 重点練習では、苦手な要素のある難所を先に選ぶ */
+  const wanted = (i: number) => blueprint.hard[i].score * (weak.some((l) => hasLoad(blueprint.hard[i], l) && blueprint.hard[i].reasons.includes(l)) ? 1.4 : 1);
   const timeline: BpmSegment[] = [];
   const raw: (Omit<ChartNote, 'id' | 'timeMs' | 'endTimeMs'> & { late: number })[] = [];
   const parts: DrillPart[] = [];
@@ -311,7 +301,7 @@ export function makeDrill(blueprint: Blueprint, strength: Strength, seed: number
   const lengthOf = (p: Target) => (p.bars * 4 * 60) / p.tempo.bpm;
   const chosen = new Set<number>();
   let sum = 0;
-  for (const i of targets.map((_, k) => k).sort((a, b) => blueprint.hard[b].score - blueprint.hard[a].score)) {
+  for (const i of targets.map((_, k) => k).sort((a, b) => wanted(b) - wanted(a))) {
     if (chosen.size > 0 && sum + lengthOf(targets[i]) > DRILL_SECONDS.max) continue;
     chosen.add(i);
     sum += lengthOf(targets[i]);

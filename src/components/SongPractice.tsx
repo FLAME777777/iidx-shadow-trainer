@@ -4,13 +4,14 @@ import { LOADS, LOAD_CONFIDENCE, LOAD_LABELS, PLACEMENT_BOUND, analyzeSong, comm
 import type { HardSection, SongAnalysis } from '../engine/song/analyzeSong';
 import { LOCAL_FILE, makeBlueprint } from '../engine/song/blueprint';
 import type { Blueprint } from '../engine/song/blueprint';
-import { STRENGTHS, STRENGTH_LABELS } from '../engine/song/drill';
-import type { Strength } from '../engine/song/drill';
+import { LOAD_OF_AXIS, SCALING_NOTES, STRENGTHS, STRENGTH_LABELS, hasLoad } from '../engine/song/scale';
+import type { Strength } from '../engine/song/scale';
 import { DEFAULT_LIMITS } from '../engine/song/similarity';
 import { practiceChart, practiceFor } from '../engine/song/songPractice';
 import type { SongPractice as Practice } from '../engine/song/songPractice';
 import { randomSeed } from '../engine/prng';
 import type { ChartData, ChartSource } from '../engine/types';
+import { useAbility } from '../useAbility';
 import { CHART_COLORS } from './chartColors';
 import { ScrubChart } from './ScrubChart';
 
@@ -137,12 +138,16 @@ interface SongPracticeProps {
 export function SongPractice({ data, source, onPlay }: SongPracticeProps) {
   const [strength, setStrength] = useState<Strength>('same');
   const [practice, setPractice] = useState<Practice | null>(null);
+  const [focus, setFocus] = useState(false);
+  const { data: points } = useAbility('weakPoints', null);
   const { analysis, blueprint } = useMemo((): { analysis: SongAnalysis; blueprint: Blueprint } => {
     const found = analyzeSong(data);
     return { analysis: found, blueprint: makeBlueprint(data, { songId: source.md5, chartId: source.md5, title: source.title, artist: source.artist, level: source.level }, LOCAL_FILE, found) };
   }, [data, source]);
   const start = analysis.curve[0].timeMs;
   if (analysis.sections.length === 0) return <span className="panel-sub">練習にするほどの難所は見つかりませんでした</span>;
+  const weak = [...new Set((points ?? []).map((p) => LOAD_OF_AXIS[p.axis]))].filter((l) => blueprint.hard.some((h) => hasLoad(h, l)));
+  const main = blueprint.overall.mainLoad;
   const tooClose = practice?.reports.some((r) => r.check && !r.check.passed) ?? false;
   const usable = practice !== null && !tooClose && practice.issues.length === 0;
   return (
@@ -178,8 +183,17 @@ export function SongPractice({ data, source, onPlay }: SongPracticeProps) {
           <button key={s} className={`pill ${strength === s ? 'active' : ''}`} aria-pressed={strength === s} onClick={() => { setStrength(s); setPractice(null); }}>{STRENGTH_LABELS[s]}</button>
         ))}
       </div>
+      <span className="panel-sub">
+        守るもの: {SCALING_NOTES[main].keep}{strength !== 'same' && `。変えるもの: ${SCALING_NOTES[main][strength]}`}
+      </span>
+      <label className="panel-sub">
+        <input type="checkbox" checked={focus && weak.length > 0} disabled={weak.length === 0} onChange={(e) => { setFocus(e.target.checked); setPractice(null); }} /> 重点練習
+        {weak.length > 0
+          ? `: この曲にある苦手（${weak.slice(0, 2).map((l) => LOAD_LABELS[l]).join('・')}）を濃くし、その分だけ速さを抑える`
+          : points && points.length > 0 ? ': あなたの苦手な要素は、この曲の難所にほとんどありません' : ': 苦手がまだ分かりません（リコメンドの「地力と得意・不得意」で、プレイ記録から推定します）'}
+      </label>
       <div className="inline-row">
-        <button className={practice ? 'btn' : 'btn btn-primary'} onClick={() => setPractice(practiceFor(blueprint, strength, randomSeed(), { data, analysis }))}>
+        <button className={practice ? 'btn' : 'btn btn-primary'} onClick={() => setPractice(practiceFor(blueprint, strength, randomSeed(), { data, analysis }, focus ? weak : []))}>
           {practice ? '別の譜面を作る' : 'ドリルを作る'}
         </button>
         {usable && <button className="btn btn-primary" onClick={() => onPlay(practiceChart(blueprint, practice, STRENGTH_LABELS[strength]))}>このドリルを練習する</button>}

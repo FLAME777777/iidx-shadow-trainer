@@ -65,8 +65,13 @@ export interface Profile {
   /** 左（1〜3鍵）の割合。RANDOM で変わるので、合わせるのは目安まで */
   left: number;
   /** 速さの変わり方。起きた順番や位置は持たない */
-  tempo: { bpm: number; ratios: number[]; stops: number };
+  tempo: { bpm: number; ratios: number[]; /** 上がり続ける・下がり続ける・どちらでもない */ trend: 'up' | 'down' | 'mixed'; stops: number };
 }
+
+const trendOf = (bpms: readonly number[]): Profile['tempo']['trend'] => {
+  const ups = bpms.slice(1).map((b, i) => b > bpms[i]);
+  return ups.length < 3 ? 'mixed' : ups.every(Boolean) ? 'up' : ups.some(Boolean) ? 'mixed' : 'down';
+};
 
 const round = (v: number, unit: number): number => Number((Math.round(v / unit) * unit).toFixed(4));
 /** 多い順に並べ、わずかなものは捨てる */
@@ -148,7 +153,7 @@ export function profileOf(data: BmsChartData, fromBeat: number, toBeat: number, 
     },
     micro: { rate: round(micro.length / keys, 0.02), gapsMs: micro.length === 0 ? [] : [0.1, 0.5, 0.9].map((q) => round(quantile(micro, q), 2)) },
     left: round(side.filter((n) => n.l < 4).length / Math.max(1, side.length), 0.05),
-    tempo: { bpm: round(base.bpm, 0.5), ratios: moving.map((s) => round(s.bpm / base.bpm, 0.05)).sort((a, b) => a - b).slice(0, 16), stops: inside.filter((s) => s.stop).length },
+    tempo: { bpm: round(base.bpm, 0.5), ratios: moving.map((s) => round(s.bpm / base.bpm, 0.05)).sort((a, b) => a - b).slice(0, 16), trend: trendOf([base, ...moving].map((s) => s.bpm)), stops: inside.filter((s) => s.stop).length },
   };
 }
 
