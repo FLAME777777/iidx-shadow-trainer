@@ -149,3 +149,24 @@ describe('休憩の切り分け', () => {
     expect(rests.some((r) => overlaps(r, 21, 24))).toBe(false);
   });
 });
+
+describe('刻みに乗らない拍', () => {
+  it('ズレた曲は32分に丸めず、くっつかない間隔で置き直して、ズレの割合と同時押しの数を保つ', () => {
+    const notes: BmsChartData['notes'] = [];
+    const add = (t: number, l: number) => notes.push({ id: notes.length + 1, t, timeMs: (t * 60_000) / 170, l, type: 0 });
+    for (let beat = 0; beat < 64; beat++) {
+      [0, 0.17, 0.354, 0.521, 0.708, 0.875].forEach((x, i) => {
+        add(beat + x, ((beat * 6 + i * 3) % 7) + 1);
+        if (i % 2) add(beat + x + 0.0625, ((beat * 6 + i * 3 + 3) % 7) + 1);
+      });
+    }
+    const zure: BmsChartData = { timeline: [{ beat: 0, bpm: 170, timeMs: 0 }], bars: Array.from({ length: 17 }, (_, i) => i * 4), notes };
+    const target = profileOf(zure, 0, 32);
+    expect(target.rhythms[0].grid).toBe(0);
+    const hard = [{ ...target, bars: 8, position: 0, reasons: [], score: 1, load: 1, flow: new Array<number>(8).fill(1) }];
+    const drill = makeDrill({ ...blueprint, hard }, 'same', 3);
+    const made = profileOf(drill.data, drill.parts[0].fromBeat, drill.parts[0].toBeat);
+    expect(Math.abs(made.micro.rate - target.micro.rate)).toBeLessThan(0.1);
+    expect(Math.abs(made.sizes[0] - target.sizes[0])).toBeLessThan(0.1);
+  });
+});

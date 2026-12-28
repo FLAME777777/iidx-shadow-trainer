@@ -2,7 +2,7 @@ import type { BmsChartData } from '../bms/bmsChart';
 import type { ChartNote } from '../types';
 
 /** 解析の版。式を変えたら上げる。解析結果は、元データのハッシュとこの版に結びつける */
-export const SONG_ENGINE_VERSION = '1.1.0';
+export const SONG_ENGINE_VERSION = '1.2.0';
 
 /** ほぼ同時に押すひとまとまり。ズレ（数十ms の時間差）は、まとめて1つと数え、印だけ付ける */
 export interface Step {

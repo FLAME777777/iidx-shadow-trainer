@@ -76,6 +76,10 @@ function deck<T>(items: readonly { value: T; share: number }[], count: number, r
 
 const ALL_MASKS = Array.from({ length: 127 }, (_, i) => i + 1);
 const BY_SIZE = Array.from({ length: 8 }, (_, k) => ALL_MASKS.filter((m) => popcount(m) === k));
+/** 2つの打鍵が、ズレた1つのまとまりではなく、別々に数えられる間隔 */
+const APART_MS = 47;
+/** 縦連に数えられる、同じ鍵の間隔 */
+const JACK_MS = 141;
 /** 軸とみなされる、いちばん短い間隔に少し余裕を足したもの */
 const AXIS_MS = 145;
 const LEFT = 0b0000111;
@@ -100,7 +104,20 @@ function synthesize(p: Target, seed: number): { notes: Omit<ChartNote, 'id' | 't
     if (off < fit) [rhythm, fit] = [trial, off];
   }
   const onsets: number[] = [];
+  const beatMs = 60_000 / p.tempo.bpm;
   rhythm.forEach(({ grid, count }, beat) => {
+    if (grid === 0) {
+      // 刻みに乗らない拍。くっつかない間隔を先に取り、残りをでたらめに配る
+      const least = Math.min(APART_MS / beatMs, 0.95 / count);
+      const cuts = Array.from({ length: count + 1 }, () => -Math.log(1 - rng()));
+      const spare = (1 - least * count) / cuts.reduce((a, b) => a + b, 0);
+      let at = rng() < p.onBeat ? 0 : cuts[count] * spare;
+      for (let i = 0; i < count; i++) {
+        onsets.push(beat + at);
+        at += least + cuts[i] * spare;
+      }
+      return;
+    }
     const slots = Array.from({ length: grid }, (_, i) => i);
     const chosen: number[] = [];
     if (count > 0 && rng() < p.onBeat) chosen.push(slots.shift()!);
@@ -122,7 +139,6 @@ function synthesize(p: Target, seed: number): { notes: Omit<ChartNote, 'id' | 't
     Math.ceil(beats / 2), rng
   );
   // 軸は、同じ間隔で8回以上続いて初めて軸になる。まとめて置き、軸の鍵が来る拍には必ず打鍵を置く
-  const beatMs = 60_000 / p.tempo.bpm;
   const axisStep = p.axisBeats * beatMs >= AXIS_MS ? p.axisBeats : ([0.5, 1, 2].find((b) => b * beatMs >= AXIS_MS) ?? 2);
   let axisFrom = -1;
   let axisTo = -1;
@@ -172,7 +188,7 @@ function synthesize(p: Target, seed: number): { notes: Omit<ChartNote, 'id' | 't
   const runs = new Array<number>(7).fill(0);
   const placed: Placed[] = [];
   const notes: Omit<ChartNote, 'id' | 'timeMs' | 'endTimeMs'>[] = [];
-  let [repeats, alternates, lefts, sides, cns, total] = [0, 0, 0, 0, 0, 0];
+  let [repeats, alternates, lefts, sides, cns, total, quicks] = [0, 0, 0, 0, 0, 0, 0];
   let [focus, direction, phraseAt] = [3, 1, -1];
   onsets.forEach((beat, i) => {
     const [before, before2] = [placed.at(-1)?.mask ?? 0, placed.at(-2)?.mask ?? 0];
@@ -187,6 +203,9 @@ function synthesize(p: Target, seed: number): { notes: Omit<ChartNote, 'id' | 't
     const repeatGoal = p.repeat - repeats / Math.max(1, i);
     const alternateGoal = p.alternate - alternates / Math.max(1, i);
     const leftGoal = p.left - lefts / Math.max(1, sides);
+    // 縦連になる速さで同じ鍵へ戻る打鍵が、元より増えないようにする
+    const quickGoal = jackShare - (1.6 * quicks) / Math.max(8, total);
+    const isQuick = (lane: number) => (beat - lastBeat[lane]) * beatMs <= JACK_MS;
     const open = (lane: number) => (beat - lastBeat[lane]) * beatMs >= p.jackMs - 6 && beat > busy[lane] + 0.05 && ((beat - lastBeat[lane]) * beatMs >= 230 || runs[lane] < p.jackMax);
     let best: number[] = [];
     // 押せる鍵が足りなければ、押す数を減らす
@@ -205,9 +224,11 @@ function synthesize(p: Target, seed: number): { notes: Omit<ChartNote, 'id' | 't
         const step = Math.log2(m) - Math.log2(before);
         return step === direction ? 200 : step === direction * 2 ? 20 : 0.05;
       }
-      let w = 25 * repeatGoal * Math.min(1, same) + 8 * alternateGoal * Math.min(1, skip);
+      let w = 35 * repeatGoal * Math.min(1, same) + 8 * alternateGoal * Math.min(1, skip);
       w -= same > 1 && !(units.gachi ?? 0) ? 0.8 * (same - 1) : 0;
       w += 1.5 * leftGoal * (popcount(m & LEFT) - popcount(m & RIGHT));
+      const quick = [0, 1, 2, 3, 4, 5, 6].filter((k) => m & (1 << k) && isQuick(k)).length;
+      w += quick * Math.min(1, 25 * quickGoal - 0.5);
       if (phrase === 'jack' && m & (1 << focus)) w += 7;
       if (phrase === 'trill' && before2 && m === before2) w += 4;
       return Math.exp(Math.min(8, w));
@@ -221,6 +242,7 @@ function synthesize(p: Target, seed: number): { notes: Omit<ChartNote, 'id' | 't
     placed.push({ beat, mask });
     for (let k = 0; k < 7; k++) {
       if (!(mask & (1 << k))) continue;
+      if (isQuick(k)) quicks++;
       runs[k] = (beat - lastBeat[k]) * beatMs < 230 ? runs[k] + 1 : 1;
       lastBeat[k] = beat;
       total++;
@@ -241,18 +263,19 @@ function synthesize(p: Target, seed: number): { notes: Omit<ChartNote, 'id' | 't
   });
   for (const t of scratch) notes.push({ t, l: 0, type: 0 });
 
-  // 5. ズレ。まとまりの一部を、割合と幅の範囲で遅らせる
+  // 5. ズレ。まとまりの一部を、割合と幅の範囲で遅らせる。すぐ次に打鍵がある所では、それとくっつくので遅らせない
   const micro = new Map<number, number>();
   if (p.micro.rate > 0) {
-    for (const [i, s] of placed.entries()) {
-      // 次の打鍵に追いつくほどは遅らせない
-      const room = ((placed[i + 1]?.beat ?? beats) - s.beat) * beatMs * 0.45;
-      if (popcount(s.mask) < 2 || rng() >= p.micro.rate / Math.max(0.1, 1 - p.sizes[0])) continue;
-      const own = notes.filter((n) => n.t === s.beat && n.l !== 0);
+    const gapAfter = (i: number) => ((placed[i + 1]?.beat ?? beats) - placed[i].beat) * beatMs;
+    const able = placed.map((_, i) => i).filter((i) => popcount(placed[i].mask) > 1 && gapAfter(i) >= APART_MS);
+    const [low, mid, high] = p.micro.gapsMs;
+    for (let left = Math.round(p.micro.rate * placed.length); left > 0 && able.length > 0; left--) {
+      const i = able.splice(Math.floor(rng() * able.length), 1)[0];
+      const own = notes.filter((n) => n.t === placed[i].beat && n.l !== 0);
       const late = own.filter(() => rng() < 0.5).slice(0, own.length - 1);
-      const [low, mid, high] = p.micro.gapsMs;
       const u = rng();
-      for (const n of late.length ? late : own.slice(0, 1)) micro.set(notes.indexOf(n), Math.min(room, u < 0.5 ? low + (mid - low) * u * 2 : mid + (high - mid) * (u * 2 - 1)));
+      const delay = u < 0.5 ? low + (mid - low) * u * 2 : mid + (high - mid) * (u * 2 - 1);
+      for (const n of late.length ? late : own.slice(0, 1)) micro.set(notes.indexOf(n), Math.min(delay, gapAfter(i) - 20));
     }
   }
   // 6. 速さの変化。起きる回数と比だけを受け継ぎ、場所と順番は決め直す

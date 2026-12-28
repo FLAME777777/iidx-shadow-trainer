@@ -45,7 +45,7 @@ export interface Profile {
   notesPerBeat: number;
   /** 1〜7鍵の同時押しの割合 */
   sizes: number[];
-  /** 1拍の中のリズムの種類と割合。grid 等分のうち count か所で叩く。どこで叩くかは持たない */
+  /** 1拍の中のリズムの種類と割合。grid 等分のうち count か所で叩く。どこで叩くかは持たない。grid 0 は、どの刻みにも乗らない拍 */
   rhythms: { grid: number; count: number; share: number }[];
   /** 拍の頭で叩く割合 */
   onBeat: number;
@@ -78,11 +78,10 @@ function shares<K>(values: readonly K[], keep = 0.03): [K, number][] {
   return kept.map(([k, n]) => [k, round(n / total, 0.01)]);
 }
 
-const GRIDS = [1, 2, 3, 4, 6, 8];
-/** その拍の刻み。ズレで刻みから外れたものは、別々の場所に収まるいちばん粗い刻みに寄せて数える */
+const GRIDS = [1, 2, 3, 4, 6, 8, 12];
+/** 拍を何等分した所に乗っているか。どれにも乗らなければ 0（ズレや細かい装飾で崩した拍） */
 const gridOf = (positions: readonly number[]): number =>
-  GRIDS.find((g) => positions.every((p) => Math.abs(p * g - Math.round(p * g)) < 0.02 * g)) ??
-  GRIDS.find((g) => new Set(positions.map((p) => Math.round(p * g))).size === positions.length && positions.every((p) => Math.abs(p - Math.round(p * g) / g) < 0.09)) ?? 8;
+  GRIDS.find((g) => positions.every((p) => Math.abs(p * g - Math.round(p * g)) < 0.012 * g)) ?? 0;
 const CN_LENGTHS = [0.25, 0.5, 1, 2, 4];
 const nearest = (list: readonly number[], v: number) => list.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
 const quantile = (sorted: readonly number[], q: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))];
