@@ -1,3 +1,5 @@
+import type { TraitTag } from './chartTraits';
+
 export type ChartMode =
   | 'randa'
   | 'stairs'
@@ -547,6 +549,8 @@ export interface CountermeasureLaunchSpec {
   config: GeneratorConfig;
   placement: PlacementOption;
   playbackRate: number;
+  /** 狙った傾向。あれば、その傾向が出ることを確かめた Seed をそのまま使う */
+  targetTags?: TraitTag[];
 }
 
 export interface WeaknessMenuItem {

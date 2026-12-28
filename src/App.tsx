@@ -1451,8 +1451,8 @@ export default function App() {
 
   const handleLaunchSpec = (spec: CountermeasureLaunchSpec) => {
     setSelectedPresetId(spec.presetId ?? '');
-    setTargetTags([]);
-    setGenConfig({ ...spec.config, seed: randomSeed() });
+    setTargetTags(spec.targetTags ?? []);
+    setGenConfig(spec.targetTags ? spec.config : { ...spec.config, seed: randomSeed() });
     setSettings((s) => ({
       ...s,
       placement: spec.placement,

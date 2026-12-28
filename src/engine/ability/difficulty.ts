@@ -43,7 +43,7 @@ export interface ChartFeatures {
 }
 
 const TABLE_SD = 0.3;
-const RADAR_SD = 0.65;
+const RADAR_SD = 0.8;
 const UNKNOWN_SD = 3;
 /** 傾向の濃さの上限。外れた1譜面が推定を引っぱらないようにする */
 const TRAIT_LIMIT = 3;
@@ -52,9 +52,12 @@ export const logValue = (v: number): number => Math.log1p(Math.max(0, v));
 
 /** レーダーだけからの難易度の予測 */
 export function predictDifficulty(radar: BmsRadarValues): number {
-  const { intercept, log, linear } = RADAR_TO_DIFFICULTY;
+  const { intercept, log, linear, square } = RADAR_TO_DIFFICULTY;
   let d = intercept;
-  for (const axis of BMS_RADAR_AXES) d += (log[axis] ?? 0) * logValue(radar[axis]) + (linear[axis] ?? 0) * radar[axis];
+  for (const axis of BMS_RADAR_AXES) {
+    const v = radar[axis];
+    d += (log[axis] ?? 0) * logValue(v) + (linear[axis] ?? 0) * v + ((square[axis] ?? 0) * v * v) / 100;
+  }
   return Math.min(22, Math.max(1, d));
 }
 

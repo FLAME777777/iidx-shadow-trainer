@@ -2,10 +2,14 @@ import type { BmsRadarAxis } from '../bms/bmsRadar';
 import type { Profile } from './candidates';
 import { diagnose } from './diagnosis';
 import { recommendFifty, recoverFolder, surpriseFolder, traitFolder } from './folders';
+import { makePractice, weakPoints } from './practice';
+import type { PracticeStage } from './practice';
 import type { FolderOptions, TraitFolderOptions } from './folders';
 
 /** 画面から頼めること。計算は、画面とは別に動くワーカーが行う */
 export const QUERIES = {
+  weakPoints: (p: Profile) => weakPoints(p),
+  practice: (p: Profile, { axis, stage }: { axis: BmsRadarAxis; stage: PracticeStage }) => makePractice(p, axis, stage),
   summary: (p: Profile) => ({
     charts: p.candidates.length,
     owned: p.candidates.filter((c) => c.owned).length,

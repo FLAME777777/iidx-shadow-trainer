@@ -224,7 +224,7 @@ export function HomeView({
       )}
 
       {tab === 'bms' && <BmsSelectView />}
-      {tab === 'recommend' && <RecommendView />}
+      {tab === 'recommend' && <RecommendView onLaunchSpec={onLaunchSpec} />}
 
       {tab === 'analytics' && (
         <AnalyticsView
