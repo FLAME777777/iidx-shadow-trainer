@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { chartFromNotes } from '../chartFromNotes';
 import { computeChartHash } from '../chartHash';
 import { generateChart } from '../generator';
-import { analyzePlay, exAt } from '../playAnalysis';
+import { analyzePlay, exAt, scoreGap } from '../playAnalysis';
 import { buildPlayChart, laneOrderOf } from '../playChart';
 import { PlaySession } from '../playSession';
 import { ReplayPlayer, buildDigest, replayRun } from '../replay';
@@ -118,5 +118,16 @@ describe('自己ベスト', () => {
     // その記録より前だけを比べる
     expect(findBestRun(runs, hash, 'normal', 'b')?.id).toBe('a');
     expect(findBestRun(runs, hash, 'normal', 'a')).toBeNull();
+  });
+});
+
+describe('段の境目との差', () => {
+  it('いちばん近い境目を選び、足りないと −、越えていると + にする', () => {
+    expect(scoreGap(1600, 1800)).toBe('AAA+0');
+    expect(scoreGap(1580, 1800)).toBe('AAA-20');
+    expect(scoreGap(1650, 1800)).toBe('AAA+50');
+    expect(scoreGap(1790, 1800)).toBe('MAX-10');
+    expect(scoreGap(0, 1800)).toBe('E-400');
+    expect(scoreGap(0, 0)).toBe('');
   });
 });

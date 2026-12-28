@@ -11,7 +11,7 @@ import { computeResultSummary } from './engine/resultStats';
 import { loadRunBundle } from './engine/runStore';
 import type { RunBundle, RunOutcome, RunRecord } from './engine/runTypes';
 import { analyzeGenerated } from './engine/traitGenerator';
-import type { ChartData, GaugeSample, JudgeRecord, JudgeLiveSnapshot, PlacementOption, PlayResultPayload } from './engine/types';
+import type { ChartData, ClearLamp, GaugeSample, JudgeRecord, JudgeLiveSnapshot, PlacementOption, PlayResultPayload } from './engine/types';
 
 interface ResultInput {
   outcome: RunOutcome;
@@ -66,12 +66,17 @@ export function resultOfRun(bundle: RunBundle, best: BestRun | null): PlayResult
   });
 }
 
-/** 同じ譜面を同じ判定幅で通した中で、EX スコアが最も高い記録。同点なら先に出したほう */
-export function findBestRun(runs: readonly RunRecord[], chartHash: string, judgeTiming: string, beforeId?: string): RunRecord | null {
+/** 同じ譜面を同じ判定幅で通した、beforeId より前の記録 */
+function sameChartRuns(runs: readonly RunRecord[], chartHash: string, judgeTiming: string, beforeId?: string): RunRecord[] {
   const before = beforeId === undefined ? undefined : runs.find((r) => r.id === beforeId)?.startedAt;
   return runs
     .filter((r) => r.chartHash === chartHash && r.outcome === 'full' && (r.judgeTiming?.id ?? 'normal') === judgeTiming)
-    .filter((r) => r.id !== beforeId && (before === undefined || r.startedAt < before))
+    .filter((r) => r.id !== beforeId && (before === undefined || r.startedAt < before));
+}
+
+/** EX スコアが最も高い記録。同点なら先に出したほう */
+export function findBestRun(...args: Parameters<typeof sameChartRuns>): RunRecord | null {
+  return sameChartRuns(...args)
     .reduce<RunRecord | null>((top, r) => {
       if (!top || r.digest.exScore > top.digest.exScore) return r;
       return r.digest.exScore === top.digest.exScore && r.startedAt < top.startedAt ? r : top;
@@ -86,7 +91,11 @@ export function findBestOfSong(runs: readonly RunRecord[], { source, config }: C
     .reduce<RunRecord | null>((top, r) => (!top || r.digest.exScore > top.digest.exScore ? r : top), null);
 }
 
-export async function loadBestRun(record: RunRecord | null): Promise<BestRun | null> {
+const LAMPS: readonly ClearLamp[] = ['PRACTICE', 'FAILED', 'CLEAR', 'HARD CLEAR', 'EX-HARD CLEAR', 'FULL COMBO'];
+
+export async function loadBestRun(...args: Parameters<typeof sameChartRuns>): Promise<BestRun | null> {
+  const runs = sameChartRuns(...args);
+  const record = findBestRun(...args);
   const bundle = record && (await loadRunBundle(record));
   if (!bundle) return null;
   return {
@@ -94,5 +103,7 @@ export async function loadBestRun(record: RunRecord | null): Promise<BestRun | n
     playedAt: bundle.record.startedAt,
     exScore: bundle.record.digest.exScore,
     curve: scoreCurve(replayRun(bundle).getRecords()),
+    clearLamp: LAMPS[Math.max(...runs.map((r) => LAMPS.indexOf(r.entry.clearLamp)))],
+    missCount: Math.min(...runs.map((r) => r.digest.counts.BAD + r.digest.counts.POOR)),
   };
 }

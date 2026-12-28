@@ -21,6 +21,7 @@ import { OpponentLane } from './components/OpponentLane';
 import { RandomTrainer } from './components/RandomTrainer';
 import { ReplayView } from './components/ReplayView';
 import { ResultView } from './components/ResultView';
+import type { ResultTab } from './components/ResultView';
 import { SavedRunResult } from './components/SavedRunResult';
 import { ScorePace } from './components/ScorePace';
 import type { ScratchKeysSetting } from './components/ScratchKeysPicker';
@@ -103,7 +104,7 @@ import {
 } from './engine/renderer';
 import type { RunBundle, RunOutcome, RunRecord } from './engine/runTypes';
 import type { BestRun } from './engine/playAnalysis';
-import { buildPlayResult, findBestOfSong, findBestRun, loadBestRun } from './playResult';
+import { buildPlayResult, findBestOfSong, loadBestRun } from './playResult';
 import {
   DEFAULT_GENERATOR_CONFIG,
   encodeShareCode,
@@ -308,6 +309,7 @@ export default function App() {
   const [replayBundle, setReplayBundle] = useState<RunBundle | null>(null);
   /** 履歴から開いた、保存済みの記録 */
   const [savedRun, setSavedRun] = useState<RunRecord | null>(null);
+  const [savedTab, setSavedTab] = useState<ResultTab>('result');
   /** 今の譜面の自己ベスト */
   const [bestRun, setBestRun] = useState<BestRun | null>(null);
   const bestRunRef = useRef(bestRun);
@@ -1067,8 +1069,8 @@ export default function App() {
   const { completeRuns, bmsRuns: playedBms } = runHistory;
   useEffect(() => {
     let alive = true;
-    const run = chart.config.infinite ? null : findBestRun(chart.source ? playedBms : completeRuns, computeChartHash(chart), settings.judgeTiming);
-    void loadBestRun(run).catch(() => null).then((best) => {
+    const found = chart.config.infinite ? Promise.resolve(null) : loadBestRun(chart.source ? playedBms : completeRuns, computeChartHash(chart), settings.judgeTiming);
+    void found.catch(() => null).then((best) => {
       if (alive) setBestRun(best);
     });
     return () => {
@@ -4374,7 +4376,10 @@ export default function App() {
         />
       )}
       {savedRun && (
-        <SavedRunResult key={savedRun.id} record={savedRun} runs={savedRun.source ? runHistory.bmsRuns : runHistory.completeRuns} side={settings.side} onReplay={setReplayBundle} onClose={() => setSavedRun(null)} />
+        <SavedRunResult key={savedRun.id} record={savedRun} runs={savedRun.source ? runHistory.bmsRuns : runHistory.completeRuns} side={settings.side} onReplay={setReplayBundle} onSelect={setSavedRun} startTab={savedTab} onTab={setSavedTab} onClose={() => {
+          setSavedRun(null);
+          setSavedTab('result');
+        }} />
       )}
       {replayBundle && (
         <ReplayView

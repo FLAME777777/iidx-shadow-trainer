@@ -6,6 +6,8 @@ import type { PlayResultPayload, PlaySide } from '../engine/types';
 import { PlayAnalysisView } from './PlayAnalysisView';
 import { ScoreGraph } from './ScoreGraph';
 
+export type ResultTab = 'result' | 'analysis';
+
 interface ResultViewProps {
   result: PlayResultPayload;
   /** このプレイの打鍵。残っていなければ null */
@@ -17,6 +19,11 @@ interface ResultViewProps {
   side: PlaySide;
   /** 保存した記録を開いているとき。プレイを続ける操作は出さない */
   playedAt?: string;
+  startTab?: ResultTab;
+  onTab?: (tab: ResultTab) => void;
+  /** 保存した記録を開いているとき、前後のプレイへ移る。なければ null */
+  onPrevious?: (() => void) | null;
+  onNext?: (() => void) | null;
   onOpenAnalytics: () => void;
   /** 同じ配置で、すぐにもう一度始める */
   onRetrySame: () => void;
@@ -56,6 +63,10 @@ export function ResultView({
   breakReminderMinutes,
   side,
   playedAt,
+  startTab = 'result',
+  onTab,
+  onPrevious,
+  onNext,
   onOpenAnalytics,
   onRetrySame,
   onRetryShuffled,
@@ -65,7 +76,11 @@ export function ResultView({
   onClose,
 }: ResultViewProps) {
   const { snapshot, summary, gaugeHistory } = result;
-  const [tab, setTab] = useState<'result' | 'analysis'>('result');
+  const [tab, setTabState] = useState(startTab);
+  const setTab = (next: ResultTab) => {
+    setTabState(next);
+    onTab?.(next);
+  };
   const [imageError, setImageError] = useState<string | null>(null);
   const saveImage = (): void => {
     setImageError(null);
@@ -111,7 +126,7 @@ export function ResultView({
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal-card"
-        style={{ width: 'min(960px, 100%)' }}
+        style={{ width: tab === 'analysis' ? 'min(1180px, 100%)' : 'min(960px, 100%)' }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* ヘッダー */}
@@ -147,6 +162,12 @@ export function ResultView({
             <button role="tab" aria-selected={tab === 'analysis'} className={`pill ${tab === 'analysis' ? 'active' : ''}`} onClick={() => setTab('analysis')}>プレーアナライズ</button>
           </div>
           <div className="inline-row">
+            {playedAt && (
+              <>
+                <button className="btn btn-sm" disabled={!onPrevious} onClick={onPrevious ?? undefined}>← 前のプレイ</button>
+                <button className="btn btn-sm" disabled={!onNext} onClick={onNext ?? undefined}>次のプレイ →</button>
+              </>
+            )}
             {onReplay && <button className="btn btn-sm" onClick={onReplay}>リプレイを見る</button>}
             <button className="btn btn-sm" onClick={saveImage}>画像で保存</button>
           </div>

@@ -1,27 +1,35 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { loadRunBundle } from '../engine/runStore';
 import type { RunBundle, RunRecord } from '../engine/runTypes';
 import type { PlayResultPayload, PlaySide } from '../engine/types';
-import { findBestRun, loadBestRun, resultOfRun } from '../playResult';
+import { loadBestRun, resultOfRun } from '../playResult';
 import { ResultView } from './ResultView';
+import type { ResultTab } from './ResultView';
 
 interface SavedRunResultProps {
   record: RunRecord;
   runs: readonly RunRecord[];
   side: PlaySide;
   onReplay: (bundle: RunBundle) => void;
+  /** 前後のプレイへ移る */
+  onSelect: (record: RunRecord) => void;
+  startTab: ResultTab;
+  onTab: (tab: ResultTab) => void;
   onClose: () => void;
 }
 
 /** 保存してある記録のリザルト。スコアグラフでは、そのプレイより前の自己ベストと比べる */
-export function SavedRunResult({ record, runs, side, onReplay, onClose }: SavedRunResultProps) {
+export function SavedRunResult({ record, runs, side, onReplay, onSelect, startTab, onTab, onClose }: SavedRunResultProps) {
+  const order = useMemo(() => runs.toSorted((a, b) => a.startedAt.localeCompare(b.startedAt)), [runs]);
+  const index = order.findIndex((r) => r.id === record.id);
+  const go = (to: RunRecord | undefined) => (to ? () => onSelect(to) : null);
   const [loaded, setLoaded] = useState<{ bundle: RunBundle; result: PlayResultPayload } | 'error' | null>(null);
   useEffect(() => {
     let alive = true;
     void (async () => {
       try {
         const bundle = await loadRunBundle(record);
-        const best = await loadBestRun(findBestRun(runs, record.chartHash, record.judgeTiming?.id ?? 'normal', record.id));
+        const best = await loadBestRun(runs, record.chartHash, record.judgeTiming?.id ?? 'normal', record.id);
         if (alive) setLoaded(bundle ? { bundle, result: resultOfRun(bundle, best) } : 'error');
       } catch {
         if (alive) setLoaded('error');
@@ -48,6 +56,10 @@ export function SavedRunResult({ record, runs, side, onReplay, onClose }: SavedR
       run={loaded.bundle}
       side={side}
       playedAt={record.startedAt}
+      startTab={startTab}
+      onTab={onTab}
+      onPrevious={go(order[index - 1])}
+      onNext={index < 0 ? null : go(order[index + 1])}
       dailyPlaySec={0}
       dailyPressCount={0}
       continuousPlaySec={0}

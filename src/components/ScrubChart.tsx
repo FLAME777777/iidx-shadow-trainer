@@ -31,13 +31,17 @@ interface ScrubChartProps {
   /** スクリーンリーダー向けの、今の位置の値 */
   valueText: string;
   marks?: readonly { x: number; label: string }[];
+  /** 最初の線の下を塗る。from より上と下で色を分ける */
+  area?: { from: number; below: string; above: string };
+  /** なぞっている位置に出す値 */
+  bubble?: string;
 }
 
 const TOP = 4;
 const BOTTOM = 96;
 
 /** タップ・スワイプ・左右キーでなぞり、その時点の値を読める折れ線グラフ */
-export function ScrubChart({ lines, guides = [], xMax, yMax, at, onScrub, step, readout, label, valueText, marks = [] }: ScrubChartProps) {
+export function ScrubChart({ lines, guides = [], xMax, yMax, at, onScrub, step, readout, label, valueText, marks = [], area, bubble }: ScrubChartProps) {
   const id = useId();
   const px = (x: number): number => Math.min(100, Math.max(0, (x / Math.max(1, xMax)) * 100));
   const py = (y: number): number => BOTTOM - (Math.min(yMax, Math.max(0, y)) / Math.max(1e-9, yMax)) * (BOTTOM - TOP);
@@ -73,6 +77,18 @@ export function ScrubChart({ lines, guides = [], xMax, yMax, at, onScrub, step, 
         onKeyDown={onKeyDown}
       >
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          {area && lines[0].points.length > 0 && ([['below', area.from, 0], ['above', yMax, area.from]] as const).map(([part, top, bottom]) => (
+            <g key={part}>
+              <clipPath id={`${id}-${part}`}>
+                <rect x="0" width="100" y={py(top)} height={Math.max(0, py(bottom) - py(top))} />
+              </clipPath>
+              <polygon
+                fill={area[part]}
+                clipPath={`url(#${id}-${part})`}
+                points={[`${px(lines[0].points[0].x)},${py(0)}`, ...lines[0].points.map((p) => `${px(p.x).toFixed(2)},${py(p.y).toFixed(2)}`), `${px(lines[0].points[lines[0].points.length - 1].x)},${py(0)}`].join(' ')}
+              />
+            </g>
+          ))}
           {guides.map((g) => (
             <line key={g.label} x1="0" x2="100" y1={py(g.y)} y2={py(g.y)} className="scrub-guide" />
           ))}
@@ -96,6 +112,7 @@ export function ScrubChart({ lines, guides = [], xMax, yMax, at, onScrub, step, 
         {guides.map((g) => (
           <span key={g.label} className="scrub-guide-label" style={{ top: `${py(g.y)}%` }}>{g.label}</span>
         ))}
+        {bubble && at !== null && <span className={`scrub-bubble ${px(at) > 80 ? 'left' : ''}`} style={{ left: `${px(at)}%` }}>{bubble}</span>}
         {marks.map((m) => (
           <span key={m.label} className="scrub-mark-label" style={{ left: `${px(m.x)}%` }}>{m.label}</span>
         ))}
