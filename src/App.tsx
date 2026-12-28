@@ -58,6 +58,7 @@ import { PROGRESS_MS } from './engine/arena/protocol';
 import { computeChartHash } from './engine/chartHash';
 import { useArena } from './useArena';
 import { FrameLog } from './engine/frameLog';
+import { loadFrameReports, saveFrameReport } from './engine/frameReports';
 import { FrameReportNote } from './components/FrameReportNote';
 import { buildPlayChart } from './engine/playChart';
 import { densestSection } from './engine/arrange';
@@ -343,7 +344,7 @@ export default function App() {
 
   /** 直前のプレイのコマの乱れ */
   const [frameLog] = useState(() => new FrameLog());
-  const [frameReport, setFrameReport] = useState<ReturnType<FrameLog['report']>>(null);
+  const [frameReports, setFrameReports] = useState(loadFrameReports);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const controlSectionRef = useRef<HTMLElement | null>(null);
   const audioRef = useRef<HandclapEngine | null>(null);
@@ -1115,7 +1116,11 @@ export default function App() {
   // 再生が止まるたびに、その回のコマの乱れをまとめる
   useEffect(() => {
     if (!isPlaying) return;
-    return () => setFrameReport(frameLog.report());
+    const played = chartRef.current;
+    return () => {
+      const report = frameLog.report();
+      if (report) setFrameReports(saveFrameReport(report, played));
+    };
   }, [isPlaying, frameLog]);
 
   const handleCaptureComplete = (target: Exclude<CaptureTarget, null>, index: number) => {
@@ -4277,7 +4282,7 @@ export default function App() {
           <span className="panel-sub" style={{ marginLeft: 8 }}>
             約<Live store={diagnosticsStore} pick={(d) => d.estimatedHz}>{(hz) => hz}</Live>Hz / 判定補正{' '}
             {settings.judgeOffsetMs >= 0 ? `+${settings.judgeOffsetMs}` : settings.judgeOffsetMs}ms
-            {frameReport && !isPlaying && <FrameReportNote report={frameReport} chart={chart} />}
+            {frameReports.length > 0 && !isPlaying && <FrameReportNote reports={frameReports} />}
           </span>
         </div>
         <div className="shortcut-chips">
