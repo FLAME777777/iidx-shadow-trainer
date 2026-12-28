@@ -1883,3 +1883,67 @@
   gap: 6px;
   margin-top: 10px;
 }
+
+.bms-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.bms-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.bms-list {
+  flex: 1 1 340px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.bms-row {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-bottom: 1px solid #1e293b;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bms-row:hover,
+.bms-row.active {
+  background: #1e293b;
+}
+
+.bms-level {
+  flex: none;
+  min-width: 46px;
+  color: #fbbf24;
+  font-weight: 700;
+}
+
+.bms-detail {
+  display: flex;
+  flex: 0 1 340px;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bms-radar {
+  width: 100%;
+  max-width: 340px;
+}
+
+.radar-value.over {
+  fill: #fbbf24;
+}

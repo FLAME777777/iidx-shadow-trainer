@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { RADAR_AXES, TRAIT_LABELS, TRAIT_TAGS, analyzeChart, traitLabel } from '../../src/engine/chartTraits.ts';
-import { decodeBms, parseBms } from './bmsParser.ts';
+import { decodeBms, parseBms } from '../../src/engine/bms/parseBms.ts';
 
 const [root, output] = process.argv.slice(2);
 if (!root) throw new Error('譜面フォルダを指定してください');
