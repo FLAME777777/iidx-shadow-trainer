@@ -144,7 +144,7 @@ export const TRAINING_PRESETS: TrainingPreset[] = [
     id: 'sran-tateren',
     name: 'S乱・縦連対策',
     description: '縦連ガード付きS乱配置＋CN混入トレーニング',
-    bpm: [130, 142],
+    bpm: [122, 141],
     patch: { mode: 'sran', scratchRate: 0.1, cnEnabled: true, cnRate: 0.06 },
   },
   {
@@ -757,10 +757,16 @@ function resolveSoflanMeasureBpm(
   return Math.floor(localMeasureIndex / half) % 2 === 0 ? minB : maxB;
 }
 
-/** 縦連の系統で、直前の鍵盤を続ける割合。4小節のうち後ろの2小節に固め、前の2小節は軽く混ぜる */
-const SRAN_REPEAT_CHANCE = { zone: 0.5, other: 0.1 };
-/** 同じ鍵盤が16分で続く最大の回数。実譜面の縦連はほとんどが2〜3連 */
-const SRAN_MAX_RUN = 4;
+/** 縦連を固める小節（16小節のうち）。山とは重ねない。厚い同時押しの中では、縦連ではなくガチ押しになるため */
+const SRAN_ZONE = [1, 2, 3, 8, 9, 10];
+/** その小節の、1打の平均鍵数の上限 */
+const SRAN_ZONE_KEYS = 1.4;
+/** その小節で、縦連を始める割合 */
+const SRAN_START_CHANCE: LevelSpan = [0.29, 0.42];
+/** n 回続いた鍵盤をもう1回続ける割合（n = 2 から）。3連になりやすく、4連は少なめにする */
+const SRAN_KEEP_CHANCE = [0.5, 0.25];
+/** 長い縦連を選んだときの割合。最大8回 */
+const SRAN_LONG_KEEP_CHANCE = [0.75, 0.75, 0.75, 0.7, 0.6, 0.5];
 
 /** 連皿の譜面で、鍵盤の側に付ける起伏の強さ */
 const RENSARA_KEY_WAVE = 0.8;
@@ -1023,6 +1029,10 @@ function generateChunkMeasures(
     amount * (CHORD_ACCENT[s % 4] + (rng() - 0.5) * CHORD_SPREAD);
   /** 縦連の系統で、鍵盤ごとに今続いている回数 */
   const jackRun = new Array<number>(8).fill(0);
+  const keepChance = (run: number): number =>
+    run <= 1
+      ? atLevel(SRAN_START_CHANCE, config.level)
+      : (config.jackRun === 'long' ? SRAN_LONG_KEEP_CHANCE : SRAN_KEEP_CHANCE)[run - 2] ?? 0;
   const endurance = isEndurance(config);
   const wave = endurance ? ENDURANCE_WAVE : CONTRAST_WAVE;
   /** 混合では、ズレの小節も乱打の小節と同じ密度にそろえる */
@@ -1075,7 +1085,7 @@ function generateChunkMeasures(
 
       let div = 16;
       // 縦連の山は、刻みを細かくすると縦連でなくなるので、16分のまま1打の鍵数で濃くする
-      if (mode !== 'soflan' && !(mode === 'sran' && contrast > 0)) {
+      if (mode === 'randa') {
         if (notesPer16th > randaMaxSimul * 0.92) {
           div = 32; // 超高密度 or 低BPM高Lv -> 32分乱打へ昇格
         } else if (notesPer16th > randaMaxSimul * 0.66) {
@@ -1086,6 +1096,8 @@ function generateChunkMeasures(
       const stepBeats = 4 / div;
       const stepSec = (stepBeats * 60) / bpm;
       const stepMs = stepSec * 1000;
+      // 混合では縦連の番が半分以下しか回ってこないので、その小節はすべて縦連にする
+      const inJackZone = config.mode === 'mix' || SRAN_ZONE.includes(measureIdx % 16);
 
       // 高いレベルでは「微縦連」や「直前隣接シフト」を混ぜて乱打の技術難度を上げる
       const microJackChance =
@@ -1108,7 +1120,11 @@ function generateChunkMeasures(
           mode === 'sran'
             ? 0
             : chordShape(Math.floor(s / (div / 16)), mode === 'randa' ? Math.max(contrast, chordAmount) : chordAmount);
-        const expected = Math.max(0, effectiveDensity * stepSec + randaOwed + shape);
+        const target = effectiveDensity * stepSec;
+        const expected = Math.max(
+          0,
+          (mode === 'sran' && inJackZone ? Math.min(SRAN_ZONE_KEYS, target) : target) + randaOwed + shape
+        );
         const base = Math.floor(expected);
         // 1打の同時押しは randaMaxSimul 以下。6〜7個の全押しにしない
         const rawCount = Math.min(randaMaxSimul, base + (rng() < expected - base ? 1 : 0));
@@ -1116,13 +1132,14 @@ function generateChunkMeasures(
 
         const chosen = new Set<number>();
         const allowJackThisStep = mode !== 'sran' && rng() < microJackChance;
-        const repeatChance = measureIdx % 4 >= 2 ? SRAN_REPEAT_CHANCE.zone : SRAN_REPEAT_CHANCE.other;
 
         let candidates: number[];
-        if (mode === 'sran' && config.jackMode !== 'strict' && rng() < repeatChance) {
+        if (mode === 'sran' && config.jackMode !== 'strict' && inJackZone) {
           // 直前と同じ鍵盤を続けて、縦連を作る
           candidates = [
-            ...orderKeys(keys.filter((k) => prevLanes.has(k) && jackRun[k] < SRAN_MAX_RUN)),
+            ...orderKeys(
+              keys.filter((k) => prevLanes.has(k) && rng() < keepChance(jackRun[k]))
+            ),
             ...orderKeys(keys.filter((k) => !prevLanes.has(k))),
           ];
         } else if (allowJackThisStep) {

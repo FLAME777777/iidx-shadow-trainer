@@ -2203,6 +2203,28 @@ export default function App() {
                   <LongNotePicker config={genConfig} notes={chart.notes} onChange={setGenConfig} />
                 )}
 
+                {[genConfig.mode, ...(genConfig.mode === 'mix' ? genConfig.mixModes : [])].includes('sran') && (
+                  <div className="sub-options">
+                    <span className="inline-row" style={{ gap: 6 }}>
+                      <span className="panel-sub">縦連の長さ:</span>
+                      {([undefined, 'long'] as const).map((jackRun) => (
+                        <button
+                          key={jackRun ?? 'normal'}
+                          className={`pill ${genConfig.jackRun === jackRun ? 'active' : ''}`}
+                          style={{ padding: '4px 10px', fontSize: 12 }}
+                          onClick={() => {
+                            const next = { ...genConfig, jackRun };
+                            if (!jackRun) delete next.jackRun;
+                            setGenConfig(next);
+                          }}
+                        >
+                          {jackRun ? '長い縦連も出す（8連まで）' : '4連まで'}
+                        </button>
+                      ))}
+                    </span>
+                  </div>
+                )}
+
                 <div className="info-hint" style={{ marginBottom: 6, color: '#cbd5e1' }}>
                   選択中: <strong>{currentLevelMeta.shortLabel}（{currentBand} 前後の実譜面を参考にした独自の強度）</strong>
                 </div>

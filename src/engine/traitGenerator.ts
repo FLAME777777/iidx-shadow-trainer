@@ -223,6 +223,15 @@ function* singleCandidates(
   const scaled = { ...applyLevelScaling(base, level, recipe.presetId), ...recipe.patch };
   const variants =
     target === 'stairs' && wantSlope ? slopeVariants(scaled) : (recipe.variants ?? [{}]);
+  // 反復ドリルは密度も繰り返しも桁違いに濃いので、ふつうの生成で少し密度を変えても出ないときだけ使う
+  const isDrill = (variant: Partial<GeneratorConfig>) => variant.mode === 'drill';
+  const mild = variants.filter((v) => !isDrill(v));
+  const drills = variants.filter(isDrill);
+  if (drills.length > 0) {
+    for (const factor of DENSITY_FACTORS.slice(0, 3)) {
+      for (const variant of mild) yield withDensity({ ...scaled, ...variant }, factor);
+    }
+  }
   for (const factor of DENSITY_FACTORS) {
     for (const variant of variants) {
       yield withDensity({ ...scaled, ...variant }, factor);
