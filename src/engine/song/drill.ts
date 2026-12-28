@@ -210,6 +210,8 @@ function synthesize(p: Target, seed: number): { notes: Omit<ChartNote, 'id' | 't
         const step = Math.log2(m) - Math.log2(before);
         return step === direction ? 200 : step === direction * 2 ? 20 : 0.05;
       }
+      // 同時押しのまま1鍵ずつずれていく、二重階段
+      if (phrase === 'stairs' && popcount(m) > 1 && m === (direction > 0 ? before << 1 : before >> 1) && popcount(m) === popcount(before)) return 100;
       let w = 35 * repeatGoal * Math.min(1, same) + 8 * alternateGoal * Math.min(1, skip);
       w -= same > 1 && !(units.gachi ?? 0) ? 0.8 * (same - 1) : 0;
       w += 1.5 * leftGoal * (popcount(m & LEFT) - popcount(m & RIGHT));
