@@ -1,5 +1,6 @@
 import { listTables } from '../bms/tableStore';
 import { loadAnalyses, loadCharts, loadPlays } from '../bms/playStore';
+import { loadRivals } from '../versus/rivalStore';
 import { buildProfile } from './candidates';
 import type { Profile } from './candidates';
 import { QUERIES } from './queries';
@@ -19,8 +20,8 @@ const scope = self as unknown as { postMessage(m: AbilityReply): void; onmessage
 let cached: { revision: string; profile: Promise<Profile> } | null = null;
 
 async function load(now: number): Promise<Profile> {
-  const [plays, charts, analyses, tables] = await Promise.all([loadPlays(), loadCharts(), loadAnalyses(), listTables()]);
-  return buildProfile({ plays, charts, analyses, tables, now });
+  const [plays, charts, analyses, tables, rivals] = await Promise.all([loadPlays(), loadCharts(), loadAnalyses(), listTables(), loadRivals()]);
+  return buildProfile({ plays, charts, analyses, tables, rivals, now });
 }
 
 scope.onmessage = async ({ data: { id, revision, now, query, options } }) => {

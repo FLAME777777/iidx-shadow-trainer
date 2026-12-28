@@ -2165,3 +2165,7 @@
   list-style: none;
   font-size: 14px;
 }
+
+.versus-score strong {
+  font-size: 18px;
+}
