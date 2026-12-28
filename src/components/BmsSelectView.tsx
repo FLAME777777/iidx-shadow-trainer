@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { addBmsFiles, bmsScan, bmsSongs } from '../bmsSongs';
 import { bmsToChart, readBmsChart } from '../engine/bms/bmsChart';
 import { analyzeBmsSong, isBmsFileName } from '../engine/bms/bmsFile';
@@ -7,15 +7,37 @@ import type { DifficultyTable, TableEntry } from '../engine/bms/difficultyTable'
 import { BMS_OPTION_LABELS } from '../engine/bms/bmsPlay';
 import type { ChartHistory } from '../engine/bms/bmsPlay';
 import { requestLibrary } from '../engine/bms/library';
+import { FOLDERS, NO_RECORD, SORTS, distribution, inFolder, recordOfHistory, recordsOfRuns, sortItems } from '../engine/bms/selectList';
+import type { FolderId, SortId } from '../engine/bms/selectList';
+import { storageKey } from '../engine/identity';
 import type { RunRecord } from '../engine/runTypes';
 import type { ChartData } from '../engine/types';
 import { useBmsLibrary } from '../useBmsLibrary';
 import { BmsPlayImport } from './BmsPlayImport';
 import { BmsRadar } from './BmsRadar';
 import { BmsTablePanel, useBmsTables } from './BmsTablePanel';
+import { LAMP_COLORS, LampBar } from './LampBar';
 import { TraitTagList } from './ChartTraits';
 
 const MAX_ROWS = 300;
+const FOLDER_GROUPS = [...new Set(FOLDERS.map((f) => f.group))];
+const FAVORITES_KEY = storageKey('bms-favorites');
+
+function loadFavorites(): ReadonlySet<string> {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? '[]');
+    return new Set(Array.isArray(raw) ? raw.filter((v) => typeof v === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+function saveFavorites(keys: ReadonlySet<string>): void {
+  try {
+    localStorage.setItem(FAVORITES_KEY, JSON.stringify([...keys]));
+  } catch {
+    // 保存できなくても、開いている間は使える
+  }
+}
 
 interface Row {
   key: string;
@@ -164,23 +186,51 @@ export function BmsSelectView({ onPlay, runs, onOpenRun }: BmsSelectViewProps) {
   const [source, setSource] = useState('');
   const [level, setLevel] = useState('');
   const [ownedOnly, setOwnedOnly] = useState(false);
+  const [folder, setFolder] = useState<FolderId>('all');
+  const [sort, setSort] = useState<SortId>('default');
+  const [share, setShare] = useState<'lamp' | 'dj'>('lamp');
+  const [from, setFrom] = useState<'import' | 'app'>('import');
+  const [favorites, setFavorites] = useState(loadFavorites);
   const bmsTables = useBmsTables();
   const library = useBmsLibrary();
   const historyOf = (md5: string, sha256: string) =>
     library?.histories.get(library.keyOf({ md5: md5 || null, sha256: sha256 || null }));
   const table = bmsTables.tables.find((t) => t.source === source);
 
-  const rows = useMemo(() => {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const appRecords = useMemo(() => recordsOfRuns(runs), [runs]);
+  const toggleFavorite = (key: string) => {
+    const next = new Set(favorites);
+    if (!next.delete(key)) next.add(key);
+    setFavorites(next);
+    saveFavorites(next);
+  };
+
+  /** 検索と難易度で絞った一覧。フォルダの中身と内訳は、ここから作る */
+  const listed = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     const all: Row[] = table
       ? tableRows(table, level, owned)
       : songs
           .map((song) => ({ key: song.md5, level: song.level, title: song.title, artist: song.artist, song }))
           .sort((a, b) => a.title.localeCompare(b.title, 'ja'));
-    return all.filter(
-      (r) => (!ownedOnly || r.song) && words.every((w) => `${r.title} ${r.artist}`.toLowerCase().includes(w))
-    );
-  }, [songs, owned, query, table, level, ownedOnly]);
+    return all
+      .filter((r) => (!ownedOnly || r.song) && words.every((w) => `${r.title} ${r.artist}`.toLowerCase().includes(w)))
+      .map((r) => {
+        const md5 = r.song?.md5 ?? r.entry?.md5 ?? '';
+        const sha256 = r.entry?.sha256 ?? '';
+        const history = from === 'import' ? library?.histories.get(library.keyOf({ md5: md5 || null, sha256: sha256 || null })) : undefined;
+        const record = (history ? recordOfHistory(history) : from === 'app' ? appRecords.get(md5) : undefined) ?? NO_RECORD;
+        return { ...r, md5, record, favorite: favorites.has(md5 || sha256), radar: library?.analyses.get(md5)?.radar ?? null };
+      });
+  }, [songs, owned, query, table, level, ownedOnly, library, appRecords, from, favorites]);
+  const rows = useMemo(() => sortItems(inFolder(listed, folder, Date.now()), sort), [listed, folder, sort]);
+  const playable = rows.filter((r) => r.song);
+  const pickRandom = () => {
+    const next = playable[Math.floor(Math.random() * playable.length)];
+    setSelectedKey(next.key);
+    listRef.current?.querySelector(`[data-key="${next.key}"]`)?.scrollIntoView({ block: 'center' });
+  };
   const selected = rows.find((r) => r.key === selectedKey);
 
   return (
@@ -247,23 +297,57 @@ export function BmsSelectView({ onPlay, runs, onOpenRun }: BmsSelectViewProps) {
           ))}
         </div>
       )}
+      <div className="bms-tools">
+        <label className="panel-sub">
+          フォルダ{' '}
+          <select className="select-input" value={folder} onChange={(e) => setFolder(e.target.value)}>
+            {FOLDER_GROUPS.map((group) => {
+              const options = FOLDERS.filter((f) => f.group === group).map((f) => <option key={f.id} value={f.id}>{f.label}</option>);
+              return group === '' ? options : <optgroup key={group} label={group}>{options}</optgroup>;
+            })}
+          </select>
+        </label>
+        <label className="panel-sub">
+          並び{' '}
+          <select className="select-input" value={sort} onChange={(e) => setSort(e.target.value as SortId)}>
+            {Object.entries(SORTS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>
+        <label className="panel-sub">
+          成績{' '}
+          <select className="select-input" value={from} onChange={(e) => setFrom(e.target.value as 'import' | 'app')}>
+            <option value="import">BMSプレイヤーから取り込んだもの</option>
+            <option value="app">このアプリで遊んだもの</option>
+          </select>
+        </label>
+        <button className="btn btn-sm" disabled={playable.length === 0} title="今の一覧の、手元にある譜面から1つ選びます" onClick={pickRandom}>ランダムに選ぶ（{playable.length}）</button>
+        <button className="btn btn-sm" onClick={() => setShare(share === 'lamp' ? 'dj' : 'lamp')}>内訳: {share === 'lamp' ? 'ランプ' : 'スコアランク'}</button>
+      </div>
+      <LampBar shares={distribution(listed, share)} active={folder} onPick={setFolder} />
       <div className="bms-body">
-        <div className="bms-list">
+        <div className="bms-list" ref={listRef}>
           {rows.slice(0, MAX_ROWS).map((s) => (
             <button
               key={s.key}
+              data-key={s.key}
+              style={{ borderLeftColor: LAMP_COLORS[s.record.lamp] }}
+              title={s.record.lamp}
               className={`bms-row ${selected?.key === s.key ? 'active' : ''} ${s.song ? '' : 'missing'}`}
               aria-pressed={selected?.key === s.key}
               onClick={() => setSelectedKey(s.key)}
             >
               <span className="bms-level">{s.level || '-'}</span>
-              <span>{s.title}</span>
+              <span>{s.favorite && '★ '}{s.title}</span>
               <span className="panel-sub">{s.artist}</span>
             </button>
           ))}
           {!table && songs.length === 0 && <p className="panel-sub">フォルダを選ぶと、中の譜面がここに並びます。ファイルは端末の外に送りません。</p>}
+          {listed.length > 0 && rows.length === 0 && <p className="panel-sub">このフォルダに入る譜面はありません。</p>}
           {rows.length > MAX_ROWS && <p className="panel-sub">ほか {rows.length - MAX_ROWS} 譜面。絞り込むと表示されます。</p>}
         </div>
+        {selected && (
+          <button className="btn btn-sm" aria-pressed={selected.favorite} onClick={() => toggleFavorite(selected.md5 || selected.entry!.sha256)}>{selected.favorite ? '★ お気に入りから外す' : '☆ お気に入りに入れる'}</button>
+        )}
         {selected?.song ? (
           <BmsDetailPanel key={selected.song.md5} song={selected.song} history={historyOf(selected.song.md5, '')} runs={runs.filter((r) => r.source?.md5 === selected.song!.md5)} onPlay={onPlay} onOpenRun={onOpenRun} />
         ) : (

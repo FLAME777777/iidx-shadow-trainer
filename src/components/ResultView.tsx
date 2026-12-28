@@ -1,12 +1,15 @@
 import { useState } from 'react';
 import { APP_NAME } from '../engine/identity';
 import { saveResultImage } from '../engine/resultImage';
+import type { RunBundle } from '../engine/runTypes';
 import type { PlayResultPayload, PlaySide } from '../engine/types';
 import { PlayAnalysisView } from './PlayAnalysisView';
 import { ScoreGraph } from './ScoreGraph';
 
 interface ResultViewProps {
   result: PlayResultPayload;
+  /** このプレイの打鍵。残っていなければ null */
+  run: RunBundle | null;
   dailyPlaySec: number;
   dailyPressCount: number;
   continuousPlaySec: number;
@@ -46,6 +49,7 @@ function lampClass(lamp: PlayResultPayload['summary']['clearLamp']): string {
 
 export function ResultView({
   result,
+  run,
   dailyPlaySec,
   dailyPressCount,
   continuousPlaySec,
@@ -162,7 +166,7 @@ export function ResultView({
           </div>
         )}
 
-        {tab === 'analysis' ? <PlayAnalysisView result={result} side={side} /> : <>
+        {tab === 'analysis' ? <PlayAnalysisView result={result} run={run} side={side} /> : <>
         {/* 上段：スコア・判定内訳 ＋ 仮想ゲージ推移グラフ */}
         <div className="result-top-grid">
           <div className="result-card">

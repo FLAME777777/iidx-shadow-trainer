@@ -16,7 +16,9 @@ import { NoteColorPanel } from './components/NoteColorPanel';
 import { NoteDesignPanel } from './components/NoteDesignPanel';
 import { RensaraGapField } from './components/RensaraGapField';
 import { RensaraStylePicker } from './components/RensaraStylePicker';
+import { BestLane } from './components/BestLane';
 import { OpponentLane } from './components/OpponentLane';
+import { RandomTrainer } from './components/RandomTrainer';
 import { ReplayView } from './components/ReplayView';
 import { ResultView } from './components/ResultView';
 import { SavedRunResult } from './components/SavedRunResult';
@@ -98,7 +100,7 @@ import {
 } from './engine/renderer';
 import type { RunBundle, RunOutcome, RunRecord } from './engine/runTypes';
 import type { BestRun } from './engine/playAnalysis';
-import { buildPlayResult, findBestRun, loadBestRun } from './playResult';
+import { buildPlayResult, findBestOfSong, findBestRun, loadBestRun } from './playResult';
 import {
   DEFAULT_GENERATOR_CONFIG,
   encodeShareCode,
@@ -1075,6 +1077,12 @@ export default function App() {
       alive = false;
     };
   }, [chart, completeRuns, playedBms, settings.judgeTiming]);
+
+  // 配置が違っても、同じ曲の中でいちばん良いプレイを並べる
+  const bestOfSong = useMemo(
+    () => (settings.bestLaneEnabled ? findBestOfSong(baseChart.source ? playedBms : completeRuns, baseChart) : null),
+    [settings.bestLaneEnabled, baseChart, playedBms, completeRuns]
+  );
 
   /** 配置を引き直したあと、新しい譜面ができたらすぐに始める */
   const quickStartRef = useRef(false);
@@ -2232,6 +2240,7 @@ export default function App() {
               )}
             </div>
           )}
+          {settings.bestLaneEnabled && startAt === null && <BestLane record={bestOfSong} settings={settings} nowMs={() => audioRef.current?.getCurrentTimeMs() ?? 0} />}
           <OpponentLane arena={arena} settings={settings} nowMs={() => audioRef.current?.getCurrentTimeMs() ?? 0} />
           <section className="control-section" ref={controlSectionRef}>
             <div className="panel" style={{ padding: '10px 14px' }}>
@@ -2371,6 +2380,9 @@ export default function App() {
                     </button>
                   ))}
                 </div>
+                {settings.placement === 'random' && arena.state.room?.phase !== 'playing' && (
+                  <RandomTrainer config={chart.config} seed={settings.placementSeed} onSeed={(seed) => setSettings((s) => ({ ...s, placementSeed: seed }))} />
+                )}
                 <div className="inline-row">
                   <button className="btn btn-sm" onClick={() => handleLeaveToHome('bms')}>選曲に戻る</button>
                   <button className="btn btn-sm" onClick={() => setBmsChart(null)}>生成した譜面に戻る</button>
@@ -2553,6 +2565,7 @@ export default function App() {
                       </button>
                     ))}
                   </div>
+                  {settings.placement === 'random' && <RandomTrainer config={chart.config} seed={settings.placementSeed} onSeed={(seed) => setSettings((s) => ({ ...s, placementSeed: seed }))} />}
                   <div className="inline-row">
                     <span className="panel-sub">速度倍率:</span>
                     {RATE_PRESETS.map((r) => (
@@ -3338,6 +3351,14 @@ export default function App() {
                             onChange={(e) => setSettings((s) => ({ ...s, scoreGraphEnabled: e.target.checked }))}
                           />
                           スコアグラフ
+                        </label>
+                        <label className="toggle-chip">
+                          <input
+                            type="checkbox"
+                            checked={settings.bestLaneEnabled}
+                            onChange={(e) => setSettings((s) => ({ ...s, bestLaneEnabled: e.target.checked }))}
+                          />
+                          自己ベストのレーンを並べる
                         </label>
                         <label className="toggle-chip">
                           目標
@@ -4339,6 +4360,7 @@ export default function App() {
           side={settings.side}
           onRetrySame={retrySame}
           onRetryShuffled={RANDOM_PLACEMENTS.includes(settings.placement) ? retryShuffled : null}
+          run={resultRun}
           onReplay={resultRun && (() => setReplayBundle(resultRun))}
           onNextNewSeed={() => {
             setPlayResult(null);

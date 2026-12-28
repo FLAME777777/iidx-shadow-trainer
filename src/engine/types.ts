@@ -395,6 +395,8 @@ export interface PlaySettings {
   fullComboEffect: boolean;
   /** プレイ中に、レーンの横へ縦のスコアグラフを出す */
   scoreGraphEnabled: boolean;
+  /** 自己ベストのプレイを、横のレーンで同時に流す */
+  bestLaneEnabled: boolean;
   scoreTarget: ScoreTarget;
   showFastSlow: boolean;
   showEarlyLateMs: boolean;
