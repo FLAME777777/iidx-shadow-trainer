@@ -51,7 +51,8 @@ import type { PlacementProcessor } from './engine/generator';
 import { createArranger, densestSection } from './engine/arrange';
 import { APP_NAME, SHARE_PREFIX, storageKey } from './engine/identity';
 import { laneDensityScale } from './engine/keyLanes';
-import { DIFFICULTY_LEVELS, getLevelMeta, levelBandLabel } from './engine/levels';
+import { isBmsCn } from './engine/cnBms';
+import { DIFFICULTY_LEVELS, configBandLabel, configLevelLabel, getLevelMeta } from './engine/levels';
 import { JUDGE_TIMINGS, JUDGE_TIMING_LABELS } from './engine/judge';
 import { DENSITY_RANGE, GENERATOR_VERSION } from './engine/limits';
 import { measureScratchKeys, scratchKeyGroup } from './engine/scratchKeys';
@@ -780,15 +781,14 @@ export default function App() {
       snap,
       completed
     );
-    const meta = getLevelMeta(curChart.config.level);
     const plInfo = PLACEMENT_OPTIONS.find((p) => p.id === settingsRef.current.placement);
     const fr = frameMonitorRef.current.getStats();
 
     setPlayResult({
       outcome,
       traitLabel: formatTags(analyzeGenerated(curChart, liveRateRef.current)),
-      levelLabel: meta.shortLabel,
-      tableTag: levelBandLabel(curChart.config.mode, curChart.config.level),
+      levelLabel: configLevelLabel(curChart.config),
+      tableTag: configBandLabel(curChart.config),
       bpm: curChart.config.bpm,
       playbackRate: liveRateRef.current,
       placementLabel: plInfo?.label ?? '正規',
@@ -1504,14 +1504,17 @@ export default function App() {
     }));
   };
 
-  const handleSelectLevel = (level: DifficultyLevel) => {
+  const changeLevel = (pick: (prev: GeneratorConfig) => GeneratorConfig) => {
     const seed = randomSeed();
-    setGenConfig((prev) =>
-      targetTags.length > 0
-        ? configForTraits({ ...prev, seed }, level, targetTags, wantSlope).config
-        : { ...rescaleLevelKeepingEdits(prev, level, selectedPresetId || undefined), seed }
-    );
+    setGenConfig((prev) => {
+      const next = pick(prev);
+      return targetTags.length > 0
+        ? configForTraits({ ...next, seed }, next.level, targetTags, wantSlope).config
+        : { ...rescaleLevelKeepingEdits(next, next.level, selectedPresetId || undefined), seed };
+    });
   };
+  const handleSelectLevel = (level: DifficultyLevel) => changeLevel((prev) => ({ ...prev, level }));
+  const handleSelectCnRange = (cnRange: GeneratorConfig['cnRange']) => changeLevel((prev) => ({ ...prev, cnRange }));
 
   const toggleMixMode = (mode: MixableMode) => {
     setGenConfig((prev) => {
@@ -1642,9 +1645,8 @@ export default function App() {
   };
 
   const handleSaveCurrentChart = () => {
-    const meta = getLevelMeta(genConfig.level);
     const title =
-      saveTitle.trim() || `${meta.shortLabel}(${levelBandLabel(genConfig.mode, genConfig.level)}) ${formatTags(traits)} BPM${genConfig.bpm}`;
+      saveTitle.trim() || `${configLevelLabel(genConfig)}(${configBandLabel(genConfig)}) ${formatTags(traits)} BPM${genConfig.bpm}`;
     const item: SavedChartItem = {
       id: `${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       title: title.slice(0, 60),
@@ -1663,9 +1665,8 @@ export default function App() {
   };
 
   const handleCopyShareCode = async () => {
-    const meta = getLevelMeta(genConfig.level);
     const title =
-      saveTitle.trim() || `${meta.shortLabel}(${levelBandLabel(genConfig.mode, genConfig.level)}) ${formatTags(traits)} BPM${genConfig.bpm}`;
+      saveTitle.trim() || `${configLevelLabel(genConfig)}(${configBandLabel(genConfig)}) ${formatTags(traits)} BPM${genConfig.bpm}`;
     const code = encodeShareCode(genConfig, title, saveComment, {
       placement: settings.placement,
       placementSeed: settings.placementSeed,
@@ -1710,7 +1711,7 @@ export default function App() {
   const effectiveWhite = computeEffectiveWhite(settings);
   const maxMeasureNotes = Math.max(1, ...displayedStats.map((s) => s.total));
   const currentLevelMeta = getLevelMeta(genConfig.level);
-  const currentBand = levelBandLabel(genConfig.mode, genConfig.level);
+  const currentBand = configBandLabel(genConfig);
   const gachiInfo = getGachiIntervalInfo(genConfig.bpm, genConfig.gachiDivision, genConfig.level);
   const isTheaterActive = settings.theaterMode || (settings.theaterAutoOnPlay && isPlaying);
   const activePlacementInfo = PLACEMENT_OPTIONS.find((p) => p.id === settings.placement);
@@ -2226,21 +2227,38 @@ export default function App() {
                 )}
 
                 <div className="info-hint" style={{ marginBottom: 6, color: '#cbd5e1' }}>
-                  選択中: <strong>{currentLevelMeta.shortLabel}（{currentBand} 前後の実譜面を参考にした独自の強度）</strong>
+                  選択中: <strong>{configLevelLabel(genConfig)}（{currentBand} 前後の実譜面を参考にした独自の強度）</strong>
                 </div>
+
+                {genConfig.mode === 'cn' && (
+                  <div className="inline-row" style={{ gap: 6, marginBottom: 6 }} role="group" aria-label="CN のレベルの範囲">
+                    <span className="panel-sub">CN のレベルの範囲:</span>
+                    {([undefined, 'bms'] as const).map((range) => (
+                      <button
+                        key={range ?? 'iidx'}
+                        className={`pill ${genConfig.cnRange === range ? 'active' : ''}`}
+                        aria-pressed={genConfig.cnRange === range}
+                        style={{ padding: '4px 10px', fontSize: 12 }}
+                        onClick={() => handleSelectCnRange(range)}
+                      >
+                        {range ? 'BMS（LN ◆10〜25）' : 'IIDX（☆5〜12）'}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 <div className="level-strip-16">
                   {DIFFICULTY_LEVELS.map((meta) => (
                     <button
                       key={meta.level}
-                      title={`${meta.shortLabel}（参考: ${levelBandLabel(genConfig.mode, meta.level)}）`}
+                      title={`${meta.shortLabel}（参考: ${configBandLabel(genConfig, meta.level)}）`}
                       className={`level-btn-rich tier-${meta.tier} ${
                         genConfig.level === meta.level ? 'active' : ''
                       }`}
                       onClick={() => handleSelectLevel(meta.level)}
                     >
                       <span className="lv-num">{meta.shortLabel}</span>
-                      <span className="lv-tag">{levelBandLabel(genConfig.mode, meta.level)}</span>
+                      <span className="lv-tag">{configBandLabel(genConfig, meta.level)}</span>
                     </button>
                   ))}
                 </div>
@@ -2648,7 +2666,9 @@ export default function App() {
                         ))}
                       </div>
                       <div className="info-hint">
-                        Lv.1〜4 は1本、Lv.5〜13 は2本、Lv.14 以上は3本まで同時に押さえます。
+                        {isBmsCn(genConfig)
+                          ? 'BMS の範囲では、3本を選ぶと Lv.8 までは4本、Lv.9 からは5本まで同時に押さえます。'
+                          : 'Lv.1〜4 は1本、Lv.5〜13 は2本、Lv.14 以上は3本まで同時に押さえます。'}
                       </div>
                     </div>
                   )}

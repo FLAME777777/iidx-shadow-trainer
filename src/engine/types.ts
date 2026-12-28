@@ -264,6 +264,8 @@ export interface GeneratorConfig {
   mss?: 'off';
   /** CN の長さの傾向。おまかせなら持たない */
   cnLength?: CnLength;
+  /** CN だけの譜面で、レベルを BMS の LN 専門譜面の範囲にする。IIDX の範囲なら持たない */
+  cnRange?: 'bms';
   /** 縦連の続き方。無ければ4回まで。long なら8回まで続く縦連も出す */
   jackRun?: 'long';
   /** 皿の量の倍率（0.3〜1）。レーダーの上限に収めるために自動で入る。省略時は 1 */

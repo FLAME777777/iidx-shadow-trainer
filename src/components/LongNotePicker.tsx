@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { isBmsCn } from '../engine/cnBms';
 import { countLongNotes } from '../engine/longNotes';
 import type { ChartNote, GeneratorConfig } from '../engine/types';
 
@@ -39,7 +40,7 @@ export function LongNotePicker({
   };
   return (
     <div className="sub-options">
-      {(['bss', 'mss'] as const).map((key) => (
+      {!isBmsCn(config) && (['bss', 'mss'] as const).map((key) => (
         <span key={key} className="inline-row" style={{ gap: 6, marginRight: 10 }}>
           <span className="panel-sub">{key === 'bss' ? 'BSS（皿の長押し）' : 'MSS（往復）'}:</span>
           <button {...pill(config[key] !== 'off')} onClick={() => set(key, undefined)}>

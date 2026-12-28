@@ -398,6 +398,7 @@ export function sanitizeGeneratorConfig(raw: unknown): GeneratorConfig {
       ? { scratchEase: Math.max(0.3, obj.scratchEase) }
       : {}),
     ...(obj.cnLength === 'long' || obj.cnLength === 'short' ? { cnLength: obj.cnLength } : {}),
+    ...(obj.cnRange === 'bms' ? { cnRange: 'bms' as const } : {}),
     ...(obj.hcn === 'some' || obj.hcn === 'all' ? { hcn: obj.hcn } : {}),
     // longScratch は、BSS と MSS をまとめて切っていたころの項目
     ...(obj.bss === 'off' || obj.longScratch === 'off' ? { bss: 'off' as const } : {}),
