@@ -196,7 +196,8 @@ export function buildCountermeasureLaunch(
   mode: ChartMode,
   avgLevel: number | null,
   fallbackLevel: DifficultyLevel = 4,
-  isWeakness = false
+  isWeakness = false,
+  cnRange?: 'bms'
 ): CountermeasureLaunchSpec {
   const targetLv = Math.max(
     1,
@@ -205,7 +206,7 @@ export function buildCountermeasureLaunch(
   const presetId =
     MODE_DEFAULT_PRESET[mode];
   const scaled = applyLevelScaling(
-    { ...DEFAULT_GENERATOR_CONFIG, measures: 32 },
+    { ...DEFAULT_GENERATOR_CONFIG, measures: 32, ...(cnRange ? { cnRange } : {}) },
     targetLv,
     presetId
   );
@@ -214,7 +215,7 @@ export function buildCountermeasureLaunch(
     mode === 'randa' || mode === 'chord' ? 'random' : 'regular';
 
   return {
-    title: `${getChartModeLabel(mode)} 集中対策（Lv.${targetLv}）`,
+    title: `${getChartModeLabel(mode)} 集中対策（${cnRange ? 'BMS ' : ''}Lv.${targetLv}）`,
     reason: isWeakness
       ? `${getChartModeLabel(mode)} の平均スコア率が全系統平均より低めのため、Lv.${targetLv}・${playbackRate.toFixed(2)}x から重点補強します。`
       : `${getChartModeLabel(mode)} の標準対策譜面（Lv.${targetLv}）を生成します。`,
@@ -304,6 +305,7 @@ export function sanitizeHistoryEntry(item: Record<string, unknown>): PlayHistory
         ? item.weakestLane
         : null,
     ...(isJudgeTiming(item.judgeTiming) ? { judgeTiming: item.judgeTiming } : {}),
+    ...(item.cnRange === 'bms' && item.mode === 'cn' ? { cnRange: 'bms' as const } : {}),
   };
 }
 
@@ -348,27 +350,28 @@ export function clearPlayHistory(): void {
 /**
  * BPIM2風の 12系統別得意・不得意プロフィールを算出する。
  * 全プレイの総合平均スコア率を基準（0.0%）とし、各系統の平均スコア率との差（ポイント）を算出。
+ * CN の BMS 範囲はレベルの物差しが違うので、別の行にし、総合平均にも入れない。
  */
 export function computeAnalyticsProfile(
   history: readonly PlayHistoryEntry[]
 ): AnalyticsProfile {
   const totalPlays = history.length;
+  const comparable = history.filter((e) => e.cnRange !== 'bms');
+  const bms = history.filter((e) => e.cnRange === 'bms');
   const overallAvgScoreRate =
-    totalPlays > 0
-      ? history.reduce((sum, e) => sum + e.scoreRate, 0) / totalPlays
+    comparable.length > 0
+      ? comparable.reduce((sum, e) => sum + e.scoreRate, 0) / comparable.length
       : null;
 
   const grouped = new Map<ChartMode, PlayHistoryEntry[]>();
   for (const mode of ALL_CHART_MODES) {
     grouped.set(mode, []);
   }
-  for (const entry of history) {
+  for (const entry of comparable) {
     grouped.get(entry.mode)?.push(entry);
   }
 
-  let playedModeCount = 0;
-  const rows: ModeAnalyticsRow[] = ALL_CHART_MODES.map((mode) => {
-    const items = grouped.get(mode) ?? [];
+  const summarize = (mode: ChartMode, items: readonly PlayHistoryEntry[]): ModeAnalyticsRow => {
     const playCount = items.length;
     if (playCount === 0) {
       return {
@@ -386,7 +389,6 @@ export function computeAnalyticsProfile(
       };
     }
 
-    playedModeCount++;
     const avgScoreRate = items.reduce((s, x) => s + x.scoreRate, 0) / playCount;
     const bestScoreRate = Math.max(...items.map((x) => x.scoreRate));
     const avgLevel = Number(
@@ -431,7 +433,18 @@ export function computeAnalyticsProfile(
       status,
       confidence,
     };
-  });
+  };
+  const rows = ALL_CHART_MODES.map((mode) => summarize(mode, grouped.get(mode) ?? []));
+  const playedModeCount = rows.filter((r) => r.playCount > 0).length;
+  if (bms.length > 0) {
+    rows.splice(ALL_CHART_MODES.indexOf('cn') + 1, 0, {
+      ...summarize('cn', bms),
+      label: `${getChartModeLabel('cn')}（BMS 範囲）`,
+      cnRange: 'bms',
+      diffFromOverallPct: null,
+      status: 'neutral',
+    });
+  }
 
   const playedRows = rows.filter((r) => r.playCount > 0 && r.diffFromOverallPct !== null);
   const topStrengths = [...playedRows]

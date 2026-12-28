@@ -1,4 +1,5 @@
 import { computeChartHash } from './chartHash';
+import { isBmsCn } from './cnBms';
 import { InputLog } from './inputLog';
 import { JUDGE_TIMINGS, JudgeEngine } from './judge';
 import { GENERATOR_VERSION, JUDGE_VERSION, PLACEMENT_VERSION } from './limits';
@@ -285,6 +286,7 @@ export class PlaySession {
       sdMs: summary.sdMs,
       weakestLane: summary.weakestLane,
       judgeTiming: run.judgeTiming,
+      ...(isBmsCn(chart.config) ? { cnRange: 'bms' as const } : {}),
     };
   }
 

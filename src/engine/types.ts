@@ -504,10 +504,14 @@ export interface PlayHistoryEntry {
   weakestLane: number | null;
   /** 判定幅の設定。選べるようになる前の記録にはなく、normal とみなす */
   judgeTiming?: JudgeTiming;
+  /** レベルが CN の BMS 範囲のもの。IIDX の範囲とは別の物差しなので、まとめて集計しない */
+  cnRange?: 'bms';
 }
 
 export interface ModeAnalyticsRow {
   mode: ChartMode;
+  /** CN の BMS 範囲の行。総合平均には含めず、差も出さない */
+  cnRange?: 'bms';
   label: string;
   playCount: number;
   avgScoreRate: number | null; // 0..1

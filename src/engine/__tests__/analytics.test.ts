@@ -5,6 +5,7 @@ import {
   buildCountermeasureLaunch,
   buildWeaknessMenuLaunch,
   computeAnalyticsProfile,
+  sanitizeHistoryEntry,
 } from '../analytics';
 import { validateChart } from '../chartValidator';
 import { generateChart } from '../generator';
@@ -104,5 +105,30 @@ describe('analytics.ts (BPIM2-Style Mode Profile & One-Click Countermeasures)', 
       const errors = validateChart(chart).filter((i) => i.severity === 'error');
       expect(errors, `mode=${mode}`).toEqual([]);
     }
+  });
+});
+
+describe('CN の BMS 範囲の集計', () => {
+  const entry = (id: string, scoreRate: number, extra: object = {}) =>
+    sanitizeHistoryEntry({ id, playedAt: '2026-12-01T00:00:00.000Z', mode: 'cn', level: 10, scoreRate, ...extra })!;
+
+  it('IIDX の範囲とは別の行にし、総合平均にも混ぜない', () => {
+    const history = [entry('a', 0.9), entry('b', 0.8, { level: 12 }), entry('c', 0.4, { level: 4, cnRange: 'bms' })];
+    const profile = computeAnalyticsProfile(history);
+    const rows = profile.rows.filter((r) => r.mode === 'cn');
+    expect(rows.map((r) => [r.cnRange, r.playCount, r.avgLevel])).toEqual([[undefined, 2, 11], ['bms', 1, 4]]);
+    expect(rows[1].diffFromOverallPct).toBeNull();
+    expect(profile.overallAvgScoreRate).toBeCloseTo(0.85);
+    expect(profile.totalPlays).toBe(3);
+    expect(profile.topWeaknesses).toEqual([]);
+  });
+
+  it('BMS の記録がなければ、行は増えない', () => {
+    expect(computeAnalyticsProfile([entry('a', 0.9)]).rows).toHaveLength(12);
+  });
+
+  it('対策練習は、同じ範囲の譜面を開く', () => {
+    expect(buildCountermeasureLaunch('cn', 4, 4, false, 'bms').config).toMatchObject({ cnRange: 'bms', level: 4 });
+    expect(buildCountermeasureLaunch('cn', 4).config.cnRange).toBeUndefined();
   });
 });

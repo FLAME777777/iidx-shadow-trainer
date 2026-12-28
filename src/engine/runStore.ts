@@ -1,4 +1,5 @@
 import { isReduced } from './arrange';
+import { isBmsCn } from './cnBms';
 import { STORAGE_NAMESPACE } from './identity';
 import { RUN_SCHEMA_VERSION } from './runTypes';
 import type { InputColumns, RunBundle, RunRecord, StoredChart, StoredRun } from './runTypes';
@@ -169,7 +170,10 @@ const isComplete = (r: RunRecord): boolean =>
 
 /** 分析と履歴一覧の対象になる成績（通しプレイと旧履歴のみ） */
 export function toPlayHistory(runs: readonly StoredRun[]): PlayHistoryEntry[] {
-  return runs.filter((r) => r.kind === 'legacy' || isComplete(r)).map((r) => r.entry);
+  return runs.filter((r) => r.kind === 'legacy' || isComplete(r)).map((r) =>
+    // 範囲を成績に書くようになる前の記録も、残っている設定から見分ける
+    r.kind === 'run' && isBmsCn(r.config) ? { ...r.entry, cnRange: 'bms' as const } : r.entry
+  );
 }
 
 /** 打鍵まで残っている通しプレイ。並び順は変えない */

@@ -1361,17 +1361,17 @@ function generateChunkMeasures(
       const maxHolds = bmsCnMaxHolds(config.level, config.cnMaxHolds);
       const stepMs = 15_000 / bpm;
       const guardMs = Math.min(config.sranGuardMs, stepMs * 0.9);
+      let stepIsCn = false;
       for (let s = 0; s < 16; s++) {
         const beat = measureStartBeat + s * 0.25;
         const timeMs = beatToTimeMs(bpmTimeline, beat);
         const held = getActiveCnLanes(timeMs + 1);
-        const stepIsCn = rng() < load.share;
+        if (s % load.runSteps === 0) stepIsCn = rng() < load.share;
         const isUniform = rng() < BMS_CN_UNIFORM;
-        // 押さえている間のふつうのノーツを抑えたぶん、ほかの打鍵を厚くして、全体の量を保つ
-        const ease = held.length > 0 ? 1 : 1 + (1 - load.share) * (1 - load.holdTaps);
-        const thin = held.length > 0 && isUniform && !stepIsCn ? load.holdTaps : 1.15;
+        // CN の番を厚く、ふつうのノーツの番を薄くする。押さえている間はさらに抑える
+        const weight = !isUniform || stepIsCn ? load.cnWeight : held.length > 0 ? load.holdTaps : load.freeTaps;
         const accent = s % 2 === 0 ? 2 - load.offbeat : load.offbeat;
-        const expected = ((density * load.wave * stepMs) / 1000) * accent * ease * thin;
+        const expected = ((density * load.wave * stepMs) / 1000) * accent * weight;
         const count = Math.floor(expected) + (rng() < expected % 1 ? 1 : 0);
         const open = keys.filter((k) => !held.includes(k) && canPlaceLane(k, timeMs, guardMs));
         const chosen = new Set<number>();
