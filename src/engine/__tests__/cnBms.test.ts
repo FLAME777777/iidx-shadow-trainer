@@ -51,6 +51,15 @@ describe('CN の BMS 範囲', () => {
     }
   });
 
+  it('CN の始点のまわりに、ふつうのノーツが来すぎない', () => {
+    const chart = generateChart(configAt(16));
+    const near = 16_500 / chart.config.bpm;
+    const taps = chart.notes.filter((n) => n.type === 0).map((n) => n.timeMs);
+    const cns = chart.notes.filter((n) => n.type === 1);
+    const around = cns.reduce((sum, c) => sum + taps.filter((t) => Math.abs(t - c.timeMs) <= near).length, 0);
+    expect(around / (chart.totalDurationMs / 60_000)).toBeLessThan(800);
+  });
+
   it('同じ設定なら同じ譜面になり、共有コードでも変わらない', () => {
     const config = configAt(9);
     expect(generateChart(config).notes).toEqual(generateChart(config).notes);

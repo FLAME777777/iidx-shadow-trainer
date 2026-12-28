@@ -106,12 +106,12 @@ export function AnalyticsView({
                   : 'bpim-fill-neutral';
 
             return (
-              <div key={row.mode} className="bpim-row">
+              <div key={row.mode + (row.cnRange ?? '')} className="bpim-row">
                 <div className="bpim-name">
                   <strong>{row.label}</strong>
                   <span className="bpim-sub">
                     {row.playCount > 0
-                      ? `${row.playCount}回${row.confidence === 'low' ? '・参考' : ''} / Lv.${row.avgLevel}`
+                      ? `${row.playCount}回${row.confidence === 'low' ? '・参考' : ''} / ${row.cnRange ? 'BMS ' : ''}Lv.${row.avgLevel}`
                       : '未プレイ'}
                   </span>
                 </div>
@@ -124,7 +124,7 @@ export function AnalyticsView({
                   </div>
                   <div className="bpim-zero" />
                   <div className="bpim-half bpim-right">
-                    {row.playCount > 0 && !isLeft && (
+                    {row.playCount > 0 && !isLeft && !row.cnRange && (
                       <div className={`bpim-fill ${barClass}`} style={{ width: `${barPct}%` }} />
                     )}
                   </div>
@@ -159,7 +159,8 @@ export function AnalyticsView({
                           row.mode,
                           row.avgLevel,
                           currentLevel,
-                          row.status === 'weak'
+                          row.status === 'weak',
+                          row.cnRange
                         )
                       )
                     }
@@ -236,7 +237,7 @@ export function AnalyticsView({
                   <tr key={item.id}>
                     <td>{formatShortDate(item.playedAt)}</td>
                     <td style={{ textAlign: 'left' }}>{getChartModeLabel(item.mode)}</td>
-                    <td>Lv.{item.level}</td>
+                    <td>{item.cnRange ? 'BMS ' : ''}Lv.{item.level}</td>
                     <td>
                       {item.bpm}×{item.playbackRate.toFixed(2)}x
                       {item.finalPlaybackRate ? `→${item.finalPlaybackRate.toFixed(2)}x` : ''}
