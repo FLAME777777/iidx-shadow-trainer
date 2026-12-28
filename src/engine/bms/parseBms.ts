@@ -1,7 +1,10 @@
-// 物差しの調整用の最小限の BMS 読み取り（7鍵のみ、音声は扱わない）。
-// アプリの BMS 再生機能ではない。#RANDOM は常に 1 とする。
-import type { SpeedPoint } from '../../src/engine/chartTraits.ts';
-import type { ChartNote } from '../../src/engine/types.ts';
+import type { SpeedPoint } from '../chartTraits';
+import type { ChartNote } from '../types';
+
+/**
+ * BMS の譜面部分だけを読む（7鍵のみ、音声は扱わない）。
+ * 同じファイルなら必ず同じ結果になるように、#RANDOM は常に 1 とする。
+ */
 
 export interface ParsedBms {
   headers: Record<string, string>;

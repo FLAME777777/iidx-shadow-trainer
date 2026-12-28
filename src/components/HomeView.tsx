@@ -18,11 +18,12 @@ import type {
 import type { RunHistory } from '../useRunHistory';
 import { analyzeGenerated } from '../engine/traitGenerator';
 import { AnalyticsView } from './AnalyticsView';
+import { BmsSelectView } from './BmsSelectView';
 import { TraitTagList } from './ChartTraits';
 import { NoteColorPanel } from './NoteColorPanel';
 import { NoteDesignPanel } from './NoteDesignPanel';
 
-export type HomeTab = 'hub' | 'analytics' | 'saved' | 'config';
+export type HomeTab = 'hub' | 'bms' | 'analytics' | 'saved' | 'config';
 
 interface HomeViewProps {
   initialTab: HomeTab;
@@ -122,6 +123,12 @@ export function HomeView({
             ホーム
           </button>
           <button
+            className={`pill ${tab === 'bms' ? 'active' : ''}`}
+            onClick={() => setTab('bms')}
+          >
+            BMS 選曲
+          </button>
+          <button
             className={`pill ${tab === 'analytics' ? 'active' : ''}`}
             onClick={() => setTab('analytics')}
           >
@@ -189,16 +196,18 @@ export function HomeView({
             <div className="hub-cta muted">次期フェーズ（Phase 3）で実装予定</div>
           </div>
 
-          <div className="hub-card upcoming">
-            <div className="hub-badge muted">Phase 4 予定</div>
+          <div className="hub-card" onClick={() => setTab('bms')}>
+            <div className="hub-badge muted">一部対応</div>
             <h2>6. BMSモード</h2>
             <p>
-              ローカルBMS / ZIPのドラッグ＆ドロップ即時再生と、公認オープン譜面カタログ検索を実装予定です。
+              手元の BMS フォルダを読み込み、譜面ごとのノーツレーダー（10軸・上限なし）を表示します。再生は準備中です。
             </p>
-            <div className="hub-cta muted">Windowsアプリ化（Tauri）と合わせて展開</div>
+            <div className="hub-cta">BMS 選曲を開く →</div>
           </div>
         </div>
       )}
+
+      {tab === 'bms' && <BmsSelectView />}
 
       {tab === 'analytics' && (
         <AnalyticsView

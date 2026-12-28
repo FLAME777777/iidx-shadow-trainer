@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeBms, parseBms } from '../../../tools/calibration/bmsParser';
+import { decodeBms, parseBms } from '../bms/parseBms';
 import {
   RADAR_AXES,
   TRAIT_GROUPS,
