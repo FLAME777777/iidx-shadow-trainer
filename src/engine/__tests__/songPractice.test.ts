@@ -76,7 +76,7 @@ describe('難所ドリル', () => {
     expect(made.kept).toBeGreaterThan(0.75);
   });
   it('難しさは3段階の順に並ぶ', () => {
-    const [gentle, same, hard] = STRENGTHS.map((s) => practiceFor(blueprint, s, 3, { data, analysis }).difficulty);
+    const [gentle, same, hard] = STRENGTHS.map((s) => practiceFor(blueprint, s, 3, { data, analysis }).difficulty!);
     expect(gentle).toBeLessThan(same);
     expect(same).toBeLessThan(hard);
   });

@@ -1,7 +1,7 @@
 import type { NoteUnit } from '../chartTraits';
 import type { IidxDifficulty } from '../iidx/scoreCsv';
 import type { Load } from './analyzeSong';
-import type { Blueprint, Profile, Provenance } from './blueprint';
+import type { Blueprint, Figures, Profile, Provenance } from './blueprint';
 import { SONG_ENGINE_VERSION } from './steps';
 
 /**
@@ -17,9 +17,12 @@ export interface SongNote {
   level: number;
   noteCount: number;
   bpm: { min: number; max: number };
+  /** ほかの曲と比べるときの、曲全体の主役。区間ごとの主役は sections に書く */
   mainLoad: Load;
   /** ほかに目立つ要素。主な順 */
   tags: Load[];
+  /** この曲を、毎回配置の変わる練習譜面で練習する意味 */
+  practice?: string;
   sources: NoteSource[];
   sections: SectionNote[];
 }
@@ -29,8 +32,8 @@ export interface NoteSource {
   title: string;
   /** commentary は解説・コメント（主）、data は譜面情報（従） */
   kind: 'commentary' | 'data';
-  /** full は本文を読んだ、excerpt は検索結果の抜粋だけ、unread は読めていない */
-  read: 'full' | 'excerpt' | 'unread';
+  /** full は本文を読んだ、digest は本文を読んだ人から要点を受け取った、excerpt は検索結果の抜粋だけ、unread は読めていない */
+  read: 'full' | 'digest' | 'excerpt' | 'unread';
   checkedOn: string;
 }
 
@@ -63,12 +66,18 @@ export interface SectionNote {
   /** 何が、なぜ難しいか。自分の言葉で書く */
   why: string;
   loads: Load[];
+  /** そのうち主役。1つとは限らない。難しさの段階は、先頭の要素を守る */
+  main: Load[];
   patterns: Partial<Record<Extract<NoteUnit, 'stairs' | 'trill' | 'jack' | 'axis' | 'randa' | 'chord'>, Amount>>;
   /** 速さが動き続けるか */
   trend?: 'up' | 'down';
+  /** リズムの構造。鍵の番号や叩く位置は書かない */
+  figures?: Figures;
   /** 根拠にした出所の番号（sources の並び） */
   evidence: number[];
   numbers: Partial<SectionNumbers>;
+  /** 数値の出どころ。measured は、手元の校正用データから測った候補を、人が承認したもの */
+  numbersFrom?: 'commentary' | 'measured';
 }
 
 /** 解説だけでは決まらず、確かめてもらう項目 */
@@ -87,25 +96,25 @@ export function pendingOf(note: SongNote): Pending[] {
     if (s.loads.includes('delay')) needed.push('microRate');
     const items = needed.filter((k) => s.numbers[k] === undefined).map((k) => NUMBER_LABELS[k]);
     // 抜粋しか読めていない根拠だけで立てた区間は、区間そのものが確かではない
-    if (s.evidence.every((e) => note.sources[e].read !== 'full')) items.push('この区間が本当にあるか（解説の本文を読めていない）');
+    if (s.evidence.every((e) => !['full', 'digest'].includes(note.sources[e].read))) items.push('この区間が本当にあるか（解説の本文を読めていない）');
     return items.length > 0 ? [{ section: i, where: s.where, items }] : [];
   });
 }
 
-/** 平均の鍵数から、同時押しの割合を決める。1つ増えるごとに同じ比で減る形にする */
+const MOST_KEYS = 5;
+/**
+ * 平均の鍵数から、同時押しの割合を決める（二項分布、5つまで）。
+ * ☆11・☆12 の 710 区間で比べると、実際の割合とのずれは平均 10%。1つ増えるごとに同じ比で減る形（17%）より近い。
+ */
 export function sizesOf(mean: number): number[] {
-  let [low, high] = [0, 3];
-  const spread = (r: number) => {
-    const raw = Array.from({ length: 7 }, (_, i) => r ** i);
-    const total = raw.reduce((a, b) => a + b, 0);
-    return raw.map((v) => v / total);
-  };
-  for (let i = 0; i < 40; i++) {
-    const mid = (low + high) / 2;
-    if (spread(mid).reduce((s, v, k) => s + v * (k + 1), 0) < mean) low = mid;
-    else high = mid;
-  }
-  return spread(low);
+  const n = MOST_KEYS - 1;
+  const p = Math.min(1, Math.max(0, (mean - 1) / n));
+  let ways = 1;
+  return Array.from({ length: 7 }, (_, k) => {
+    if (k > n) return 0;
+    if (k > 0) ways = (ways * (n - k + 1)) / k;
+    return ways * p ** k * (1 - p) ** (n - k);
+  });
 }
 
 const share = (s: SectionNote, unit: keyof SectionNote['patterns']) => (s.patterns[unit] ? SHARES[s.patterns[unit]] : 0);
@@ -117,19 +126,23 @@ export function profileOfNote(s: SectionNote & { numbers: SectionNumbers }): Pro
   const beatMs = 60_000 / bpm;
   const onsets = Math.max(0.25, (notesPerBeat - scratchPerBeat) / meanSize);
   const grid = [2, 4, 6, 8, 12].find((g) => onsets <= g) ?? 12;
-  const [jack, axis, trill] = [share(s, 'jack'), share(s, 'axis'), share(s, 'trill')];
+  const [jack, axis, trill, stairs] = [share(s, 'jack'), share(s, 'axis'), share(s, 'trill'), share(s, 'stairs')];
   const steps = bpmTo === undefined ? 0 : Math.min(bars * 4 - 1, Math.max(3, Math.round(Math.abs(bpmTo - bpm) / 10)));
   return {
     notesPerBeat, sizes: sizesOf(meanSize),
     rhythms: ratioOf(onsets).map(({ count, share: of }) => ({ grid, count, share: of })),
-    onBeat: 0.9, repeat: 0.05 + jack / 2, alternate: 0.25 + axis / 2 + trill / 2,
-    units: Object.fromEntries((Object.keys(s.patterns) as (keyof SectionNote['patterns'])[]).map((u) => [u, share(s, u)])),
-    axisBeats: axis > 0 ? 0.5 : 0, jackMax: jack > 0 ? 4 : 2, jackMs: beatMs / (jack > 0 ? 4 : 2),
+    onBeat: 0.95,
+    // 同じ鍵へ戻る割合は、押す数で決まる分（同じ 710 区間の中央値に合わせた線）に、縦連・軸・トリルの分を足す
+    repeat: 0.13 * (meanSize - 1) + jack / 2, alternate: Math.min(0.9, 0.13 + 0.37 * (meanSize - 1) + axis / 3 + trill / 2),
+    units: Object.fromEntries((Object.keys(s.patterns) as (keyof SectionNote['patterns'])[]).filter((u) => u !== 'stairs').map((u) => [u, share(s, u)])),
+    axisBeats: axis > 0 ? 0.5 : 0, // 軸は、同じ鍵が続いて初めて軸になる
+    jackMax: axis > 0 ? 16 : jack > 0 ? 4 : 2, jackMs: beatMs / (jack > 0 ? 4 : 2),
     scratch: { perBeat: ratioOf(scratchPerBeat), withKeys: 0.5, minMs: Math.min(1000, beatMs / Math.max(1, Math.ceil(scratchPerBeat))) },
     cn: { rate: cnRate, beats: cnRate > 0 ? [{ length: 1, share: 1 }] : [], maxHeld: cnRate > 0 ? 2 : 0 },
     micro: { rate: microRate, gapsMs: microRate > 0 ? [10, 20, 35] : [] },
     left: 0.5,
     tempo: { bpm, ratios: Array.from({ length: steps }, (_, i) => 1 + ((bpmTo! / bpm - 1) * (i + 1)) / steps), trend: s.trend ?? 'mixed', stops: 0 },
+    ...(s.figures || stairs > 0 || axis > 0 ? { figures: { ...s.figures, ...(stairs > 0 ? { climb: stairs } : {}), ...(axis > 0 ? { anchor: axis / 2 } : {}) } } : {}),
   };
 }
 
@@ -155,7 +168,7 @@ export function blueprintOfNote(note: SongNote): Blueprint | null {
     blocks: [],
     hard: ready.map(({ s, i }, k) => ({
       ...profiles[k], bars: s.numbers.bars, position: i / Math.max(1, note.sections.length - 1), reasons: s.loads,
-      score: density(profiles[k]), load: density(profiles[k]), flow: new Array<number>(s.numbers.bars).fill(1),
+      main: s.main[0], score: density(profiles[k]), load: 0, flow: new Array<number>(s.numbers.bars).fill(1),
     })),
   };
 }
@@ -164,17 +177,36 @@ export const SONG_NOTES: readonly SongNote[] = [
   {
     songId: 'mei', title: '冥', artist: 'Amuro vs Killer', aliases: ['めい', 'mei'],
     difficulty: 'ANOTHER', level: 12, noteCount: 2000, bpm: { min: 66, max: 200 },
-    mainLoad: 'sofran', tags: ['density', 'scratch'],
+    mainLoad: 'sofran', tags: ['density', 'jack', 'chord'],
+    practice: '正規の配置で繰り返すと癖がつきやすく、正規では触らないよう勧める声が多い。ここで作る譜面は毎回配置が変わるので、癖をつけずに、階段・縦連・加速だけを練習できる。',
     sources: [
+      { url: 'https://w.atwiki.jp/bemani2sp/pages/53.html', title: 'beatmania IIDX SP攻略 @ wiki「冥」', kind: 'commentary', read: 'digest', checkedOn: '2026-12-28' },
       { url: 'https://dic.nicovideo.jp/a/%E5%86%A5', title: 'ニコニコ大百科「冥」', kind: 'commentary', read: 'full', checkedOn: '2026-12-28' },
       { url: 'https://w.atwiki.jp/bemani2sp11/pages/19.html', title: '☆12 難易度表の属性欄', kind: 'data', read: 'full', checkedOn: '2026-12-26' },
-      { url: 'https://w.atwiki.jp/aniwotawiki/pages/25648.html', title: 'アニヲタWiki(仮)「冥(beatmaniaIIDX)」', kind: 'commentary', read: 'excerpt', checkedOn: '2026-12-28' },
-      { url: 'https://w.atwiki.jp/bemani2sp/pages/53.html', title: 'beatmania IIDX SP攻略 @ wiki「冥」', kind: 'commentary', read: 'unread', checkedOn: '2026-12-28' },
     ],
     sections: [
-      { role: 'hard', where: '前半', why: '密度の高い階段に乱打が混じる。段位と HARD では、ここを取れるかが鍵とされる', loads: ['density'], patterns: { stairs: 'main', randa: 'some' }, evidence: [2], numbers: {} },
-      { role: 'hard', where: '中盤（低速から加速する所）', why: '低速から少しずつ速くなる。密度が高いうえに皿と縦連も入り、曲でいちばんの難所とされる', loads: ['sofran', 'density', 'scratch', 'jack'], patterns: { randa: 'main', jack: 'some' }, trend: 'up', evidence: [0, 1, 2], numbers: {} },
-      { role: 'rest', where: '加速が終わった後', why: 'ゲージを回復できるとされる', loads: [], patterns: {}, evidence: [2], numbers: {} },
+      {
+        role: 'hard', where: '前半', why: 'BPM200 で、密度の高い階段にトリルと乱打が混じる。後の区間とは求められる力が違う',
+        loads: ['density'], main: ['density'], patterns: { stairs: 'main', randa: 'some', trill: 'little' }, evidence: [0, 2],
+        numbers: { bars: 8, bpm: 200, notesPerBeat: 5.2, meanSize: 1.74, scratchPerBeat: 0.09 }, numbersFrom: 'measured',
+      },
+      {
+        role: 'hard', where: '中盤（BPM100 から 200 への加速）', why: '曲でいちばんの難所。2つの鍵が単純なリズムの縦連を繰り返し、BPM が10ずつ上がるにつれて、横への認識が追いつかなくなる。加速しきった所に32分もある',
+        loads: ['sofran', 'jack', 'density', 'scratch'], main: ['sofran', 'jack'], patterns: { randa: 'main', jack: 'some' }, trend: 'up',
+        figures: { ostinato: { hits: [10, 8], run: 3, share: 0.8, exceptions: 1 } }, evidence: [0, 1, 2],
+        numbers: { bars: 15, bpm: 100, bpmTo: 200, notesPerBeat: 7.7, meanSize: 1.69, scratchPerBeat: 0.47 }, numbersFrom: 'measured',
+      },
+      { role: 'rest', where: '加速の直後', why: 'ゲージを大きく回復できるとされる', loads: [], main: [], patterns: {}, evidence: [0], numbers: {} },
+      {
+        role: 'hard', where: '後半', why: '軸を押しながらの、厚い同時押しが続く。中盤より弱いだけで、易しくはない',
+        loads: ['jack', 'chord', 'density'], main: ['jack', 'chord'], patterns: { axis: 'main', chord: 'some' }, evidence: [0],
+        numbers: { bars: 6, bpm: 200, notesPerBeat: 5.65, meanSize: 2.25, scratchPerBeat: 0.08 }, numbersFrom: 'measured',
+      },
+      {
+        role: 'hard', where: 'ラスト直前', why: '同時押しの中に、16分の3連打が2回ある。3連打の真ん中を捨て、8分で押す人が多い',
+        loads: ['jack', 'chord'], main: ['jack', 'chord'], patterns: { chord: 'main', jack: 'little' }, figures: { bursts: { hits: 3, times: 2 } }, evidence: [0],
+        numbers: { bars: 2, bpm: 200, notesPerBeat: 6.65, meanSize: 2.41, scratchPerBeat: 0 }, numbersFrom: 'measured',
+      },
     ],
   },
 ];

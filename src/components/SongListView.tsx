@@ -336,14 +336,16 @@ function NotePanel({ note, chart, onPlay }: { note: SongNote; chart: CatalogChar
   return (
     <section>
       <h4 className="analysis-sub">曲メモ（解説から書き起こしたもの）</h4>
+      {note.practice && <p className="panel-sub">{note.practice}</p>}
       <ul className="weak-retry">
         {note.sections.map((s) => (
-          <li key={s.where}><strong>{roles[s.role]}・{s.where}</strong> {s.why}{s.loads.length > 0 && <span className="panel-sub">　{s.loads.map((l) => LOAD_LABELS[l]).join('・')}</span>}</li>
+          <li key={s.where}><strong>{roles[s.role]}・{s.where}</strong> {s.why}{s.main.length > 0 && <span className="panel-sub">　主役: {s.main.map((l) => LOAD_LABELS[l]).join('＋')}{s.loads.length > s.main.length && `（ほかに ${s.loads.filter((l) => !s.main.includes(l)).map((l) => LOAD_LABELS[l]).join('・')}）`}</span>}</li>
         ))}
       </ul>
       {blueprint
         ? <DrillMaker blueprint={blueprint} original={null} suggested={chart.fit?.strength} onPlay={onPlay} />
         : <p className="panel-sub">解説だけでは数値が決まらないので、この曲のドリルはまだ作れません。</p>}
+      {note.sections.some((s) => s.numbersFrom === 'measured') && <p className="panel-sub">区間の長さ・BPM・密度などの数値は、解説には書かれていないので、実測候補に基づいています。</p>}
       {pending.length > 0 && (
         <details>
           <summary>要確認の項目（{pending.reduce((s, p) => s + p.items.length, 0)}）</summary>
@@ -354,7 +356,7 @@ function NotePanel({ note, chart, onPlay }: { note: SongNote; chart: CatalogChar
         <summary>もとにした資料</summary>
         <ul className="weak-retry">
           {note.sources.map((s) => (
-            <li key={s.url}><a href={s.url} target="_blank" rel="noreferrer noopener">{s.title}</a> <span className="panel-sub">{{ full: '読んだ', excerpt: '検索の抜粋だけ', unread: 'まだ読めていない' }[s.read]}（{s.checkedOn}）</span></li>
+            <li key={s.url}><a href={s.url} target="_blank" rel="noreferrer noopener">{s.title}</a> <span className="panel-sub">{{ full: '読んだ', digest: '要点を受け取った', excerpt: '検索の抜粋だけ', unread: 'まだ読めていない' }[s.read]}（{s.checkedOn}）</span></li>
           ))}
         </ul>
       </details>

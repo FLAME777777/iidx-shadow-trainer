@@ -22,7 +22,7 @@ export interface Blueprint {
   /** 4小節ごとの特徴 */
   blocks: Profile[];
   /** 難所。1つの特徴に、いくつ分の小節かを付ける */
-  hard: (Profile & { bars: number; position: number; reasons: Load[]; score: number; /** 区間の中だけで見た、1秒あたりの負荷 */ load: number; flow: number[] })[];
+  hard: (Profile & { bars: number; position: number; reasons: Load[]; score: number; /** 区間の中だけで見た、1秒あたりの負荷。測れなければ 0 */ load: number; /** この区間の主役。なければ曲全体の主役 */ main?: Load; flow: number[] })[];
 }
 
 /** データの出どころ。分からないものは、いちばん狭い扱いにする */
@@ -67,6 +67,30 @@ export interface Profile {
   left: number;
   /** 速さの変わり方。起きた順番や位置は持たない */
   tempo: { bpm: number; ratios: number[]; /** 上がり続ける・下がり続ける・どちらでもない */ trend: 'up' | 'down' | 'mixed'; stops: number };
+  figures?: Figures;
+}
+
+/**
+ * 割合では表せない、リズムの構造。どの鍵か・どこで叩くかは持たず、合成のたびに決め直す。
+ */
+export interface Figures {
+  /** いくつかの鍵が、それぞれ同じ1小節のリズムを繰り返す */
+  ostinato?: {
+    /** 鍵ごとの、1小節に叩く回数。数が、そのまま繰り返す鍵の数になる */
+    hits: number[];
+    /** 1つ目の鍵の、16分で続く最大の回数。ほかの鍵は1つ少ない */
+    run: number;
+    /** 区間の頭から、どれだけの割合で続くか */
+    share: number;
+    /** 4拍目だけ形の変わる小節の数 */
+    exceptions: number;
+  };
+  /** 1つの鍵を16分で続けて叩く、短い連打 */
+  bursts?: { hits: number; times: number };
+  /** 階段の流れ。同時押しが混じっていても、隣の鍵へ同じ向きに4打以上続いていれば数える。打鍵のうちの割合 */
+  climb?: number;
+  /** 軸。厚い同時押しの中でも、同じ鍵が等間隔で8回以上続いていれば数える。区間の長さのうちの割合の、下限 */
+  anchor?: number;
 }
 
 const trendOf = (bpms: readonly number[]): Profile['tempo']['trend'] => {
