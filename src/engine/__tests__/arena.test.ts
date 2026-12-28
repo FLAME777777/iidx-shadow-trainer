@@ -5,24 +5,32 @@ import { ArenaLobby } from '../arena/lobby';
 import { LEAD_MS, RESULT_WAIT_MS, versionsText } from '../arena/protocol';
 import type { ArenaChart, ClientMessage, RoomView, ServerMessage } from '../arena/protocol';
 import { generateChart } from '../generator';
-import { buildPlayChart } from '../playChart';
+import { placeChart, placedHash } from '../arena/chart';
+import { GhostLane, cleanEvents } from '../arena/ghost';
+import { bmsToChart, packBms, readBmsChart } from '../bms/bmsChart';
 import { PlaySession } from '../playSession';
 import { createRng } from '../prng';
 import { serializeBundle } from '../runArchive';
 import type { RunBundle } from '../runTypes';
 import { DEFAULT_GENERATOR_CONFIG, DEFAULT_PLAY_SETTINGS } from '../share';
+import type { PlacementOption } from '../types';
 
-const SPEC: Omit<ArenaChart, 'chartHash'> = {
-  config: { ...DEFAULT_GENERATOR_CONFIG, measures: 8, seed: 4 }, placement: 'random', placementSeed: 9, gaugeType: 'normal', judgeTiming: 'normal',
-};
+const CONFIG = { ...DEFAULT_GENERATOR_CONFIG, measures: 8, seed: 4 };
+const SPEC: Omit<ArenaChart, 'chartHash'> = { source: { kind: 'generated', config: CONFIG }, gaugeType: 'normal', judgeTiming: 'normal' };
 const CHART = describeChart(SPEC);
+const BASE = generateChart(CONFIG);
 
-function play(startedAt: number, skip: number, spec = SPEC): RunBundle {
+/** 作り物の BMS。曲名などは送られる側にも見えるが、音のファイル名は入らない */
+const BMS_TEXT = `#TITLE ひみつ\n#WAV01 kick.wav\n#BPM 150\n${Array.from({ length: 6 }, (_, m) => [1, 2, 4, 9].map((c, i) => `#00${m + 1}1${c}:${'0'.repeat(i * 2)}01${'0'.repeat(6 - i * 2)}`).join('\n')).join('\n')}`;
+const BMS = readBmsChart(new TextEncoder().encode(BMS_TEXT)).data;
+const BMS_SPEC: Omit<ArenaChart, 'chartHash'> = { ...SPEC, source: { kind: 'bms', md5: 'b'.repeat(32), title: 'ひみつ', artist: 'X', level: '12' } };
+
+function play(startedAt: number, skip: number, seed: number, placement: PlacementOption = 'random', base = BASE): RunBundle {
   const out: RunBundle[] = [];
-  const { chart } = buildPlayChart(generateChart(spec.config), spec.placement, spec.placementSeed);
+  const chart = placeChart(base, placement, seed);
   const rng = createRng(skip);
   const s = new PlaySession(() => ({ settings: DEFAULT_PLAY_SETTINGS, rate: 1, gamepadId: null, estimatedHz: 60, appVersion: 't' }), (b) => out.push(b));
-  s.loadChart(chart, spec.placement, spec.placementSeed, 'normal');
+  s.loadChart(chart, placement, seed, 'normal');
   s.resume(0);
   chart.notes.forEach((n, i) => {
     if (i % skip === 0) return;
@@ -40,11 +48,12 @@ function setup(count = 2) {
   let now = 1_800_000_000_000;
   const lobby = new ArenaLobby(() => now);
   const join = (room: string, name: string) => {
-    const got = { room: null as unknown as RoomView, errors: [] as string[], id: '' };
+    const got = { room: null as unknown as RoomView, errors: [] as string[], id: '', other: [] as ServerMessage[] };
     const c = lobby.connect(new URLSearchParams({ room, name, versions: versionsText }), (m: ServerMessage) => {
       if (m.type === 'room') got.room = m.room;
       if (m.type === 'error') got.errors.push(m.message);
       if (m.type === 'welcome') got.id = m.id;
+      if (m.type === 'inputs' || m.type === 'chart-data') got.other.push(m);
     });
     return { got, send: (m: ClientMessage) => c.receive(JSON.stringify(m)), close: c.close };
   };
@@ -53,31 +62,33 @@ function setup(count = 2) {
   const all = [host, ...others];
   const start = () => {
     host.send({ type: 'chart', chart: CHART });
-    all.forEach((p) => p.send({ type: 'ready', chartHash: CHART.chartHash }));
+    all.forEach((p) => p.send(ready()));
     host.send({ type: 'start' });
   };
-  return { lobby, join, host, others, all, start, wait: (ms: number) => void (now += ms), now: () => now };
+  const ready = (placement: PlacementOption = 'random', base = BASE): ClientMessage => ({ type: 'ready', placement, chartHash: placedHash(base, placement, host.got.room.chart!.placementSeed) });
+  const seed = () => host.got.room.chart!.placementSeed;
+  return { lobby, join, host, others, all, start, ready, seed, wait: (ms: number) => void (now += ms), now: () => now };
 }
 
 describe('アリーナの部屋', () => {
   it('全員の準備がそろうと、同じ開始時刻が配られる', () => {
-    const { host, others: [b], now } = setup();
+    const { host, others: [b], now, ready } = setup();
     host.send({ type: 'chart', chart: CHART });
-    host.send({ type: 'ready', chartHash: CHART.chartHash });
+    host.send(ready());
     host.send({ type: 'start' });
     expect(host.got.errors.at(-1)).toContain('準備のできていない人');
     b.send({ type: 'start' });
     expect(b.got.errors.at(-1)).toContain('部屋主だけ');
-    b.send({ type: 'ready', chartHash: 'ちがう' });
+    b.send({ type: 'ready', chartHash: 'ちがう', placement: 'random' });
     expect(b.got.errors.at(-1)).toContain('同じ譜面を作れません');
-    b.send({ type: 'ready', chartHash: CHART.chartHash });
+    b.send(ready('mirror'));
     host.send({ type: 'start' });
     expect(b.got.room).toMatchObject({ phase: 'playing', startAt: now() + LEAD_MS });
     expect(b.got.room).toEqual(host.got.room);
   });
 
   it('途中経過で順位が動き、最後は打鍵から採点し直した成績で決まる', () => {
-    const { host, others: [b], start, wait, lobby, now } = setup();
+    const { host, others: [b], start, wait, lobby, now, seed } = setup();
     start();
     const startAt = host.got.room.startAt!;
     wait(LEAD_MS + 1000);
@@ -86,13 +97,13 @@ describe('アリーナの部屋', () => {
     lobby.tick();
     expect(b.got.room.players.map((p) => p.rank)).toEqual([2, 1]);
     // ありえない点数は、その譜面の上限までにする
-    expect(b.got.room.players[1].progress!.exScore).toBeLessThanOrEqual(generateChart(SPEC.config).notes.length * 4);
+    expect(b.got.room.players[1].progress!.exScore).toBeLessThanOrEqual(BASE.notes.length * 4);
     expect(b.got.room.players[1].progress!.gauge).toBe(100);
 
     wait(20_000);
-    host.send(resultOf(play(startAt, 20)));
+    host.send(resultOf(play(startAt, 20, seed())));
     expect(host.got.room.phase).toBe('playing');
-    b.send(resultOf(play(startAt, 4)));
+    b.send(resultOf(play(startAt, 4, seed())));
     expect(host.got.room.phase).toBe('result');
     expect(host.got.room.players).toMatchObject([{ rank: 1, verified: true, state: 'finished' }, { rank: 2, verified: true }]);
     expect(now()).toBeGreaterThan(startAt);
@@ -102,16 +113,16 @@ describe('アリーナの部屋', () => {
   });
 
   it('書き換えた成績・別の譜面・前に遊んだ記録には、順位を付けない', () => {
-    const { all, start, wait, host } = setup(4);
+    const { all, start, wait, host, seed } = setup(4);
     start();
     const startAt = host.got.room.startAt!;
     wait(LEAD_MS + 20_000);
-    const forged = play(startAt, 4);
+    const forged = play(startAt, 4, seed());
     forged.record.digest.exScore += 100;
     all[0].send(resultOf(forged));
-    all[1].send(resultOf(play(startAt, 5, { ...SPEC, placementSeed: 10 })));
-    all[2].send(resultOf(play(startAt - 3_600_000, 5)));
-    all[3].send(resultOf(play(startAt, 3)));
+    all[1].send(resultOf(play(startAt, 5, seed() + 1)));
+    all[2].send(resultOf(play(startAt - 3_600_000, 5, seed())));
+    all[3].send(resultOf(play(startAt, 3, seed())));
     const { players } = host.got.room;
     expect(players.map((p) => p.rank)).toEqual([null, null, null, 1]);
     expect(players.map((p) => p.verified)).toEqual([false, false, false, true]);
@@ -120,14 +131,14 @@ describe('アリーナの部屋', () => {
   });
 
   it('抜けた人や、成績の届かない人がいても、対戦は終わる', () => {
-    const { host, others: [b, c], start, wait, lobby } = setup(3);
+    const { host, others: [b, c], start, wait, lobby, seed } = setup(3);
     start();
     const startAt = host.got.room.startAt!;
     wait(LEAD_MS);
     host.close();
     expect(b.got.room.hostId).toBe(b.got.id);
     wait(20_000);
-    b.send(resultOf(play(startAt, 6)));
+    b.send(resultOf(play(startAt, 6, seed())));
     expect(c.got.room.phase).toBe('playing');
     wait(RESULT_WAIT_MS + 60_000);
     lobby.tick();
@@ -149,12 +160,129 @@ describe('アリーナの部屋', () => {
     const { lobby, host, others: [b], join } = setup();
     expect(() => lobby.connect(new URLSearchParams({ versions: 'x' }), () => {})).toThrow(/版が違います/);
     expect(() => join('NOROOM', 'X')).toThrow(/ありません/);
-    host.send({ type: 'chart', chart: { ...CHART, config: { ...CHART.config, infinite: true } } });
+    host.send({ type: 'chart', chart: { ...CHART, source: { kind: 'generated', config: { ...CONFIG, infinite: true } } } });
     expect(host.got.errors.at(-1)).toContain('エンドレス');
     host.send(null as unknown as ClientMessage);
     host.close();
     b.close();
     expect(lobby.roomCount).toBe(0);
+  });
+});
+
+describe('配置とアシスト', () => {
+  it('同じ配置を選んだ人は同じ譜面になり、部屋が決めた Seed は対戦のたびに変わる', () => {
+    const { host, others: [b, c], all, ready, seed, wait } = setup(3);
+    host.send({ type: 'chart', chart: CHART });
+    const first = seed();
+    host.send(ready('s-random'));
+    b.send(ready('s-random'));
+    c.send(ready('regular'));
+    const hashes = host.got.room.players.map((p) => p.chartHash);
+    expect(hashes[0]).toBe(hashes[1]);
+    expect(hashes[2]).not.toBe(hashes[0]);
+    host.send({ type: 'start' });
+    all.forEach((p) => p.send({ type: 'retire' }));
+    host.send({ type: 'lobby' });
+    expect(seed()).not.toBe(first);
+    expect(host.got.room.players.every((p) => p.placement === null && p.state === 'waiting')).toBe(true);
+    wait(1);
+  });
+
+  it('自分の選んだ配置と違う譜面の成績は、認めない', () => {
+    const { host, others: [b], ready, seed, wait } = setup();
+    host.send({ type: 'chart', chart: CHART });
+    host.send(ready('regular'));
+    b.send(ready('mirror'));
+    host.send({ type: 'start' });
+    const startAt = host.got.room.startAt!;
+    wait(LEAD_MS + 20_000);
+    host.send(resultOf(play(startAt, 4, seed(), 'mirror')));
+    b.send(resultOf(play(startAt, 9, seed(), 'mirror')));
+    expect(host.got.room.players.map((p) => p.verified)).toEqual([false, true]);
+  });
+
+  it.each(['h-random', 'all-scratch', 'no-scratch', 'alt-mirror'] as const)('アシスト扱いの配置（%s）では準備できない', (placement) => {
+    const { host, ready } = setup();
+    host.send({ type: 'chart', chart: CHART });
+    host.send(ready(placement));
+    expect(host.got.errors.at(-1)).toContain('アリーナでは選べません');
+    expect(host.got.room.players[0].state).toBe('waiting');
+  });
+
+  it('ノーツを減らす設定の譜面では対戦できない', () => {
+    const { host } = setup();
+    host.send({ type: 'chart', chart: { ...CHART, source: { kind: 'generated', config: { ...CONFIG, arrange: { thin: 1 } } } } });
+    expect(host.got.errors.at(-1)).toContain('アリーナでは使えません');
+  });
+});
+
+describe('BMS での対戦', () => {
+  const data = packBms(BMS);
+  const chart = describeChart(BMS_SPEC, data);
+  const base = bmsToChart(BMS, BMS_SPEC.source as never);
+
+  it('譜面の中身は、ほしいと言った人にだけ届く。音のファイル名は含まれない', () => {
+    const { host, others: [b, c] } = setup(3);
+    host.send({ type: 'chart', chart, data });
+    expect(host.got.room.chart).toMatchObject({ chartHash: chart.chartHash, source: { title: 'ひみつ' } });
+    b.send({ type: 'need' });
+    expect(b.got.other).toMatchObject([{ type: 'chart-data', chartHash: chart.chartHash }]);
+    expect(c.got.other).toEqual([]);
+    expect(JSON.stringify(b.got.other)).not.toContain('kick');
+    // 次の譜面に変わると、前の中身は渡せない
+    const { host: h2, others: [b2], wait } = setup();
+    h2.send({ type: 'chart', chart, data });
+    wait(1000);
+    h2.send({ type: 'chart', chart: CHART });
+    b2.send({ type: 'need' });
+    expect(b2.got.other).toEqual([]);
+  });
+
+  it('申告と中身の違う譜面を断る', () => {
+    const { host } = setup();
+    host.send({ type: 'chart', chart, data: { ...data, n: data.n.slice(1) } });
+    expect(host.got.errors.at(-1)).toContain('同じ譜面を作れません');
+  });
+
+  it('持っていない人も、受け取った譜面で遊んだ成績が認められる', () => {
+    const { host, others: [b], ready, seed, wait } = setup();
+    host.send({ type: 'chart', chart, data });
+    host.send(ready('random', base));
+    b.send(ready('random', base));
+    host.send({ type: 'start' });
+    const startAt = host.got.room.startAt!;
+    wait(LEAD_MS + 20_000);
+    host.send(resultOf(play(startAt, 5, seed(), 'random', base)));
+    b.send(resultOf(play(startAt, 9, seed(), 'random', base)));
+    expect(host.got.room.players).toMatchObject([{ verified: true, rank: 2, remarks: [] }, { verified: true, rank: 1 }]);
+  });
+});
+
+describe('相手のレーン', () => {
+  it('打鍵は対戦相手にだけ配られ、おかしな値は捨てる', () => {
+    const { host, others: [b], start, wait } = setup();
+    start();
+    wait(LEAD_MS + 1000);
+    const progress = { exScore: 0, judged: 0, combo: 0, bp: 0, gauge: 22, dead: false };
+    host.send({ type: 'progress', progress, events: [1, 0, 1200, 1, 1, 1250] });
+    host.send({ type: 'progress', progress, events: [9, 0, 1200] });
+    expect(b.got.other).toEqual([{ type: 'inputs', id: host.got.id, events: [1, 0, 1200, 1, 1, 1250] }]);
+    expect(host.got.other).toEqual([]);
+    expect(cleanEvents([1, 0])).toBeNull();
+    expect(cleanEvents([1, 0, Number.NaN])).toBeNull();
+  });
+
+  it('遅れて届いた打鍵から、相手の成績を再現する', () => {
+    const run = play(0, 5, 9);
+    const { inputs, record } = run;
+    const events = Array.from({ length: inputs.count }, (_, i) => [inputs.lane[i], inputs.kind[i], inputs.chartMs[i]]).flat();
+    const ghost = new GhostLane(placeChart(BASE, 'random', 9), 'normal', 'normal');
+    const received: number[] = [];
+    for (let ms = 0; ms < BASE.totalDurationMs + 2000; ms += 500) {
+      while (events.length > 0 && events[2] <= ms) received.push(...events.splice(0, 3));
+      for (let t = ms - 500; t < ms; t += 33) ghost.advance(received, t, t);
+    }
+    expect(ghost.judge.getSnapshot().exScore).toBe(record.digest.exScore);
   });
 });
 
@@ -186,7 +314,7 @@ describe('中継サーバーとの通信', () => {
     const path = '../../../tools/arena/server';
     const { startArenaServer } = (await import(/* @vite-ignore */ path)) as { startArenaServer: (port: number, host: string) => Promise<{ port: number; close: () => void }> };
     const server = await startArenaServer(0, '127.0.0.1');
-    const [a, b] = [new ArenaClient(), new ArenaClient()];
+    const [a, b] = [new ArenaClient((md5) => Promise.resolve(md5 === 'b'.repeat(32) ? BMS : null)), new ArenaClient()];
     const until = async (test: () => boolean) => {
       for (let i = 0; i < 300 && !test(); i++) await new Promise((r) => setTimeout(r, 10));
       expect(test()).toBe(true);
@@ -197,15 +325,20 @@ describe('中継サーバーとの通信', () => {
       await until(() => a.getState().room !== null);
       b.connect(address, a.getState().room!.code, 'B');
       await until(() => a.getState().room!.players.length === 2 && b.getState().rttMs !== null && a.getState().rttMs !== null);
-      a.proposeChart(SPEC);
-      await until(() => b.getState().room!.chart !== null);
-      a.ready(true);
-      b.ready(true);
+      a.proposeChart(BMS_SPEC, BMS);
+      // 持っている人は手元のものを使い、持っていない人は受け取る
+      await until(() => a.getState().chartStatus === 'own' && b.getState().chartStatus === 'received');
+      a.ready(true, 's-random');
+      b.ready(true, 's-random');
       await until(() => a.getState().room!.players.every((p) => p.state === 'ready'));
       a.send({ type: 'start' });
       await until(() => b.getState().room!.phase === 'playing' && a.getState().room!.phase === 'playing');
       expect(Math.abs(a.msUntilStart() - b.msUntilStart())).toBeLessThan(20);
       expect(a.msUntilStart()).toBeGreaterThan(LEAD_MS - 1000);
+      a.input(3, true, 100.04);
+      a.progress({ exScore: 2, judged: 1, combo: 1, bp: 0, gauge: 22, dead: false });
+      await until(() => b.inputs.size > 0);
+      expect(b.inputs.get(a.getState().myId)).toEqual([3, 0, 100]);
 
       const c = new ArenaClient();
       c.connect(address, 'NOROOM', 'C');

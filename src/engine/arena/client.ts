@@ -1,13 +1,13 @@
-import { computeChartHash } from '../chartHash';
-import { generateChart } from '../generator';
-import { buildPlayChart } from '../playChart';
+import { bmsToChart, packBms } from '../bms/bmsChart';
+import type { BmsChartData } from '../bms/bmsChart';
 import { serializeBundle } from '../runArchive';
 import type { RunBundle } from '../runTypes';
-import { sanitizeGeneratorConfig } from '../share';
-import type { GeneratorConfig } from '../types';
+import type { ChartData, PlacementOption } from '../types';
+import { chartOfSource, cleanArenaSource, placedHash } from './chart';
 import { ServerClock } from './clock';
+import { EVENT_SIZE, MAX_EVENTS } from './ghost';
 import { versionsText } from './protocol';
-import type { ArenaChart, ClientMessage, Progress, RoomView, ServerMessage } from './protocol';
+import type { ArenaChart, ClientMessage, Progress, RoomChart, RoomView, ServerMessage } from './protocol';
 
 export interface ArenaState {
   status: 'offline' | 'connecting' | 'online';
@@ -16,9 +16,11 @@ export interface ArenaState {
   error: string | null;
   rttMs: number | null;
   clockErrorMs: number | null;
+  /** 部屋の譜面を、手元で流せる状態か。received は相手から届いた譜面 */
+  chartStatus: 'none' | 'loading' | 'own' | 'received' | 'failed';
 }
 
-export const OFFLINE: ArenaState = { status: 'offline', myId: '', room: null, error: null, rttMs: null, clockErrorMs: null };
+export const OFFLINE: ArenaState = { status: 'offline', myId: '', room: null, error: null, rttMs: null, clockErrorMs: null, chartStatus: 'none' };
 
 /** 手元の時計。performance.now() と同じ進み方で、日付の時計が直されても飛ばない */
 const localNow = (): number => performance.timeOrigin + performance.now();
@@ -26,11 +28,13 @@ const PINGS = 8;
 const PING_GAP_MS = 120;
 const PING_EVERY_MS = 5000;
 
-/** 設定から譜面を作り、相手と照合するためのハッシュを付ける */
-export function describeChart(spec: Omit<ArenaChart, 'chartHash'>): ArenaChart {
-  const config: GeneratorConfig = sanitizeGeneratorConfig(spec.config);
-  const { chart } = buildPlayChart(generateChart(config), spec.placement, spec.placementSeed);
-  return { ...spec, config, chartHash: computeChartHash(chart) };
+/** 手元の BMS を md5 で探す。なければ null */
+export type OwnChartLookup = (md5: string) => Promise<BmsChartData | null>;
+
+/** 出どころから譜面を作り、相手と照合するためのハッシュを付ける */
+export function describeChart(spec: Omit<ArenaChart, 'chartHash'>, data?: unknown): ArenaChart {
+  const source = cleanArenaSource(spec.source);
+  return { ...spec, source, chartHash: placedHash(chartOfSource(source, data), 'regular', 1) };
 }
 
 /** 入力された住所を WebSocket の住所にする。暗号化されたページからは、暗号化された接続しか使えない */
@@ -52,6 +56,17 @@ export class ArenaClient {
   private clock = new ServerClock();
   private timers: ReturnType<typeof setInterval>[] = [];
   private lastProgress = '';
+  private readonly findOwn: OwnChartLookup;
+  /** 部屋の譜面（配置をかける前）。届いた BMS はここにだけ置き、保存しない */
+  private base: { chartHash: string; chart: ChartData } | null = null;
+  private wantedHash = '';
+  private outbox: number[] = [];
+  /** 相手ごとの、今の対戦で届いた打鍵 */
+  readonly inputs = new Map<string, number[]>();
+
+  constructor(findOwn: OwnChartLookup = () => Promise.resolve(null)) {
+    this.findOwn = findOwn;
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -105,6 +120,10 @@ export class ArenaClient {
     this.timers.forEach(clearInterval);
     this.timers = [];
     this.socket = null;
+    this.base = null;
+    this.wantedHash = '';
+    this.outbox = [];
+    this.inputs.clear();
   }
 
   send(message: ClientMessage): void {
@@ -121,7 +140,58 @@ export class ArenaClient {
       this.set({ rttMs: this.clock.rttMs, clockErrorMs: this.clock.errorMs });
     } else if (message.type === 'welcome') this.set({ myId: message.id });
     else if (message.type === 'error') this.set({ error: message.message });
-    else this.set({ room: message.room, error: null });
+    else if (message.type === 'inputs') this.inputs.set(message.id, [...(this.inputs.get(message.id) ?? []), ...message.events]);
+    else if (message.type === 'chart-data') this.takeChart(message.chartHash, message.data);
+    else {
+      if (message.room.startAt !== this.state.room?.startAt) {
+        this.inputs.clear();
+        this.outbox = [];
+      }
+      this.set({ room: message.room, error: null });
+      if (message.room.chart) void this.prepareChart(message.room.chart);
+    }
+  }
+
+  /** 部屋の譜面を手元に用意する。BMS は手元を先に探し、なければ部屋にもらう */
+  private async prepareChart({ chartHash, source }: RoomChart): Promise<void> {
+    if (this.wantedHash === chartHash) return;
+    this.wantedHash = chartHash;
+    this.base = null;
+    this.set({ chartStatus: 'loading' });
+    let chart: ChartData | null = null;
+    try {
+      if (source.kind === 'generated') chart = chartOfSource(source);
+      else {
+        const own = await this.findOwn(source.md5);
+        chart = own && bmsToChart(own, source);
+      }
+    } catch {
+      // 手元のものを読めなければ、もらいに行く
+    }
+    if (this.wantedHash !== chartHash) return;
+    if (chart && placedHash(chart, 'regular', 1) === chartHash) {
+      this.base = { chartHash, chart };
+      this.set({ chartStatus: 'own' });
+    } else if (source.kind === 'bms') this.send({ type: 'need' });
+    else this.set({ chartStatus: 'failed' });
+  }
+
+  private takeChart(chartHash: string, data: unknown): void {
+    const source = this.state.room?.chart?.source;
+    if (this.wantedHash !== chartHash || source?.kind !== 'bms' || this.base) return;
+    try {
+      const chart = chartOfSource(source, data);
+      if (placedHash(chart, 'regular', 1) !== chartHash) throw new Error('ハッシュが違います');
+      this.base = { chartHash, chart };
+      this.set({ chartStatus: 'received' });
+    } catch {
+      this.set({ chartStatus: 'failed' });
+    }
+  }
+
+  /** 部屋の譜面。まだ用意できていなければ null */
+  baseChart(): ChartData | null {
+    return this.base?.chartHash === this.state.room?.chart?.chartHash ? (this.base?.chart ?? null) : null;
   }
 
   /** 開始時刻まであと何 ms か（手元の時計で） */
@@ -130,22 +200,32 @@ export class ArenaClient {
     return startAt == null ? 0 : this.clock.toLocal(startAt) - localNow();
   }
 
-  proposeChart(spec: Omit<ArenaChart, 'chartHash'>): void {
-    this.send({ type: 'chart', chart: describeChart(spec) });
+  /** 部屋主が譜面を決める。BMS なら、譜面の中身を一緒に預ける */
+  proposeChart(spec: Omit<ArenaChart, 'chartHash'>, own?: BmsChartData): void {
+    const data = own && packBms(own);
+    this.send({ type: 'chart', chart: describeChart(spec, data), ...(data ? { data } : {}) });
   }
 
   /** 手元でも同じ譜面を作れることを確かめてから、準備完了を知らせる */
-  ready(on: boolean): void {
+  ready(on: boolean, placement: PlacementOption): void {
     const chart = this.state.room?.chart;
-    if (chart) this.send({ type: 'ready', chartHash: on ? describeChart(chart).chartHash : null });
+    const base = this.baseChart();
+    if (!chart || (on && !base)) return;
+    this.send({ type: 'ready', placement, chartHash: on ? placedHash(base!, placement, chart.placementSeed) : null });
   }
 
-  /** 変わっていなければ送らない */
+  /** 自分の打鍵。次の途中経過と一緒に送る */
+  input(lane: number, press: boolean, chartMs: number): void {
+    this.outbox.push(lane, press ? 0 : 1, Math.round(chartMs * 10) / 10);
+  }
+
+  /** 前から変わっていなければ送らない */
   progress(progress: Progress): void {
+    const events = this.outbox.splice(0, MAX_EVENTS * EVENT_SIZE);
     const text = JSON.stringify(progress);
-    if (text === this.lastProgress) return;
+    if (text === this.lastProgress && events.length === 0) return;
     this.lastProgress = text;
-    this.send({ type: 'progress', progress });
+    this.send({ type: 'progress', progress, ...(events.length > 0 ? { events } : {}) });
   }
 
   result(bundle: RunBundle): void {

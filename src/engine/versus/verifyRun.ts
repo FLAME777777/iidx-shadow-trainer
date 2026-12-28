@@ -36,11 +36,10 @@ export function verifyRun(bundle: RunBundle): RunCheck {
   // 1. 譜面: 中身のハッシュが合い、設定と Seed から同じ譜面が作れること
   if (computeChartHash(chart) !== chart.hash || chart.hash !== record.chartHash) problems.push('譜面のハッシュが合いません');
   // BMS は設定から作れない。元の譜面と同じかは、受け取る側（アリーナなら部屋）が確かめる
-  if (record.source) notes.push('BMS の譜面です');
-  else if (record.versions.generator === GENERATOR_VERSION) {
+  if (!record.source && record.versions.generator === GENERATOR_VERSION) {
     const rebuilt = buildPlayChart(generateChart(record.config), record.placement, record.placementSeed).chart;
     if (computeChartHash(rebuilt) !== record.chartHash) problems.push('設定と Seed から、同じ譜面を作れません');
-  } else notes.push('生成の版が違うため、譜面を作り直しての確認はできません');
+  } else if (!record.source) notes.push('生成の版が違うため、譜面を作り直しての確認はできません');
 
   // 2. 通しプレイで、途中の操作がないこと
   if (record.outcome !== 'full') problems.push('最後まで通したプレイではありません');

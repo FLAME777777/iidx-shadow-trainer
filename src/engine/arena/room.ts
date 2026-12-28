@@ -1,14 +1,14 @@
 import { computeChartHash } from '../chartHash';
-import { generateChart } from '../generator';
 import { JUDGE_TIMINGS, isJudgeTiming } from '../judge';
-import { buildPlayChart } from '../playChart';
+import { randomSeed } from '../prng';
 import { parseBundle } from '../runArchive';
-import { VALID_PLACEMENTS, sanitizeGeneratorConfig } from '../share';
-import type { GaugeType, PlacementOption } from '../types';
+import type { ChartData, GaugeType, PlacementOption } from '../types';
 import { verifyRun } from '../versus/verifyRun';
 import { cleanName } from '../versus/profile';
-import { HASH_PREFIX, LEAD_MS, MAX_HASHES, MAX_MEASURES, MAX_PLAYERS, MAX_SHARED, PROGRESS_MS, RESULT_WAIT_MS } from './protocol';
-import type { ArenaChart, ArenaPlayer, ClientMessage, Progress, RoomView, ServerMessage } from './protocol';
+import { chartOfSource, cleanArenaSource, placeChart, placedHash } from './chart';
+import { cleanEvents } from './ghost';
+import { ARENA_PLACEMENTS, HASH_PREFIX, LEAD_MS, MAX_HASHES, MAX_PLAYERS, MAX_SHARED, PROGRESS_MS, RESULT_WAIT_MS } from './protocol';
+import type { ArenaChart, ArenaPlayer, ClientMessage, Progress, RoomChart, RoomView, ServerMessage } from './protocol';
 
 interface Seat extends ArenaPlayer {
   hashes: Set<string> | null;
@@ -17,9 +17,10 @@ interface Seat extends ArenaPlayer {
 
 export interface RoomOptions {
   now?: () => number;
+  newSeed?: () => number;
 }
 
-const isPlacement = (v: unknown): v is PlacementOption => VALID_PLACEMENTS.some((p) => p === v);
+const isPlacement = (v: unknown): v is PlacementOption => ARENA_PLACEMENTS.some((p) => p === v);
 const isGaugeType = (v: unknown): v is GaugeType => v === 'normal' || v === 'hard' || v === 'ex-hard';
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const amount = (v: unknown, max: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(max, v)) : 0);
@@ -28,21 +29,14 @@ const CLOCK_SLACK_MS = 5 * 60_000;
 const CHART_GAP_MS = 500;
 
 /** 届いた譜面の指定を、範囲を確かめて作り直す。作った譜面のハッシュが申告と違えば断る */
-export function checkChart(raw: unknown): { chart: ArenaChart; durationMs: number; notes: number } {
+export function checkChart(raw: unknown, data: unknown): { chart: ArenaChart; base: ChartData } {
   if (!isObject(raw)) throw new Error('譜面の指定が読めません');
-  const config = sanitizeGeneratorConfig(raw.config);
-  if (config.infinite) throw new Error('エンドレスの譜面では対戦できません');
-  if (config.measures > MAX_MEASURES) throw new Error(`対戦できるのは ${MAX_MEASURES} 小節までです`);
-  if (!isPlacement(raw.placement) || !isGaugeType(raw.gaugeType) || !isJudgeTiming(raw.judgeTiming)) throw new Error('譜面の指定が読めません');
-  const placementSeed = Math.floor(amount(raw.placementSeed, 0xffffffff));
-  const built = buildPlayChart(generateChart(config), raw.placement, placementSeed).chart;
-  const chartHash = computeChartHash(built);
+  const source = cleanArenaSource(raw.source);
+  if (!isGaugeType(raw.gaugeType) || !isJudgeTiming(raw.judgeTiming)) throw new Error('譜面の指定が読めません');
+  const base = chartOfSource(source, data);
+  const chartHash = computeChartHash(placeChart(base, 'regular', 1));
   if (chartHash !== raw.chartHash) throw new Error('同じ譜面を作れませんでした。アプリの版を確かめてください');
-  return {
-    chart: { config, placement: raw.placement, placementSeed, gaugeType: raw.gaugeType, judgeTiming: raw.judgeTiming, chartHash },
-    durationMs: built.totalDurationMs,
-    notes: built.notes.length,
-  };
+  return { chart: { source, gaugeType: raw.gaugeType, judgeTiming: raw.judgeTiming, chartHash }, base };
 }
 
 /**
@@ -55,7 +49,12 @@ export class ArenaRoom {
   private seats = new Map<string, Seat>();
   private hostId = '';
   private phase: RoomView['phase'] = 'lobby';
-  private chart: ArenaChart | null = null;
+  private readonly newSeed: () => number;
+  private chart: RoomChart | null = null;
+  private base: ChartData | null = null;
+  /** BMS の譜面の中身。ほしいと言われたときだけ渡し、次の譜面に変わると消える */
+  private data: unknown = null;
+  private hashes = new Map<PlacementOption, string>();
   private chartAt = 0;
   private durationMs = 0;
   private maxEx = 0;
@@ -67,6 +66,7 @@ export class ArenaRoom {
   constructor(code: string, options: RoomOptions = {}) {
     this.code = code;
     this.now = options.now ?? Date.now;
+    this.newSeed = options.newSeed ?? randomSeed;
   }
 
   get size(): number {
@@ -76,7 +76,7 @@ export class ArenaRoom {
   join(id: string, name: string, send: Seat['send']): void {
     if (this.phase !== 'lobby') throw new Error('対戦中の部屋です。終わってから入ってください');
     if (this.seats.size >= MAX_PLAYERS) throw new Error('満員です');
-    this.seats.set(id, { id, name: cleanName(name) || '名前なし', state: 'waiting', rank: null, progress: null, verified: null, remarks: [], lamp: null, hashes: null, send });
+    this.seats.set(id, { id, name: cleanName(name) || '名前なし', state: 'waiting', placement: null, chartHash: null, rank: null, progress: null, verified: null, remarks: [], lamp: null, hashes: null, send });
     if (!this.seats.has(this.hostId)) this.hostId = id;
     send({ type: 'welcome', id });
     this.updateLibrary();
@@ -129,17 +129,26 @@ export class ArenaRoom {
         // 譜面作りは重いので、続けて頼まれても間を空ける
         if (this.now() - this.chartAt < CHART_GAP_MS) throw new Error('少し待ってから、もう一度選んでください');
         this.chartAt = this.now();
-        const checked = checkChart(message.chart);
-        this.chart = checked.chart;
-        this.durationMs = checked.durationMs;
-        this.maxEx = checked.notes * 4;
-        for (const s of this.seats.values()) s.state = 'waiting';
+        const checked = checkChart(message.chart, message.data);
+        this.base = checked.base;
+        this.data = checked.chart.source.kind === 'bms' ? message.data : null;
+        this.durationMs = checked.base.totalDurationMs;
+        this.maxEx = checked.base.notes.length * 4;
+        this.chart = { ...checked.chart, placementSeed: 0 };
+        this.shuffle();
         return this.publish();
       }
+      case 'need':
+        if (this.data !== null && this.chart) seat.send({ type: 'chart-data', chartHash: this.chart.chartHash, data: this.data });
+        return;
       case 'ready':
         this.requireLobby();
-        if (message.chartHash !== null && message.chartHash !== this.chart?.chartHash) throw new Error('同じ譜面を作れませんでした。アプリの版を確かめてください');
-        seat.state = message.chartHash === null ? 'waiting' : 'ready';
+        if (message.chartHash === null) seat.state = 'waiting';
+        else {
+          if (!isPlacement(message.placement)) throw new Error('この配置は、アリーナでは選べません');
+          if (message.chartHash !== this.hashFor(message.placement)) throw new Error('同じ譜面を作れませんでした。アプリの版を確かめてください');
+          Object.assign(seat, { state: 'ready', placement: message.placement, chartHash: message.chartHash });
+        }
         return this.publish();
       case 'library': {
         if (!Array.isArray(message.hashes) || message.hashes.length > MAX_HASHES) throw new Error('所持譜面を読めません');
@@ -162,6 +171,7 @@ export class ArenaRoom {
         if (this.phase !== 'playing' || seat.state !== 'playing' || !isObject(message.progress)) return;
         seat.progress = this.cleanProgress(message.progress);
         this.dirty = true;
+        this.relay(seat, message.events);
         return;
       case 'result':
         if (this.phase !== 'playing' || seat.state !== 'playing') return;
@@ -180,10 +190,31 @@ export class ArenaRoom {
         this.startAt = null;
         for (const s of [...this.seats.values()]) {
           if (s.state === 'gone') this.seats.delete(s.id);
-          else s.state = 'waiting';
         }
+        this.shuffle();
         return this.publish();
     }
+  }
+
+  /** 配置の Seed を引き直す。前の対戦で覚えた並びは使えない */
+  private shuffle(): void {
+    if (this.chart) this.chart = { ...this.chart, placementSeed: this.newSeed() };
+    this.hashes.clear();
+    for (const s of this.seats.values()) Object.assign(s, { state: 'waiting', placement: null, chartHash: null });
+  }
+
+  private hashFor(placement: PlacementOption): string | null {
+    if (!this.base || !this.chart) return null;
+    const known = this.hashes.get(placement) ?? placedHash(this.base, placement, this.chart.placementSeed);
+    this.hashes.set(placement, known);
+    return known;
+  }
+
+  /** 相手のレーンを見せるための打鍵。順位には使わないので、形だけ確かめて配る */
+  private relay(from: Seat, raw: unknown): void {
+    const events = cleanEvents(raw);
+    if (!events) return;
+    for (const s of this.seats.values()) if (s !== from) s.send({ type: 'inputs', id: from.id, events });
   }
 
   private requireHost(seat: Seat): void {
@@ -209,7 +240,7 @@ export class ArenaRoom {
       const check = verifyRun(bundle);
       const problems = [...check.problems];
       const chart = this.chart!;
-      if (record.chartHash !== chart.chartHash) problems.push('この対戦の譜面ではありません');
+      if (record.chartHash !== seat.chartHash) problems.push('この対戦の譜面ではありません');
       if (record.initialRate !== 1) problems.push('速度を変えています');
       if (record.initialGaugeType !== chart.gaugeType) problems.push('ゲージが違います');
       if (JSON.stringify(record.judgeTiming?.windows) !== JSON.stringify(JUDGE_TIMINGS[chart.judgeTiming])) problems.push('判定幅が違います');
@@ -254,8 +285,9 @@ export class ArenaRoom {
       hostId: this.hostId,
       chart: this.chart,
       startAt: this.startAt,
-      players: [...this.seats.values()].map(({ id, name, state, rank, progress, verified, remarks, lamp }) => ({ id, name, state, rank, progress, verified, remarks, lamp })),
-      library: this.library,
+      players: [...this.seats.values()].map(({ id, name, state, placement, chartHash, rank, progress, verified, remarks, lamp }) => ({ id, name, state, placement, chartHash, rank, progress, verified, remarks, lamp })),
+      // 対戦中は毎秒2回配るので、使わない一覧は省く
+      library: this.phase === 'lobby' ? this.library : { ...this.library, shared: [] },
     };
   }
 

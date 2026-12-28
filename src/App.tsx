@@ -16,6 +16,7 @@ import { NoteColorPanel } from './components/NoteColorPanel';
 import { NoteDesignPanel } from './components/NoteDesignPanel';
 import { RensaraGapField } from './components/RensaraGapField';
 import { RensaraStylePicker } from './components/RensaraStylePicker';
+import { OpponentLane } from './components/OpponentLane';
 import { ReplayView } from './components/ReplayView';
 import { ResultView } from './components/ResultView';
 import { SavedRunResult } from './components/SavedRunResult';
@@ -1009,19 +1010,23 @@ export default function App() {
   const startAt = room?.phase === 'playing' ? room.startAt : null;
   const enterMatch = () => {
     const spec = room?.chart;
-    if (!spec || room.players.find((p) => p.id === myId)?.state !== 'playing') return;
+    const me = room?.players.find((p) => p.id === myId);
+    const base = arenaClient.baseChart();
+    if (!spec || !base || me?.state !== 'playing' || !me.chartHash || !me.placement) return;
+    const { chartHash, placement: myPlacement } = me;
     pausePlayback();
-    matchRef.current = { chartHash: spec.chartHash, started: false };
+    matchRef.current = { chartHash, started: false };
     setPlayResult(null);
     setShowCalibrationModal(false);
     setLoopStartMeasure(null);
     setLoopEndMeasure(null);
     setTargetTags([]);
     setSelectedPresetId('');
-    setGenConfig(structuredClone(spec.config));
+    if (spec.source.kind === 'generated') setGenConfig(structuredClone(spec.source.config));
+    else setBmsChart(base);
     setSettings((s) => ({
       ...s,
-      placement: spec.placement,
+      placement: myPlacement,
       placementSeed: spec.placementSeed,
       gaugeType: spec.gaugeType,
       judgeTiming: spec.judgeTiming,
@@ -1032,6 +1037,11 @@ export default function App() {
     setView('play');
   };
   const enterMatchRef = useRef(enterMatch);
+  useEffect(() => {
+    session.onInput = ({ lane, kind, chartMs }) => {
+      if (matchRef.current?.started) arenaClient.input(lane, kind === 'press', chartMs);
+    };
+  }, [session, arenaClient]);
   const beginMatch = () => {
     const match = matchRef.current;
     if (!match || match.started || computeChartHash(chart) !== match.chartHash) return;
@@ -2044,7 +2054,7 @@ export default function App() {
           judgeSkins={judgeSkins}
           mediaError={mediaError}
           arena={arena}
-          arenaSpec={{ config: genConfig, placement: settings.placement, placementSeed: settings.placementSeed, gaugeType: settings.gaugeType, judgeTiming: settings.judgeTiming }}
+          arenaSpec={{ source: { kind: 'generated', config: genConfig }, gaugeType: settings.gaugeType, judgeTiming: settings.judgeTiming }}
           onStartTraining={() => setView('play')}
           onLaunchSpec={handleLaunchSpec}
           onLoadSavedChart={handleLoadSavedChart}
@@ -2222,6 +2232,7 @@ export default function App() {
               )}
             </div>
           )}
+          <OpponentLane arena={arena} settings={settings} nowMs={() => audioRef.current?.getCurrentTimeMs() ?? 0} />
           <section className="control-section" ref={controlSectionRef}>
             <div className="panel" style={{ padding: '10px 14px' }}>
               <div className="panel-header" style={{ marginBottom: 6 }}>
@@ -2353,6 +2364,7 @@ export default function App() {
                     <button
                       key={o.id}
                       className={`pill ${settings.placement === o.id ? 'active' : ''}`}
+                      disabled={arena.state.room?.phase === 'playing'}
                       onClick={() => setSettings((s) => ({ ...s, placement: o.id, placementSeed: RANDOM_PLACEMENTS.includes(o.id) ? randomSeed() : s.placementSeed }))}
                     >
                       {o.label}
