@@ -65,7 +65,10 @@ const BAND_LABELS = [
 ] as const;
 
 interface ModeRange {
+  /** Lv.12 まではこの直線の上にある */
   bands: LevelSpan;
+  /** Lv.16 の帯。Lv.12 の帯から直線でつなぐ。なければ bands のまま */
+  topBand?: number;
   /** 目標の平均密度（鍵盤、打/秒）。Lv.12 まではこの直線の上にある */
   density: LevelSpan;
   /** Lv.16 の平均密度。Lv.13 からは濃淡で難しくするので、直線より低い */
@@ -80,10 +83,10 @@ const MODE_RANGES: Record<ChartMode, ModeRange> = {
   stairs: { bands: S9_TO_SPLUS, density: [8.5, 18.5], top: 16.2 },
   axis: { bands: S9_TO_SPLUS, density: [6, 15], top: 13.6 },
   chord: { bands: S9_TO_SPLUS, density: [8.5, 18], top: 16.3 },
-  gachi: { bands: [1, 8], density: [9.8, 15.3], top: 15 },
+  gachi: { bands: [1, 8], topBand: 9, density: [9.8, 15.3], top: 16.2 },
   sran: { bands: [1, 9], density: [9, 17.6], top: 16.2 },
-  zure: { bands: [1, 8], density: [7.4, 15.4], top: 15.9 },
-  cn: { bands: [LOWEST_BAND, 8], density: [4, 15], top: 16 },
+  zure: { bands: [1, 8], topBand: 9, density: [7.4, 15.4], top: 15.9 },
+  cn: { bands: [LOWEST_BAND, 8], topBand: 9, density: [4, 15], top: 19 },
   soflan: { bands: [1, 9], density: [8.5, 19], top: 16.4 },
   scratch: { bands: S9_TO_SPLUS, density: [7.2, 12], top: 11 },
   drill: { bands: S9_TO_SPLUS, density: [8.5, 18], top: 17 },
@@ -101,15 +104,24 @@ export const modeDensity = (mode: ChartMode, level: DifficultyLevel): number => 
   const { density, top } = MODE_RANGES[mode];
   if (level <= CONTRAST_FROM) return atLevel(density, level);
   const base = atLevel(density, CONTRAST_FROM);
-  return base + ((top - base) * (level - CONTRAST_FROM)) / (16 - CONTRAST_FROM);
+  return base + (top - base) * topProgress(level);
 };
 
-/** その系統が Lv.1〜16 で刻む帯の範囲 */
-export const modeBandSpan = (mode: ChartMode): LevelSpan => MODE_RANGES[mode].bands;
+/** Lv.12 で 0、Lv.16 で 1。上位のレベルだけを引き上げるときに使う */
+export const topProgress = (level: DifficultyLevel): number =>
+  Math.max(0, (level - CONTRAST_FROM) / (16 - CONTRAST_FROM));
+
+/** そのレベルが参考にした帯の位置。番号の間も連続した値で返す */
+export const modeBandAt = (mode: ChartMode, level: DifficultyLevel): number => {
+  const { bands, topBand } = MODE_RANGES[mode];
+  if (topBand === undefined || level <= CONTRAST_FROM) return atLevel(bands, level);
+  const base = atLevel(bands, CONTRAST_FROM);
+  return base + (topBand - base) * topProgress(level);
+};
 
 /** そのレベルが参考にした帯の番号（0 = ☆9 〜 9 = ☆12 S+。負は ☆8 以下） */
 export const levelBandIndex = (mode: ChartMode, level: DifficultyLevel): number =>
-  Math.round(atLevel(MODE_RANGES[mode].bands, level));
+  Math.round(modeBandAt(mode, level));
 
 export const levelBandLabel = (mode: ChartMode, level: DifficultyLevel): string =>
   BAND_LABELS[levelBandIndex(mode, level) - LOWEST_BAND];
