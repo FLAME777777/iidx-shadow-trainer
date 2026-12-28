@@ -506,6 +506,13 @@ export interface PlayHistoryEntry {
   judgeTiming?: JudgeTiming;
   /** レベルが CN の BMS 範囲のもの。IIDX の範囲とは別の物差しなので、まとめて集計しない */
   cnRange?: 'bms';
+  /** 譜面の ID。実際に流れた譜面（配置オプションの適用後）の中身から決まる */
+  chartHash?: string;
+  /** BAD と POOR の合計（空打ちの POOR を含む） */
+  bp?: number;
+  maxCombo?: number;
+  /** この譜面を通した回数。保存はせず、記録を読むたびに数える */
+  playCount?: number;
 }
 
 export interface ModeAnalyticsRow {

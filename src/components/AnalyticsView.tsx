@@ -9,6 +9,7 @@ import {
 import { JUDGE_TIMING_LABELS } from '../engine/judge';
 import type { CountermeasureLaunchSpec, DifficultyLevel, JudgeTiming } from '../engine/types';
 import type { RunHistory } from '../useRunHistory';
+import { PLACEMENT_LABELS } from './placementOptions';
 import { BackupPanel } from './BackupPanel';
 import { WeaknessPanel } from './WeaknessPanel';
 
@@ -227,6 +228,10 @@ export function AnalyticsView({
                   <th>BPM×倍率</th>
                   <th>ランプ</th>
                   <th>DJ / スコア率</th>
+                  <th>BP</th>
+                  <th>コンボ</th>
+                  <th>オプション</th>
+                  <th>回数</th>
                   <th>SD</th>
                   <th>弱点レーン</th>
                   <th>操作</th>
@@ -246,6 +251,10 @@ export function AnalyticsView({
                     <td>
                       <strong>{item.djLevel}</strong> ({(item.scoreRate * 100).toFixed(1)}%)
                     </td>
+                    <td>{item.bp ?? '-'}</td>
+                    <td>{item.maxCombo ?? '-'}</td>
+                    <td>{PLACEMENT_LABELS[item.placement] ?? item.placement}</td>
+                    <td>{item.playCount ?? '-'}</td>
                     <td>{item.sdMs !== null ? `±${item.sdMs}ms` : '-'}</td>
                     <td>{item.weakestLane !== null ? LANE_LABELS[item.weakestLane] : '-'}</td>
                     <td>

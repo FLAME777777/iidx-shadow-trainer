@@ -87,6 +87,22 @@ describe('プレイ記録の保存', () => {
     expect(toPlayHistory(await loadRuns()).map((e) => e.id)).toEqual([shifted.record.id]);
   });
 
+  it('譜面の ID・BP・コンボ・回数は、前からある記録にも補う', async () => {
+    const first = makeBundle(1);
+    const second = structuredClone(first);
+    second.record.id = second.record.entry.id = 'again';
+    await saveRun(first);
+    await saveRun(second);
+    const history = toPlayHistory(await loadRuns());
+    expect(history).toHaveLength(2);
+    const { digest, chartHash } = first.record;
+    for (const e of history) {
+      expect(e).toMatchObject({ chartHash, bp: digest.counts.BAD + digest.counts.POOR, maxCombo: digest.maxCombo, playCount: 2 });
+    }
+    // 補った項目は保存しない（成績そのものは書き換えない）
+    expect((await loadRuns()).every((r) => r.entry.playCount === undefined)).toBe(true);
+  });
+
   it('旧履歴は一度だけ取り込み、消した後に復活しない', async () => {
     const legacy = { ...makeBundle(1).record.entry, id: 'old-1' };
     expect(await importLegacyHistory([])).toBe(0);

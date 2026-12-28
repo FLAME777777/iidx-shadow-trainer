@@ -2,6 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { analyzeBmsSong, isBmsFileName, readBmsSong } from '../engine/bms/bmsFile';
 import type { BmsDetail, BmsSong } from '../engine/bms/bmsFile';
 import type { DifficultyTable, TableEntry } from '../engine/bms/difficultyTable';
+import { BMS_OPTION_LABELS } from '../engine/bms/bmsPlay';
+import type { ChartHistory } from '../engine/bms/bmsPlay';
+import { requestLibrary } from '../engine/bms/library';
+import { useBmsLibrary } from '../useBmsLibrary';
+import { BmsPlayImport } from './BmsPlayImport';
 import { BmsRadar } from './BmsRadar';
 import { BmsTablePanel, useBmsTables } from './BmsTablePanel';
 import { TraitTagList } from './ChartTraits';
@@ -36,11 +41,12 @@ function tableRows(table: DifficultyTable, level: string, owned: ReadonlyMap<str
 
 type Detail = { md5: string; result?: BmsDetail; error?: string };
 
-function MissingPanel({ entry }: { entry: TableEntry }) {
+function MissingPanel({ entry, history }: { entry: TableEntry; history?: ChartHistory }) {
   return (
     <div className="bms-detail">
       <strong>{entry.title}</strong>
       <span className="panel-sub">{entry.artist}</span>
+      {history && <PlayRecord history={history} />}
       <span className="panel-sub">この譜面は、読み込んだフォルダにありません。入手すると、レーダーを表示できます。</span>
       {entry.url && <a href={entry.url} target="_blank" rel="noreferrer noopener">曲の配布ページ</a>}
       {entry.urlDiff && <a href={entry.urlDiff} target="_blank" rel="noreferrer noopener">差分の配布ページ</a>}
@@ -48,7 +54,27 @@ function MissingPanel({ entry }: { entry: TableEntry }) {
   );
 }
 
-function BmsDetailPanel({ song }: { song: BmsSong }) {
+function PlayRecord({ history }: { history: ChartHistory }) {
+  const { best } = history;
+  return (
+    <dl className="bms-record">
+      <dt>ランプ</dt>
+      <dd>{best.lamp}{best.achievedAt !== null && `（${new Date(best.achievedAt).toLocaleDateString('ja-JP')}）`}</dd>
+      <dt>最小BP</dt>
+      <dd>{history.bestBp ?? '-'}</dd>
+      <dt>EXスコア</dt>
+      <dd>{history.bestExScore ?? '-'}</dd>
+      <dt>MAXコンボ</dt>
+      <dd>{history.maxCombo ?? '-'}</dd>
+      <dt>プレイ回数</dt>
+      <dd>{history.playCount}{history.lastPlayedAt !== null && `（最後 ${new Date(history.lastPlayedAt).toLocaleDateString('ja-JP')}）`}</dd>
+      <dt>オプション</dt>
+      <dd>{history.lastOption ? BMS_OPTION_LABELS[history.lastOption] : '-'}</dd>
+    </dl>
+  );
+}
+
+function BmsDetailPanel({ song, history }: { song: BmsSong; history?: ChartHistory }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   useEffect(() => {
     let alive = true;
@@ -64,6 +90,7 @@ function BmsDetailPanel({ song }: { song: BmsSong }) {
     <div className="bms-detail">
       <strong>{song.title}</strong>
       <span className="panel-sub">{song.artist}</span>
+      {history && <PlayRecord history={history} />}
       {!shown && <span className="panel-sub">計算中…</span>}
       {shown?.error && <div className="error-text">この譜面は読めません: {shown.error}</div>}
       {shown?.result && (
@@ -94,6 +121,9 @@ export function BmsSelectView() {
   const [level, setLevel] = useState('');
   const [ownedOnly, setOwnedOnly] = useState(false);
   const bmsTables = useBmsTables();
+  const library = useBmsLibrary();
+  const historyOf = (md5: string, sha256: string) =>
+    library?.histories.get(library.keyOf({ md5: md5 || null, sha256: sha256 || null }));
   const table = bmsTables.tables.find((t) => t.source === source);
   const runId = useRef(0);
   useEffect(() => () => void runId.current++, []);
@@ -101,6 +131,7 @@ export function BmsSelectView() {
   const addFiles = async (files: readonly File[]) => {
     const targets = files.filter((f) => isBmsFileName(f.name));
     const run = ++runId.current;
+    if (targets.length > 0) requestLibrary('scan', targets);
     if (targets.length === 0) return setProgress('BMS ファイル（.bms / .bme / .bml）が見つかりませんでした');
     const found = new Map(songs.map((s) => [s.md5, s]));
     let failed = 0;
@@ -166,6 +197,7 @@ export function BmsSelectView() {
         {progress && <span className="panel-sub" role="status">{progress}</span>}
       </div>
       <BmsTablePanel {...bmsTables} />
+      <BmsPlayImport playCount={library?.plays.length ?? 0} />
       <div className="mode-pills" role="group" aria-label="並べる譜面">
         <button className={`pill ${table ? '' : 'active'}`} aria-pressed={!table} onClick={() => setSource('')}>
           手元の譜面（{songs.length}）
@@ -210,7 +242,11 @@ export function BmsSelectView() {
           {!table && songs.length === 0 && <p className="panel-sub">フォルダを選ぶと、中の譜面がここに並びます。ファイルは端末の外に送りません。</p>}
           {rows.length > MAX_ROWS && <p className="panel-sub">ほか {rows.length - MAX_ROWS} 譜面。絞り込むと表示されます。</p>}
         </div>
-        {selected?.song ? <BmsDetailPanel song={selected.song} /> : selected?.entry && <MissingPanel entry={selected.entry} />}
+        {selected?.song ? (
+          <BmsDetailPanel song={selected.song} history={historyOf(selected.song.md5, '')} />
+        ) : (
+          selected?.entry && <MissingPanel entry={selected.entry} history={historyOf(selected.entry.md5, selected.entry.sha256)} />
+        )}
       </div>
     </div>
   );
