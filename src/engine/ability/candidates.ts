@@ -2,6 +2,7 @@ import { TARGET_LAMPS, chartResolver, lampRank, summarizePlays } from '../bms/bm
 import type { BmsChartInfo, BmsLamp, BmsOption, BmsPlay, TargetLamp } from '../bms/bmsPlay';
 import type { DifficultyTable } from '../bms/difficultyTable';
 import type { ChartAnalysis } from '../bms/playStore';
+import type { RivalCard } from '../versus/rivalCard';
 import { chartFeatures, levelIndex } from './difficulty';
 import type { ChartFeatures } from './difficulty';
 import { clearProbability, fitAbility } from './model';
@@ -38,6 +39,7 @@ export interface Profile {
   overallOnly: Ability;
   observations: Observation[];
   candidates: Candidate[];
+  rivals: RivalCard[];
 }
 
 export interface ProfileInput {
@@ -45,11 +47,12 @@ export interface ProfileInput {
   charts: readonly BmsChartInfo[];
   analyses: readonly ChartAnalysis[];
   tables: readonly DifficultyTable[];
+  rivals?: readonly RivalCard[];
   now: number;
   settings?: AbilitySettings;
 }
 
-export function buildProfile({ plays, charts, analyses, tables, now, settings = DEFAULT_ABILITY_SETTINGS }: ProfileInput): Profile {
+export function buildProfile({ plays, charts, analyses, tables, rivals = [], now, settings = DEFAULT_ABILITY_SETTINGS }: ProfileInput): Profile {
   const levels = levelIndex(tables);
   const byMd5 = new Map(analyses.map((a) => [a.md5, a]));
   const histories = summarizePlays(plays, chartResolver(charts));
@@ -97,7 +100,7 @@ export function buildProfile({ plays, charts, analyses, tables, now, settings = 
       chance: Object.fromEntries(TARGET_LAMPS.map((l) => [l, clearProbability(ability, l, features, { chart: key })])) as Record<TargetLamp, number>,
     });
   }
-  return { now, ability, overallOnly, observations, candidates };
+  return { now, ability, overallOnly, observations, candidates, rivals: [...rivals] };
 }
 
 /** まだ取っていないランプ */

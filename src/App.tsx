@@ -41,15 +41,14 @@ import {
   applyLevelScaling,
   beatToTimeMs,
   computeActualDensityStats,
-  createPlacementProcessor,
   generateChart,
   getGachiIntervalInfo,
-  rebuildMeasureStats,
   rescaleLevelKeepingEdits,
   resolveEffectiveJackGuardMs,
 } from './engine/generator';
 import type { PlacementProcessor } from './engine/generator';
-import { createArranger, densestSection } from './engine/arrange';
+import { buildPlayChart } from './engine/playChart';
+import { densestSection } from './engine/arrange';
 import { APP_NAME, SHARE_PREFIX, storageKey } from './engine/identity';
 import { laneDensityScale } from './engine/keyLanes';
 import { startSeedingTables } from './engine/bms/tableLoader';
@@ -342,30 +341,10 @@ export default function App() {
   const baseChart = useMemo(() => generateChart(genConfig), [genConfig]);
 
   const { chart, placementProcessor, placement, placementSeed } = useMemo(() => {
-    const effectiveGuard = resolveEffectiveJackGuardMs(
-      baseChart.config.sranGuardMs,
-      baseChart.config.jackMode
-    );
-    const placer = createPlacementProcessor(
-      settings.placement,
-      settings.placementSeed,
-      effectiveGuard,
-      baseChart.leadInBeats,
-      baseChart.config
-    );
-    const arrange = createArranger(baseChart.config, baseChart.leadInBeats, effectiveGuard);
-    const proc: PlacementProcessor = { process: (notes) => arrange(placer.process(notes)) };
-    const transformedNotes = proc.process(baseChart.notes);
-    const nextStats =
-      settings.placement === 'all-scratch' ||
-      settings.placement === 'no-scratch' ||
-      baseChart.config.scratchKeys ||
-      baseChart.config.arrange
-        ? rebuildMeasureStats(baseChart.measureStats, transformedNotes, baseChart.leadInBeats)
-        : baseChart.measureStats.map((s) => ({ ...s }));
+    const built = buildPlayChart(baseChart, settings.placement, settings.placementSeed);
     return {
-      chart: { ...baseChart, notes: transformedNotes, measureStats: nextStats },
-      placementProcessor: proc,
+      chart: built.chart,
+      placementProcessor: built.processor,
       placement: settings.placement,
       placementSeed: settings.placementSeed,
     };

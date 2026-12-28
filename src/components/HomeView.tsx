@@ -22,9 +22,10 @@ import { BmsSelectView } from './BmsSelectView';
 import { TraitTagList } from './ChartTraits';
 import { NoteColorPanel } from './NoteColorPanel';
 import { RecommendView } from './RecommendView';
+import { RivalView } from './RivalView';
 import { NoteDesignPanel } from './NoteDesignPanel';
 
-export type HomeTab = 'hub' | 'bms' | 'recommend' | 'analytics' | 'saved' | 'config';
+export type HomeTab = 'hub' | 'bms' | 'recommend' | 'rival' | 'analytics' | 'saved' | 'config';
 
 interface HomeViewProps {
   initialTab: HomeTab;
@@ -136,6 +137,12 @@ export function HomeView({
             リコメンド
           </button>
           <button
+            className={`pill ${tab === 'rival' ? 'active' : ''}`}
+            onClick={() => setTab('rival')}
+          >
+            ライバル
+          </button>
+          <button
             className={`pill ${tab === 'analytics' ? 'active' : ''}`}
             onClick={() => setTab('analytics')}
           >
@@ -220,10 +227,22 @@ export function HomeView({
             </p>
             <div className="hub-cta">リコメンドを開く →</div>
           </div>
+
+          <div className="hub-card" onClick={() => setTab('rival')}>
+            <div className="hub-badge">NEW</div>
+            <h2>8. ライバル</h2>
+            <p>
+              記録のカードを渡し合って、ランプ・スコア・傾向別に比べます。生成した譜面を送って、同じ譜面で勝負もできます。
+            </p>
+            <div className="hub-cta">ライバルを開く →</div>
+          </div>
         </div>
       )}
 
       {tab === 'bms' && <BmsSelectView />}
+      {tab === 'rival' && (
+        <RivalView runs={runHistory.completeRuns} onLoadSavedChart={onLoadSavedChart} onUpdateSettings={onUpdateSettings} />
+      )}
       {tab === 'recommend' && <RecommendView onLaunchSpec={onLaunchSpec} />}
 
       {tab === 'analytics' && (

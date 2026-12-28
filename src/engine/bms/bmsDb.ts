@@ -4,12 +4,13 @@ const DB_NAME = `${STORAGE_NAMESPACE}-bms-v1`;
 /**
  * 1 … 難易度表だけ
  * 2 … プレイ記録・譜面の情報・譜面の解析結果を足した。難易度表はそのまま引き継ぐ
+ * 3 … ライバルカードと、受け取った挑戦状を足した
  */
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
-export type BmsStoreName = 'tables' | 'meta' | 'plays' | 'charts' | 'analyses';
+export type BmsStoreName = 'tables' | 'meta' | 'plays' | 'charts' | 'analyses' | 'rivals' | 'challenges';
 const KEY_PATHS: Record<BmsStoreName, string | null> = {
-  tables: 'source', meta: null, plays: 'id', charts: 'md5', analyses: 'md5',
+  tables: 'source', meta: null, plays: 'id', charts: 'md5', analyses: 'md5', rivals: 'id', challenges: 'id',
 };
 
 export function openBmsDb(): Promise<IDBDatabase> {
