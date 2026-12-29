@@ -3,6 +3,8 @@ import type { IidxDifficulty } from '../iidx/scoreCsv';
 import type { Load } from './analyzeSong';
 import type { Blueprint, Figures, Profile, Provenance, SpeedBand } from './blueprint';
 import { trillBeats } from './drill';
+import pilot from './pilotNotes.json' with { type: 'json' };
+import type { Strength } from './scale';
 import { SONG_ENGINE_VERSION } from './steps';
 
 /**
@@ -26,6 +28,31 @@ export interface SongNote {
   practice?: string;
   sources: NoteSource[];
   sections: SectionNote[];
+  /** 機械で解析したもの（docs/chart-criteria.md）だけが持つ、出どころと検証の記録 */
+  analysis?: {
+    /** 解析基準の版と、読み取りに使ったプログラムの版 */
+    criteria: string;
+    parser: string;
+    /** 元データのハッシュ。データが変わったら、作り直す */
+    hash: string;
+    checkedOn: string;
+    /** A は譜面データを実際に数えたもの */
+    tier: 'A';
+    /** 最初のノーツから最後のノーツまで（秒）と、1秒あたりのノーツ数（平均・1秒の窓での最大） */
+    seconds: number;
+    nps: { mean: number; peak: number };
+    /**
+     * 元の譜面と照らし合わせて、特徴も似すぎの検査も通った Seed。アプリの中には元の譜面がなく、その場では確かめられないので、
+     * ドリルはこの中からだけ作る。engine が今の版と違えば、確かめ直すまで使わない。print は、同じ物ができることの確かめ用
+     */
+    engine: string;
+    seeds: Record<Strength, number[]>;
+    print: string;
+    /** どの対象として入れたか */
+    sets: string[];
+  };
+  /** 機械では決められず、人や解説の裏付けを待つ項目。ドリルは作れる */
+  unconfirmed?: string[];
 }
 
 export interface NoteSource {
@@ -90,6 +117,8 @@ export interface SectionNote {
   /** 根拠にした出所の番号（sources の並び） */
   evidence: number[];
   numbers: Partial<SectionNumbers>;
+  /** 譜面データを機械で数えた特徴。あれば numbers より優先する。鍵の番号も時刻も含まない */
+  measured?: Profile & { load: number };
   /** 数値の出どころ。measured は、手元の校正用データから測った候補を、人が承認したもの */
   numbersFrom?: 'commentary' | 'measured';
 }
@@ -103,7 +132,7 @@ export interface Pending {
 
 export function pendingOf(note: SongNote): Pending[] {
   return note.sections.flatMap((s, i) => {
-    if (s.role === 'rest') return [];
+    if (s.role === 'rest' || s.measured) return [];
     const needed: (keyof SectionNumbers)[] = [...REQUIRED];
     if (s.trend) needed.push('bpmTo');
     if (s.loads.includes('cn')) needed.push('cnRate');
@@ -141,6 +170,7 @@ const ratioOf = (v: number) => [{ count: Math.floor(v), share: 1 - (v % 1) }, { 
 
 /** 区間のメモを、合成に使う形にする。曲ごとの数値は numbers だけから取り、残りはどの曲にも同じ「ふつう」を使う */
 export function profileOfNote(note: SectionNote & { numbers: SectionNumbers }): Profile {
+  if (note.measured) return note.measured;
   // 帯があれば、区間の平均は帯から決める
   const mean = (key: 'notesPerBeat' | 'meanSize' | 'scratchPerBeat') => note.bands!.reduce((sum, b) => sum + b[key] * b.bars, 0) / note.bands!.reduce((sum, b) => sum + b.bars, 0);
   const s = note.bands ? { ...note, numbers: { ...note.numbers, notesPerBeat: mean('notesPerBeat'), meanSize: mean('meanSize'), scratchPerBeat: mean('scratchPerBeat') } } : note;
@@ -184,9 +214,13 @@ export function profileOfNote(note: SectionNote & { numbers: SectionNumbers }): 
 }
 
 const provenanceOf = (note: SongNote): Provenance => ({
-  obtained: 'commentary', note: note.sources.filter((s) => s.read !== 'unread').map((s) => s.url || s.title).join(' '),
+  obtained: note.analysis ? 'measured' : 'commentary', note: note.sources.filter((s) => s.read !== 'unread').map((s) => s.url || s.title).join(' '),
   license: 'own-summary', analysis: 'any', output: { save: true, distribute: true },
 });
+
+/** この曲メモで使ってよい Seed。解説から書いたものは null（好きな Seed で作れる） */
+export const seedsOfNote = ({ analysis }: SongNote): Record<Strength, number[]> | null =>
+  analysis ? (analysis.engine === SONG_ENGINE_VERSION ? analysis.seeds : { gentle: [], same: [], hard: [] }) : null;
 
 export const noteChartId = (note: Pick<SongNote, 'songId' | 'difficulty'>): string => `iidx:${note.songId}:${note.difficulty}`;
 
@@ -205,12 +239,12 @@ export function blueprintOfNote(note: SongNote): Blueprint | null {
     blocks: [],
     hard: ready.map(({ s, i }, k) => ({
       ...profiles[k], bars: s.numbers.bars, position: i / Math.max(1, note.sections.length - 1), reasons: s.loads,
-      main: s.main[0], score: density(profiles[k]), load: 0, flow: new Array<number>(s.numbers.bars).fill(1),
+      main: s.main[0], score: density(profiles[k]), load: s.measured?.load ?? 0, flow: new Array<number>(s.numbers.bars).fill(1),
     })),
   };
 }
 
-export const SONG_NOTES: readonly SongNote[] = [
+const WRITTEN: readonly SongNote[] = [
   {
     songId: 'mei', title: '冥', artist: 'Amuro vs Killer', aliases: ['めい', 'mei'],
     difficulty: 'ANOTHER', level: 12, noteCount: 2000, bpm: { min: 66, max: 200 },
@@ -312,4 +346,10 @@ export const SONG_NOTES: readonly SongNote[] = [
       },
     ],
   },
+];
+
+/** 解説から書いたものが先。同じ譜面が両方にあれば、書いたほうを使う */
+export const SONG_NOTES: readonly SongNote[] = [
+  ...WRITTEN,
+  ...(pilot as unknown as SongNote[]).filter((p) => !WRITTEN.some((w) => noteChartId(w) === noteChartId(p))),
 ];

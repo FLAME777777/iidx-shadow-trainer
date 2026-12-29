@@ -13,7 +13,7 @@ import type { Catalog, CatalogChart, GapPart } from '../engine/song/catalog';
 import { STRENGTH_LABELS } from '../engine/song/scale';
 import { COLUMNS, NO_FILTERS, RECENT_DAYS, filterCharts, foldersOf, levelsOf, sortCharts, withAppRecords } from '../engine/song/songList';
 import type { ColumnId, Filters, Sort } from '../engine/song/songList';
-import { blueprintOfNote, pendingOf } from '../engine/song/songNotes';
+import { blueprintOfNote, pendingOf, seedsOfNote } from '../engine/song/songNotes';
 import type { SongNote } from '../engine/song/songNotes';
 import type { ChartData, ChartSource, CountermeasureLaunchSpec } from '../engine/types';
 import { takeMenuInput } from '../menuInput';
@@ -392,7 +392,8 @@ function NotePanel({ note, chart, onPlay }: { note: SongNote; chart: CatalogChar
   const roles = { hard: '難所', sustained: '休みなし', rest: '回復' } as const;
   return (
     <section>
-      <h4 className="analysis-sub">曲メモ（解説から書き起こしたもの）</h4>
+      <h4 className="analysis-sub">曲メモ（{note.analysis ? '機械で解析したもの' : '解説から書き起こしたもの'}）</h4>
+      {note.analysis && <p className="panel-sub">譜面データを数えた結果だけで書いてあります。1秒に平均{note.analysis.nps.mean}ノーツ、いちばん濃い1秒は{note.analysis.nps.peak}ノーツ、長さは{note.analysis.seconds}秒。解説での裏付けは、下の「要確認の項目」が残っています。</p>}
       {note.practice && <p className="panel-sub">{note.practice}</p>}
       <ul className="weak-retry">
         {note.sections.map((s) => (
@@ -400,13 +401,19 @@ function NotePanel({ note, chart, onPlay }: { note: SongNote; chart: CatalogChar
         ))}
       </ul>
       {blueprint
-        ? <DrillMaker blueprint={blueprint} original={null} suggested={chart.fit?.strength} onPlay={onPlay} />
+        ? <DrillMaker blueprint={blueprint} original={null} verified={seedsOfNote(note)} suggested={chart.fit?.strength} onPlay={onPlay} />
         : <p className="panel-sub">解説だけでは数値が決まらないので、この曲のドリルはまだ作れません。</p>}
-      {note.sections.some((s) => s.numbersFrom === 'measured') && <p className="panel-sub">区間の長さ・BPM・密度などの数値は、解説には書かれていないので、実測候補に基づいています。</p>}
+      {!note.analysis && note.sections.some((s) => s.numbersFrom === 'measured') && <p className="panel-sub">区間の長さ・BPM・密度などの数値は、解説には書かれていないので、実測候補に基づいています。</p>}
       {pending.length > 0 && (
         <details>
           <summary>要確認の項目（{pending.reduce((s, p) => s + p.items.length, 0)}）</summary>
           <ul className="weak-retry">{pending.map((p) => <li key={p.section}>{p.where}: {p.items.join('、')}</li>)}</ul>
+        </details>
+      )}
+      {note.unconfirmed && note.unconfirmed.length > 0 && (
+        <details>
+          <summary>要確認の項目（{note.unconfirmed.length}）</summary>
+          <ul className="weak-retry">{note.unconfirmed.map((u) => <li key={u}>{u}</li>)}</ul>
         </details>
       )}
       <details>
