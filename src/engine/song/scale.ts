@@ -107,13 +107,22 @@ export function scaleProfile<T extends Target>(profile: T, main: Load, strength:
         thicken(p, 0.12);
         p.micro.rate = clamp(p.micro.rate + 0.06);
         if (p.micro.gapsMs.length === 0) p.micro.gapsMs = [12, 20, 30];
-      } else tune.thinFillers = 0.2;
+      } else {
+        tune.thinFillers = 0.2;
+        // 短い連打は減らすと別のものになるので残し、まわりの同時押しを軽くする
+        if (p.figures?.bursts) thicken(p, -0.2);
+      }
       break;
     case 'sofran':
       tune.grace = hard ? 0 : 0.5;
       tune.afterChange = hard ? 1 : -1;
       // 縦連の繰り返しも主役なら、それは残して合いの手を抜く
-      if (!hard && p.figures?.ostinato) tune.thinFillers = 0.4;
+      if (!hard && p.figures?.ostinato) {
+        tune.thinFillers = 0.2;
+        // 合いの手だけを抜くと縦連の割合が上がるので、縦連も一緒に減らす
+        p.figures.ostinato.hits = p.figures.ostinato.hits.map((h) => Math.max(1, h - 1));
+        p.figures.ostinato.pairs = p.figures.ostinato.pairs.map((n) => Math.max(0, n - 1));
+      }
       break;
     case 'delay':
       p.micro.rate = clamp(p.micro.rate * (hard ? 1.3 : 0.7), 0, 0.7);

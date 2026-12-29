@@ -47,7 +47,7 @@ export interface Profile {
   /** 1〜7鍵の同時押しの割合 */
   sizes: number[];
   /** 1拍の中のリズムの種類と割合。grid 等分のうち count か所で叩く。どこで叩くかは持たない。grid 0 は、どの刻みにも乗らない拍 */
-  rhythms: { grid: number; count: number; share: number }[];
+  rhythms: { grid: number; count: number; share: number; /** count のうち、裏の16分（8分の間）で叩く数。分からなければ書かない */ off?: number }[];
   /** 拍の頭で叩く割合 */
   onBeat: number;
   /** 直前のまとまりと同じ鍵を含む割合・1つおきに同じ鍵を含む割合 */
@@ -78,6 +78,8 @@ export interface Figures {
   ostinato?: {
     /** 鍵ごとの、1小節に叩く回数。数が、そのまま繰り返す鍵の数になる */
     hits: number[];
+    /** 鍵ごとの、1小節で16分の間隔になる回数。3連打は2回と数える */
+    pairs: number[];
     /** 1つ目の鍵の、16分で続く最大の回数。ほかの鍵は1つ少ない */
     run: number;
     /** 区間の頭から、どれだけの割合で続くか */
@@ -85,8 +87,8 @@ export interface Figures {
     /** 4拍目だけ形の変わる小節の数 */
     exceptions: number;
   };
-  /** 1つの鍵を16分で続けて叩く、短い連打 */
-  bursts?: { hits: number; times: number };
+  /** 1つの鍵を続けて叩く、短い連打。step は間隔（拍） */
+  bursts?: { hits: number; times: number; step: 0.25 | 0.5 };
   /** 階段の流れ。同時押しが混じっていても、隣の鍵へ同じ向きに4打以上続いていれば数える。打鍵のうちの割合 */
   climb?: number;
   /** 軸。厚い同時押しの中でも、同じ鍵が等間隔で8回以上続いていれば数える。区間の長さのうちの割合の、下限 */

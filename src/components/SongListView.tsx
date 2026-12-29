@@ -356,7 +356,7 @@ function NotePanel({ note, chart, onPlay }: { note: SongNote; chart: CatalogChar
         <summary>もとにした資料</summary>
         <ul className="weak-retry">
           {note.sources.map((s) => (
-            <li key={s.url}><a href={s.url} target="_blank" rel="noreferrer noopener">{s.title}</a> <span className="panel-sub">{{ full: '読んだ', digest: '要点を受け取った', excerpt: '検索の抜粋だけ', unread: 'まだ読めていない' }[s.read]}（{s.checkedOn}）</span></li>
+            <li key={s.title}>{s.url ? <a href={s.url} target="_blank" rel="noreferrer noopener">{s.title}</a> : s.title} <span className="panel-sub">{{ full: '読んだ', digest: '要点を受け取った', excerpt: '検索の抜粋だけ', unread: 'まだ読めていない' }[s.read]}（{s.checkedOn}）</span></li>
           ))}
         </ul>
       </details>

@@ -10,6 +10,7 @@ import type { Blueprint, Figures, Profile } from './blueprint';
 import { DRILL_SECONDS, makeDrill, targetsOf } from './drill';
 import type { Drill, DrillPart } from './drill';
 import type { Strength } from './scale';
+import { mixOf } from './mix';
 import { checkSimilarity, compareRegions, DEFAULT_LIMITS } from './similarity';
 import type { Similarity, SimilarityCheck, SimilarityLimits } from './similarity';
 import { SONG_ENGINE_VERSION, climbShare, stepsOf, within } from './steps';
@@ -88,6 +89,19 @@ function climbCheck(climb: number, { data }: Drill, { fromBeat, toBeat }: DrillP
   return { label: '階段の流れ', target: climb, actual, ok: Math.abs(actual - climb) <= Math.max(0.15, climb * 0.4) };
 }
 
+/** メモにない要素が、主役のように混ざっていないか */
+const STRANGER = { jack: 0.1, trill: 0.35 };
+function strangers({ units, figures }: Profile, { data }: Drill, { fromBeat, toBeat }: DrillPart): FeatureCheck[] {
+  const mix = mixOf(data, fromBeat, toBeat);
+  const jack = (units.jack ?? 0) + (units.microJack ?? 0);
+  // 繰り返しのリズムは、合いの手と交互に並びやすい
+  const trill = Math.max(units.trill ?? 0, figures?.ostinato ? 0.15 : 0);
+  return [
+    { label: '16分の縦連の多すぎ', target: jack, actual: mix.jack, ok: mix.jack <= jack + STRANGER.jack },
+    { label: 'トリル状の打鍵の多すぎ', target: trill, actual: mix.trill, ok: mix.trill <= trill + STRANGER.trill },
+  ];
+}
+
 export interface PartReport {
   hard: number;
   features: FeatureCheck[];
@@ -125,6 +139,7 @@ function inspect(blueprint: Blueprint, targets: readonly Profile[], drill: Drill
       features.push({ label: '軸の続く長さ', target: target.figures.anchor, actual, ok: actual >= target.figures.anchor - 0.02 });
     }
     if (target.figures?.climb) features.push(climbCheck(target.figures.climb, drill, part));
+    if (blueprint.provenance.obtained === 'commentary') features.push(...strangers(target, drill, part));
     const section = original?.analysis.sections[part.hard];
     const similarity = original && section && whole ? compareRegions({ data: drill.data, ...part }, { data: original.data, fromBeat: section.fromBeat, toBeat: section.toBeat }, whole) : null;
     return { hard: part.hard, features, kept: features.filter((f) => f.ok).length / features.length, similarity, check: similarity && checkSimilarity(similarity, limits) };

@@ -28,6 +28,7 @@ export interface SongNote {
 }
 
 export interface NoteSource {
+  /** 口述のように、ページのないものは空 */
   url: string;
   title: string;
   /** commentary は解説・コメント（主）、data は譜面情報（従） */
@@ -51,11 +52,16 @@ export interface SectionNumbers {
   /** 1回に押す鍵の数の平均（皿を除く） */
   meanSize: number;
   scratchPerBeat: number;
+  /** 裏の16分（8分の間）を、1拍に何回叩くか。その平均の鍵数 */
+  offPerBeat?: number;
+  offSize?: number;
+  /** 直前と同じ鍵を含む打鍵の割合 */
+  repeat?: number;
   cnRate?: number;
   microRate?: number;
 }
 const NUMBER_LABELS: Record<keyof SectionNumbers, string> = {
-  bars: '長さ（小節）', bpm: 'BPM', bpmTo: '終わりの BPM', notesPerBeat: '1拍あたりのノーツ数', meanSize: '同時押しの平均', scratchPerBeat: '1拍あたりの皿', cnRate: 'CN の割合', microRate: 'ズレの割合',
+  bars: '長さ（小節）', bpm: 'BPM', bpmTo: '終わりの BPM', notesPerBeat: '1拍あたりのノーツ数', meanSize: '同時押しの平均', scratchPerBeat: '1拍あたりの皿', offPerBeat: '裏の16分の回数', offSize: '裏の16分の鍵数', repeat: '直前と同じ鍵の割合', cnRate: 'CN の割合', microRate: 'ズレの割合',
 };
 const REQUIRED = ['bars', 'bpm', 'notesPerBeat', 'meanSize', 'scratchPerBeat'] as const;
 
@@ -122,20 +128,28 @@ const ratioOf = (v: number) => [{ count: Math.floor(v), share: 1 - (v % 1) }, { 
 
 /** 区間のメモを、合成に使う形にする。曲ごとの数値は numbers だけから取り、残りはどの曲にも同じ「ふつう」を使う */
 export function profileOfNote(s: SectionNote & { numbers: SectionNumbers }): Profile {
-  const { bars, bpm, bpmTo, notesPerBeat, meanSize, scratchPerBeat, cnRate = 0, microRate = 0 } = s.numbers;
+  const { bars, bpm, bpmTo, notesPerBeat, meanSize, scratchPerBeat, offPerBeat, offSize = 1, cnRate = 0, microRate = 0 } = s.numbers;
   const beatMs = 60_000 / bpm;
   const onsets = Math.max(0.25, (notesPerBeat - scratchPerBeat) / meanSize);
-  const grid = [2, 4, 6, 8, 12].find((g) => onsets <= g) ?? 12;
+  const gridOf = (count: number) => [2, 4, 6, 8, 12].find((g) => count <= g) ?? 12;
+  // 8分の位置と裏の16分は、押す数がはっきり違う（裏は1鍵のことが多い）ので、分かっていれば分けて決める
+  const split = offPerBeat === undefined ? null : { on: Math.min(2, Math.max(0.25, onsets - offPerBeat)), off: Math.min(2, offPerBeat) };
+  const onSize = split && Math.max(1, (notesPerBeat - scratchPerBeat - split.off * offSize) / split.on);
+  const offs = split && sizesOf(offSize);
+  const sizes = split ? sizesOf(onSize!).map((v, k) => (v * split.on + offs![k] * split.off) / (split.on + split.off)) : sizesOf(meanSize);
   const [jack, axis, trill, stairs] = [share(s, 'jack'), share(s, 'axis'), share(s, 'trill'), share(s, 'stairs')];
   const steps = bpmTo === undefined ? 0 : Math.min(bars * 4 - 1, Math.max(3, Math.round(Math.abs(bpmTo - bpm) / 10)));
   return {
-    notesPerBeat, sizes: sizesOf(meanSize),
-    rhythms: ratioOf(onsets).map(({ count, share: of }) => ({ grid, count, share: of })),
+    notesPerBeat, sizes,
+    rhythms: split
+      ? ratioOf(split.on).flatMap((on) => ratioOf(split.off).map((off) => ({ grid: 4, count: on.count + off.count, share: on.share * off.share, off: off.count })))
+      : ratioOf(onsets).map(({ count, share: of }) => ({ grid: gridOf(count), count, share: of })),
     onBeat: 0.95,
     // 同じ鍵へ戻る割合は、押す数で決まる分（同じ 710 区間の中央値に合わせた線）に、縦連・軸・トリルの分を足す
-    repeat: 0.13 * (meanSize - 1) + jack / 2, alternate: Math.min(0.9, 0.13 + 0.37 * (meanSize - 1) + axis / 3 + trill / 2),
+    repeat: s.numbers.repeat ?? 0.13 * (meanSize - 1) + jack / 2, alternate: Math.min(0.9, 0.13 + 0.37 * (meanSize - 1) + axis / 3 + trill / 2),
     units: Object.fromEntries((Object.keys(s.patterns) as (keyof SectionNote['patterns'])[]).filter((u) => u !== 'stairs').map((u) => [u, share(s, u)])),
-    axisBeats: axis > 0 ? 0.5 : 0, // 軸は、同じ鍵が続いて初めて軸になる
+    // 同じ鍵が 230ms より詰まると、軸ではなく縦連になる
+    axisBeats: axis > 0 ? ([0.5, 1, 2].find((b) => b * beatMs >= 230) ?? 2) : 0, // 軸は、同じ鍵が続いて初めて軸になる
     jackMax: axis > 0 ? 16 : jack > 0 ? 4 : 2, jackMs: beatMs / (jack > 0 ? 4 : 2),
     scratch: { perBeat: ratioOf(scratchPerBeat), withKeys: 0.5, minMs: Math.min(1000, beatMs / Math.max(1, Math.ceil(scratchPerBeat))) },
     cn: { rate: cnRate, beats: cnRate > 0 ? [{ length: 1, share: 1 }] : [], maxHeld: cnRate > 0 ? 2 : 0 },
@@ -147,7 +161,7 @@ export function profileOfNote(s: SectionNote & { numbers: SectionNumbers }): Pro
 }
 
 const provenanceOf = (note: SongNote): Provenance => ({
-  obtained: 'commentary', note: note.sources.filter((s) => s.read !== 'unread').map((s) => s.url).join(' '),
+  obtained: 'commentary', note: note.sources.filter((s) => s.read !== 'unread').map((s) => s.url || s.title).join(' '),
   license: 'own-summary', analysis: 'any', output: { save: true, distribute: true },
 });
 
@@ -183,29 +197,32 @@ export const SONG_NOTES: readonly SongNote[] = [
       { url: 'https://w.atwiki.jp/bemani2sp/pages/53.html', title: 'beatmania IIDX SP攻略 @ wiki「冥」', kind: 'commentary', read: 'digest', checkedOn: '2026-12-28' },
       { url: 'https://dic.nicovideo.jp/a/%E5%86%A5', title: 'ニコニコ大百科「冥」', kind: 'commentary', read: 'full', checkedOn: '2026-12-28' },
       { url: 'https://w.atwiki.jp/bemani2sp11/pages/19.html', title: '☆12 難易度表の属性欄', kind: 'data', read: 'full', checkedOn: '2026-12-26' },
+      { url: '', title: 'プレイヤーの所見（口述）', kind: 'commentary', read: 'digest', checkedOn: '2026-12-29' },
     ],
     sections: [
       {
-        role: 'hard', where: '前半', why: 'BPM200 で、密度の高い階段にトリルと乱打が混じる。後の区間とは求められる力が違う',
-        loads: ['density'], main: ['density'], patterns: { stairs: 'main', randa: 'some', trill: 'little' }, evidence: [0, 2],
-        numbers: { bars: 8, bpm: 200, notesPerBeat: 5.2, meanSize: 1.74, scratchPerBeat: 0.09 }, numbersFrom: 'measured',
+        role: 'hard', where: '前半', why: 'BPM200 で、密度の高い階段にトリルと乱打が混じり、乱打には2連までの微縦連もある。後の区間とは求められる力が違う',
+        loads: ['density', 'jack'], main: ['density'], patterns: { stairs: 'main', randa: 'some', trill: 'little' },
+        figures: { bursts: { hits: 2, times: 2, step: 0.25 } }, evidence: [0, 2, 3],
+        numbers: { bars: 8, bpm: 200, notesPerBeat: 5.2, meanSize: 1.74, scratchPerBeat: 0.09, offPerBeat: 1.19, offSize: 1.11, repeat: 0.16 }, numbersFrom: 'measured',
       },
       {
         role: 'hard', where: '中盤（BPM100 から 200 への加速）', why: '曲でいちばんの難所。2つの鍵が単純なリズムの縦連を繰り返し、BPM が10ずつ上がるにつれて、横への認識が追いつかなくなる。加速しきった所に32分もある',
         loads: ['sofran', 'jack', 'density', 'scratch'], main: ['sofran', 'jack'], patterns: { randa: 'main', jack: 'some' }, trend: 'up',
-        figures: { ostinato: { hits: [10, 8], run: 3, share: 0.8, exceptions: 1 } }, evidence: [0, 1, 2],
+        figures: { ostinato: { hits: [9, 6], pairs: [3, 1], run: 3, share: 0.8, exceptions: 1 } }, evidence: [0, 1, 2],
         numbers: { bars: 15, bpm: 100, bpmTo: 200, notesPerBeat: 7.7, meanSize: 1.69, scratchPerBeat: 0.47 }, numbersFrom: 'measured',
       },
       { role: 'rest', where: '加速の直後', why: 'ゲージを大きく回復できるとされる', loads: [], main: [], patterns: {}, evidence: [0], numbers: {} },
       {
-        role: 'hard', where: '後半', why: '軸を押しながらの、厚い同時押しが続く。中盤より弱いだけで、易しくはない',
-        loads: ['jack', 'chord', 'density'], main: ['jack', 'chord'], patterns: { axis: 'main', chord: 'some' }, evidence: [0],
-        numbers: { bars: 6, bpm: 200, notesPerBeat: 5.65, meanSize: 2.25, scratchPerBeat: 0.08 }, numbersFrom: 'measured',
+        role: 'hard', where: '後半', why: '8分の厚い同時押しと階段が主体で、軸も押し続ける。3連の縦連が2回入る（ラスト直前の3連打とは別）。中盤より弱いだけで、易しくはない',
+        loads: ['jack', 'chord', 'density'], main: ['jack', 'chord'], patterns: { axis: 'main', stairs: 'main', chord: 'some' },
+        figures: { bursts: { hits: 3, times: 2, step: 0.5 } }, evidence: [0, 3],
+        numbers: { bars: 6, bpm: 200, notesPerBeat: 5.65, meanSize: 2.25, scratchPerBeat: 0.08, offPerBeat: 0.46, offSize: 1.09, repeat: 0.31 }, numbersFrom: 'measured',
       },
       {
         role: 'hard', where: 'ラスト直前', why: '同時押しの中に、16分の3連打が2回ある。3連打の真ん中を捨て、8分で押す人が多い',
-        loads: ['jack', 'chord'], main: ['jack', 'chord'], patterns: { chord: 'main', jack: 'little' }, figures: { bursts: { hits: 3, times: 2 } }, evidence: [0],
-        numbers: { bars: 2, bpm: 200, notesPerBeat: 6.65, meanSize: 2.41, scratchPerBeat: 0 }, numbersFrom: 'measured',
+        loads: ['jack', 'chord'], main: ['jack', 'chord'], patterns: { chord: 'main', stairs: 'main', jack: 'little' }, figures: { bursts: { hits: 3, times: 2, step: 0.25 } }, evidence: [0],
+        numbers: { bars: 2, bpm: 200, notesPerBeat: 6.65, meanSize: 2.41, scratchPerBeat: 0, offPerBeat: 0.75, offSize: 1, repeat: 0.45 }, numbersFrom: 'measured',
       },
     ],
   },

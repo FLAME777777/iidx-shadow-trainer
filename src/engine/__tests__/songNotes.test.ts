@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { analyzeSong } from '../song/analyzeSong';
 import { profileOf } from '../song/blueprint';
 import { makeDrill } from '../song/drill';
+import { mixOf } from '../song/mix';
+import type { Mix } from '../song/mix';
 import { STRENGTHS } from '../song/scale';
 import { anchorShare, laneRepeats, practiceFor } from '../song/songPractice';
 import { SONG_NOTES, blueprintOfNote, noteChartId, pendingOf, sizesOf } from '../song/songNotes';
@@ -94,5 +96,35 @@ describe('冥のドリル', () => {
     const own = data.notes.filter((n) => n.t >= parts[3].fromBeat && n.t < parts[3].toBeat);
     const threes = own.filter((n) => [0.25, 0.5].every((d) => own.some((m) => m.l === n.l && Math.abs(m.t - n.t - d) < 0.01)));
     expect(threes.length).toBeGreaterThanOrEqual(2);
+  });
+  it('どの段階でも、縦連とトリル状の打鍵が、メモより多く混ざらない', () => {
+    for (const s of STRENGTHS) {
+      const mixes = [1, 2, 3, 4, 5].flatMap((seed) => {
+        const { data, parts } = makeDrill(blueprint, s, seed);
+        return parts.map((p) => ({ hard: p.hard, ...mixOf(data, p.fromBeat, p.toBeat) }));
+      });
+      const mean = (hard: number, key: keyof Mix) => {
+        const own = mixes.filter((m) => m.hard === hard);
+        return own.reduce((sum, m) => sum + m[key], 0) / own.length;
+      };
+      // 前半は、2連までの微縦連が少しだけ
+      expect(mean(0, 'doubles')).toBeGreaterThan(0.1);
+      expect(mean(0, 'triples')).toBe(0);
+      // 中盤の縦連は 25% ほど。控えめは、それより少ない
+      expect(mean(1, 'jack')).toBeLessThan(s === 'gentle' ? 0.24 : 0.3);
+      // 後半は8分と階段が主体で、トリル状にならない
+      expect(mean(2, 'eighth')).toBeGreaterThan(0.5);
+      expect(mean(2, 'stairs')).toBeGreaterThan(0.35);
+      for (const hard of [2, 3]) {
+        expect(mean(hard, 'trill')).toBeLessThan(0.15);
+        expect(mean(hard, 'offSize')).toBeLessThan(1.2);
+      }
+    }
+  });
+  it('後半に、8分の3連が2回以上ある', () => {
+    const { data, parts } = makeDrill(blueprint, 'same', 4);
+    const own = data.notes.filter((n) => n.l > 0 && n.t >= parts[2].fromBeat && n.t < parts[2].toBeat);
+    const has = (l: number, t: number) => own.some((m) => m.l === l && Math.abs(m.t - t) < 0.01);
+    expect(own.filter((n) => !has(n.l, n.t - 0.5) && has(n.l, n.t + 0.5) && has(n.l, n.t + 1) && !has(n.l, n.t + 1.5)).length).toBeGreaterThanOrEqual(2);
   });
 });
