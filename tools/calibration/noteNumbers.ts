@@ -89,6 +89,7 @@ if (blueprint) {
       }));
       line('元  ', [mixOf(data, region.fromBeat, region.toBeat)]);
       line('生成', made.flatMap(({ drill }) => drill.parts.filter((q) => q.hard === hard).map((q) => mixOf(drill.data, q.fromBeat, q.toBeat))));
+      console.log(`    似すぎで落ちた基準: ${(['onsetF1', 'countCorrelation', 'moveOverlap', 'sharedRun'] as const).map((k) => `${k} ${rows.filter((r) => !checkSimilarity(r.near)[k]).length}`).join(' ')}`);
       const missed = new Map<string, number>();
       for (const r of rows) for (const f of r.real) if (!f.ok) missed.set(f.label, (missed.get(f.label) ?? 0) + 1);
       console.log(`  区間${index}（${rows.length}本） 元との特徴の一致 ${mean(rows.map((r) => r.real.filter((f) => f.ok).length)).toFixed(1)}/${rows[0]?.real.length} 負荷 ×${(mean(rows.map((r) => r.load)) / loadIn(data, region.fromBeat, region.toBeat)).toFixed(2)} 似すぎの検査 ${rows.filter((r) => r.passed).length}/${rows.length} 指の動きの一致 最大${Math.max(...rows.map((r) => r.near.moveOverlap)).toFixed(2)} 並びの続き 最大${Math.max(...rows.map((r) => r.near.sharedRun))} 鍵のリズムが元と同じ小節のある本数 ${rows.filter((r) => r.copied).length} 外れ ${[...missed].map(([l, n]) => `${l}(${n})`).join(' ')}`);

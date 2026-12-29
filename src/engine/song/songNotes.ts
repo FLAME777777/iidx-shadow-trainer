@@ -2,6 +2,7 @@ import type { NoteUnit } from '../chartTraits';
 import type { IidxDifficulty } from '../iidx/scoreCsv';
 import type { Load } from './analyzeSong';
 import type { Blueprint, Figures, Profile, Provenance } from './blueprint';
+import { trillBeats } from './drill';
 import { SONG_ENGINE_VERSION } from './steps';
 
 /**
@@ -130,7 +131,10 @@ const ratioOf = (v: number) => [{ count: Math.floor(v), share: 1 - (v % 1) }, { 
 export function profileOfNote(s: SectionNote & { numbers: SectionNumbers }): Profile {
   const { bars, bpm, bpmTo, notesPerBeat, meanSize, scratchPerBeat, offPerBeat, offSize = 1, cnRate = 0, microRate = 0 } = s.numbers;
   const beatMs = 60_000 / bpm;
-  const onsets = Math.max(0.25, (notesPerBeat - scratchPerBeat) / meanSize);
+  const roll = s.figures?.movingTrill;
+  const all = Math.max(0.25, (notesPerBeat - scratchPerBeat) / meanSize);
+  // 移っていくトリルは別に置くので、残りの拍の打鍵の数を求める
+  const onsets = roll ? Math.max(0.25, (all * bars * 4 - roll.hits * roll.moves) / (bars * 4 - trillBeats(roll))) : all;
   const gridOf = (count: number) => [2, 4, 6, 8, 12].find((g) => count <= g) ?? 12;
   // 8分の位置と裏の16分は、押す数がはっきり違う（裏は1鍵のことが多い）ので、分かっていれば分けて決める
   const split = offPerBeat === undefined ? null : { on: Math.min(2, Math.max(0.25, onsets - offPerBeat)), off: Math.min(2, offPerBeat) };
@@ -140,7 +144,7 @@ export function profileOfNote(s: SectionNote & { numbers: SectionNumbers }): Pro
   const [jack, axis, trill, stairs] = [share(s, 'jack'), share(s, 'axis'), share(s, 'trill'), share(s, 'stairs')];
   const steps = bpmTo === undefined ? 0 : Math.min(bars * 4 - 1, Math.max(3, Math.round(Math.abs(bpmTo - bpm) / 10)));
   return {
-    notesPerBeat, sizes,
+    notesPerBeat, sizes, ...(offs ? { offSizes: offs } : {}),
     rhythms: split
       ? ratioOf(split.on).flatMap((on) => ratioOf(split.off).map((off) => ({ grid: 4, count: on.count + off.count, share: on.share * off.share, off: off.count })))
       : ratioOf(onsets).map(({ count, share: of }) => ({ grid: gridOf(count), count, share: of })),
@@ -223,6 +227,61 @@ export const SONG_NOTES: readonly SongNote[] = [
         role: 'hard', where: 'ラスト直前', why: '同時押しの中に、16分の3連打が2回ある。3連打の真ん中を捨て、8分で押す人が多い',
         loads: ['jack', 'chord'], main: ['jack', 'chord'], patterns: { chord: 'main', stairs: 'main', jack: 'little' }, figures: { bursts: { hits: 3, times: 2, step: 0.25 } }, evidence: [0],
         numbers: { bars: 2, bpm: 200, notesPerBeat: 6.65, meanSize: 2.41, scratchPerBeat: 0, offPerBeat: 0.75, offSize: 1, repeat: 0.45 }, numbersFrom: 'measured',
+      },
+    ],
+  },
+  {
+    songId: 'the-limbo', title: 'The Limbo', artist: 'STN', aliases: ['limbo', 'リンボ'],
+    difficulty: 'LEGGENDARIA', level: 12, noteCount: 2190, bpm: { min: 200, max: 200 },
+    mainLoad: 'density', tags: ['scratch', 'chord'],
+    practice: '皿のリズムと、移っていくトリルと、ラストの乱打は、求められる力がそれぞれ違う。毎回配置の変わる譜面で、休憩を挟まずに、難所だけを続けて練習できる。',
+    sources: [
+      { url: '', title: 'プレイヤーの解説（口述）', kind: 'commentary', read: 'digest', checkedOn: '2026-12-29' },
+      { url: 'https://remywiki.com/The_Limbo', title: 'RemyWiki「The Limbo」（曲の情報だけ）', kind: 'data', read: 'excerpt', checkedOn: '2026-12-28' },
+      { url: 'https://w.atwiki.jp/bemani2sp11/pages/19.html', title: '☆12 難易度表の属性欄', kind: 'data', read: 'full', checkedOn: '2026-12-26' },
+    ],
+    sections: [
+      {
+        role: 'hard', where: '前半', why: '8分が主体で、16分も多い。そこに、間を空けた3枚の小節と、細かい3枚を含む7枚の小節が交互に来る、特徴的なリズムの皿が絡む',
+        loads: ['scratch', 'density', 'chord'], main: ['scratch', 'density'], patterns: { randa: 'some' },
+        figures: { scratchCycle: { bars: [[6, 6], [1, 1, 4, 2, 2, 2]], share: 0.5 } }, evidence: [0, 2],
+        numbers: { bars: 12, bpm: 200, notesPerBeat: 7.2, meanSize: 2.21, scratchPerBeat: 0.69, offPerBeat: 0.98, offSize: 1, repeat: 0.18 }, numbersFrom: 'measured',
+      },
+      {
+        role: 'hard', where: '32分のトリル', why: '前半の終わりに、32分のトリルが、4打ごとに隣の鍵へ移りながら続く。指の組を替え続けなければならない',
+        loads: ['density'], main: ['density'], patterns: { trill: 'some' },
+        figures: { movingTrill: { hits: 4, moves: 4, step: 0.125, apart: [1, 3] } }, evidence: [0],
+        numbers: { bars: 2, bpm: 200, notesPerBeat: 7.65, meanSize: 1.31, scratchPerBeat: 0.89, repeat: 0 }, numbersFrom: 'measured',
+      },
+      { role: 'rest', where: 'ブレイク', why: '単発だけの休憩が、しばらく続く', loads: [], main: [], patterns: {}, evidence: [0], numbers: {} },
+      {
+        role: 'hard', where: 'ラスト', why: '高密度の16分乱打が、曲の終わりまで続く',
+        loads: ['density'], main: ['density'], patterns: { randa: 'main' }, evidence: [0, 2],
+        numbers: { bars: 12, bpm: 200, notesPerBeat: 8.15, meanSize: 2.02, scratchPerBeat: 0.08, offPerBeat: 2, offSize: 1.58, repeat: 0 }, numbersFrom: 'measured',
+      },
+    ],
+  },
+  {
+    songId: 'cadenza', title: 'CADENZA', artist: '', aliases: ['カデンツァ'],
+    difficulty: 'ANOTHER', level: 12, noteCount: 2357, bpm: { min: 160, max: 160 },
+    mainLoad: 'density', tags: ['scratch'],
+    practice: '難しいのは1か所の配置ではなく、皿と乱打が休みなく続くこと。毎回配置の変わる譜面で、譜面を覚えずに、続けて押す力だけを練習できる。',
+    sources: [
+      { url: '', title: 'プレイヤーの解説（口述）', kind: 'commentary', read: 'digest', checkedOn: '2026-12-29' },
+      { url: 'https://w.atwiki.jp/bemani2sp11/pages/19.html', title: '☆12 難易度表の属性欄', kind: 'data', read: 'full', checkedOn: '2026-12-26' },
+    ],
+    sections: [
+      {
+        role: 'sustained', where: '中盤（細かい皿）', why: '付点と16分の混じった細かい皿（ジャリ）が続き、そのまま乱打へつながる。皿の後に休める所がない',
+        loads: ['scratch', 'density'], main: ['scratch', 'density'], patterns: { randa: 'main' },
+        figures: { scratchCycle: { bars: [[3, 3, 2, 3, 3], [4, 1, 1, 2, 2, 1, 2, 1]], share: 0.38 }, steady: 0.6 }, evidence: [0, 1],
+        numbers: { bars: 16, bpm: 160, notesPerBeat: 6.6, meanSize: 1.54, scratchPerBeat: 1.02, offPerBeat: 1.69, offSize: 1.41, repeat: 0.04 }, numbersFrom: 'measured',
+      },
+      {
+        role: 'sustained', where: '後半（乱打の持続）', why: '16分の乱打に皿が時々混じりながら、薄くなる所がないまま続く。回復できず、少しずつ削られる',
+        loads: ['density', 'scratch'], main: ['density', 'scratch'], patterns: { randa: 'main' },
+        figures: { steady: 0.7 }, evidence: [0, 1],
+        numbers: { bars: 16, bpm: 160, notesPerBeat: 8.05, meanSize: 1.99, scratchPerBeat: 0.24, offPerBeat: 1.89, offSize: 1.69, repeat: 0 }, numbersFrom: 'measured',
       },
     ],
   },

@@ -46,6 +46,8 @@ export interface Profile {
   notesPerBeat: number;
   /** 1〜7鍵の同時押しの割合 */
   sizes: number[];
+  /** 裏の16分だけで見た、同時押しの割合。rhythms に off があるときだけ */
+  offSizes?: number[];
   /** 1拍の中のリズムの種類と割合。grid 等分のうち count か所で叩く。どこで叩くかは持たない。grid 0 は、どの刻みにも乗らない拍 */
   rhythms: { grid: number; count: number; share: number; /** count のうち、裏の16分（8分の間）で叩く数。分からなければ書かない */ off?: number }[];
   /** 拍の頭で叩く割合 */
@@ -89,6 +91,15 @@ export interface Figures {
   };
   /** 1つの鍵を続けて叩く、短い連打。step は間隔（拍） */
   bursts?: { hits: number; times: number; step: 0.25 | 0.5 };
+  /**
+   * 皿が、何小節かの周期で同じリズムを繰り返す。周期の中の小節ごとに、皿どうしの間隔（16分いくつ分か）を持つ。
+   * 間隔の並べ方と始まりの位置は決め直す（16分で続く部分だけは、まとめて動かす）。share は、区間の頭からどれだけ続くか
+   */
+  scratchCycle?: { bars: number[][]; share: number };
+  /** 2つの鍵のトリルが、平均 hits 打ごとに隣へ移っていく。移るまでの打数は、元と同じ並びにならないよう、必ず不ぞろいに決め直す。moves は移る先の数、step は間隔（拍）。apart は、使ってよい2つの鍵の離れ方。元の譜面とは違うものだけを書く */
+  movingTrill?: { hits: number; moves: number; step: number; apart: number[] };
+  /** 休みなく続く区間。いちばん薄い小節の密度の、平均に対する比の下限 */
+  steady?: number;
   /** 階段の流れ。同時押しが混じっていても、隣の鍵へ同じ向きに4打以上続いていれば数える。打鍵のうちの割合 */
   climb?: number;
   /** 軸。厚い同時押しの中でも、同じ鍵が等間隔で8回以上続いていれば数える。区間の長さのうちの割合の、下限 */

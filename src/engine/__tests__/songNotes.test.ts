@@ -5,7 +5,7 @@ import { makeDrill } from '../song/drill';
 import { mixOf } from '../song/mix';
 import type { Mix } from '../song/mix';
 import { STRENGTHS } from '../song/scale';
-import { anchorShare, laneRepeats, practiceFor } from '../song/songPractice';
+import { anchorShare, cycleShare, laneRepeats, practiceFor, steadiness, trillMoves } from '../song/songPractice';
 import { SONG_NOTES, blueprintOfNote, noteChartId, pendingOf, sizesOf } from '../song/songNotes';
 import type { SongNote } from '../song/songNotes';
 
@@ -126,5 +126,55 @@ describe('冥のドリル', () => {
     const own = data.notes.filter((n) => n.l > 0 && n.t >= parts[2].fromBeat && n.t < parts[2].toBeat);
     const has = (l: number, t: number) => own.some((m) => m.l === l && Math.abs(m.t - t) < 0.01);
     expect(own.filter((n) => !has(n.l, n.t - 0.5) && has(n.l, n.t + 0.5) && has(n.l, n.t + 1) && !has(n.l, n.t + 1.5)).length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('The Limbo(L) と CADENZA のドリル', () => {
+  const noteOf = (id: string) => SONG_NOTES.find((n) => n.songId === id)!;
+  const limbo = blueprintOfNote(noteOf('the-limbo'))!;
+  const cadenza = blueprintOfNote(noteOf('cadenza'))!;
+
+  it('3段階とも基準に合格し、メモの区間がすべて入る。ブレイクは入らない', () => {
+    for (const [blueprint, count] of [[limbo, 3], [cadenza, 2]] as const) {
+      expect(blueprint.hard).toHaveLength(count);
+      for (const s of STRENGTHS) {
+        const practice = practiceFor(blueprint, s, 23);
+        expect(practice.passed).toBe(true);
+        expect(new Set(practice.drill.parts.map((p) => p.hard)).size).toBe(count);
+      }
+    }
+  });
+  it('皿は2小節の周期で同じリズムを繰り返し、そのリズムは作るたびに変わる', () => {
+    const rhythm = (seed: number) => {
+      const { data, parts } = makeDrill(limbo, 'same', seed);
+      expect(cycleShare(data, parts[0].fromBeat, 6, 2)).toBe(1);
+      return data.notes.filter((n) => n.l === 0 && n.t >= parts[0].fromBeat && n.t < parts[0].fromBeat + 8).map((n) => n.t).join();
+    };
+    expect(new Set([1, 2, 3, 4, 5, 6].map(rhythm)).size).toBeGreaterThan(2);
+  });
+  it('32分のトリルが隣の鍵へ3回移る。移るまでの打数は、同じ数が続かない', () => {
+    const { movingTrill } = limbo.hard[1].figures!;
+    for (let seed = 1; seed <= 10; seed++) {
+      const { data, parts } = makeDrill(limbo, 'same', seed);
+      const { fromBeat, toBeat } = parts.find((p) => p.hard === 1)!;
+      expect(trillMoves(data, fromBeat, toBeat, movingTrill!)).toBe(4);
+      // 2つの鍵の離れ方は、メモで許したものだけ
+      const fast = data.notes.filter((n) => n.t >= fromBeat && n.t < toBeat && n.l > 0).sort((a, b) => a.t - b.t);
+      const apart = fast.slice(1).flatMap((n, i) => (Math.abs(n.t - fast[i].t - 0.125) < 0.001 ? [Math.abs(n.l - fast[i].l)] : []));
+      expect(apart.filter((d) => movingTrill!.apart.includes(d)).length).toBeGreaterThanOrEqual(12);
+      const runs: number[] = [];
+      const own = fast.filter((n, i) => [fast[i - 1], fast[i + 1]].some((m) => m && Math.abs(Math.abs(m.t - n.t) - 0.125) < 0.001));
+      for (let i = 0; i + 1 < own.length; i += 2) {
+        if (i > 0 && own[i].l === own[i - 2].l) runs[runs.length - 1] += 2;
+        else runs.push(2);
+      }
+      expect(runs.slice(1).every((r, i) => r !== runs[i])).toBe(true);
+    }
+  });
+  it('CADENZA は、薄い小節がないまま続く', () => {
+    for (const seed of [1, 2, 3]) {
+      const { data, parts } = makeDrill(cadenza, 'same', seed);
+      for (const p of parts) expect(steadiness(data, p.fromBeat, p.toBeat)).toBeGreaterThan(0.55);
+    }
   });
 });

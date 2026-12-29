@@ -97,6 +97,40 @@ function layFigures({ ostinato, bursts }: Figures, bars: number, jackMax: number
   return fixed;
 }
 
+/** 皿の周期。1周期ぶんのリズムを決め、それを繰り返す */
+function layScratches({ bars: cycle }: NonNullable<Figures['scratchCycle']>, bars: number, rng: () => number): number[] {
+  const rhythm = cycle.map((gaps) => {
+    // 16分で続く所は1つのまとまりのまま、ほかの間隔と順番を入れ替える
+    const blocks = gaps.reduce<number[][]>((out, g) => {
+      if (g === 1 && out.at(-1)?.[0] === 1) out.at(-1)!.push(g);
+      else out.push([g]);
+      return out;
+    }, []);
+    const order = deck(blocks.map((value) => ({ value, share: 1 })), blocks.length, rng).flat();
+    const length = order.reduce((s, g) => s + g, 0);
+    let at = Math.floor(rng() * (Math.floor((15 - length) / 2) + 1)) * 2;
+    return [at, ...order.map((g) => (at += g))];
+  });
+  return Array.from({ length: bars }, (_, bar) => rhythm[bar % rhythm.length].map((slot) => bar * 4 + slot * SLOT)).flat();
+}
+
+/**
+ * 移っていくトリル。頭を0拍とした、時刻と鍵。
+ * 決まった打数で移ると、鍵を変えても元の譜面と同じ動きになりうる。移るまでの打数は不ぞろいにし、同じ打数が続く所も作らない
+ */
+function layTrill({ hits, moves, step, apart: widths }: NonNullable<Figures['movingTrill']>, rng: () => number): { at: number; mask: number }[] {
+  const apart = widths[Math.floor(rng() * widths.length)];
+  const low = Math.floor(rng() * Math.max(1, 7 - apart - (moves - 1)));
+  const [up, highFirst, longFirst] = [rng() < 0.5, rng() < 0.5, rng() < 0.5];
+  const lengths = Array.from({ length: moves }, (_, i) => hits + (i === moves - 1 && moves % 2 === 1 ? 0 : (i % 2 === 0) === longFirst ? 2 : -2));
+  let i = 0;
+  return lengths.flatMap((length, move) => Array.from({ length }, (_, k) => {
+    const lane = low + (up ? move : moves - 1 - move) + ((k % 2 === 0) === highFirst ? apart : 0);
+    return { at: i++ * step, mask: 1 << Math.min(6, lane) };
+  }));
+}
+export const trillBeats = ({ hits, moves, step }: NonNullable<Figures['movingTrill']>): number => hits * moves * step;
+
 interface Placed { beat: number; mask: number }
 type Phrase = 'free' | 'jack' | 'axis' | 'stairs' | 'trill';
 
@@ -239,18 +273,52 @@ function synthesize(p: Target, seed: number): { notes: Omit<ChartNote, 'id' | 't
     onsets.splice(0, onsets.length, ...kept);
   }
 
+  // 移っていくトリルは、どこかの拍から、ほかの打鍵をよけて置く
+  const rolling = new Map<number, number>();
+  const rollBeats = p.figures?.movingTrill ? Math.min(beats, trillBeats(p.figures.movingTrill)) : 0;
+  const rollFrom = rollBeats > 0 ? Math.floor(rng() * (Math.floor(beats - rollBeats) + 1)) : beats;
+  const inRoll = (beat: number) => beat >= rollFrom - 0.01 && beat < rollFrom + rollBeats - 0.01;
+  if (p.figures?.movingTrill) {
+    for (const { at, mask } of layTrill(p.figures.movingTrill, rng)) rolling.set(rollFrom + at, mask);
+    onsets.splice(0, onsets.length, ...onsets.filter((o) => !inRoll(o)), ...rolling.keys());
+    onsets.sort((a, b) => a - b);
+  }
+
   // 2. 押す数。間隔の広い所に厚いものが行きやすいようにして、無理な連打を避ける
   const sizes = deck(p.sizes.map((share, i) => ({ value: i + 1, share })), onsets.length, rng).sort((a, b) => b - a);
   // 階段は1鍵ずつでないと階段にならないので、薄いものを回す。裏の16分を分けて持つ区間では、厚いものを8分の位置へ回す
   const split = p.rhythms.some((r) => r.off !== undefined);
-  const room = onsets.map((b, i) => ({ i, score: (split && Math.abs(b * 2 - Math.round(b * 2)) < 0.01 ? 9 : 0) + (({ stairs: climb > 0 ? 0 : -3, axis: -0.5 } as Partial<Record<Phrase, number>>)[phrases[Math.floor(b / 2)]] ?? 0) + Math.min(1, b - (onsets[i - 1] ?? -1)) * 0.5 + (Number.isInteger(b) ? 0.1 : 0) + rng() }));
+  const room = onsets.map((b, i) => ({ i, score: (rolling.has(b) ? -99 : 0) + (split && Math.abs(b * 2 - Math.round(b * 2)) < 0.01 ? 9 : 0) + (({ stairs: climb > 0 ? 0 : -3, axis: -0.5 } as Partial<Record<Phrase, number>>)[phrases[Math.floor(b / 2)]] ?? 0) + Math.min(1, b - (onsets[i - 1] ?? -1)) * 0.5 + (Number.isInteger(b) ? 0.1 : 0) + rng() }));
   room.sort((a, b) => b.score - a.score);
   const sizeOf = new Array<number>(onsets.length);
   room.forEach(({ i }, k) => (sizeOf[i] = sizes[k]));
+  if (p.offSizes) {
+    // 裏の16分は、裏だけの割合から配る。残りを8分の位置へ回す
+    const isOff = (i: number) => Math.abs(onsets[i] * 2 - Math.round(onsets[i] * 2)) > 0.01;
+    const own = room.map((x) => x.i).filter((i) => !rolling.has(onsets[i]));
+    const offs = own.filter(isOff);
+    const mains = own.filter((i) => !isOff(i));
+    const thin = deck(p.offSizes.map((share, i) => ({ value: i + 1, share })), offs.length, rng);
+    offs.forEach((i, k) => (sizeOf[i] = thin[k]));
+    const left = p.sizes.map((share, i) => ({ value: i + 1, share: Math.max(0, share * own.length - thin.filter((v) => v === i + 1).length) }));
+    const thick = deck(left, mains.length, rng).sort((a, b) => b - a);
+    mains.forEach((i, k) => (sizeOf[i] = thick[k]));
+  }
 
   // 3. 皿
-  const scratch: number[] = [];
-  deck(p.scratch.perBeat.map((s) => ({ value: s.count, share: s.share })), beats, rng).forEach((count, beat) => {
+  const cycle = p.figures?.scratchCycle;
+  const cycleBars = cycle ? Math.round(p.bars * cycle.share) : 0;
+  const scratch = cycle ? layScratches(cycle, cycleBars, rng) : [];
+  let perBeat = p.scratch.perBeat;
+  const openBeats = beats - cycleBars * 4 - Math.ceil(rollBeats);
+  if ((cycle || rolling.size > 0) && openBeats > 0) {
+    // 周期も移っていくトリルもない所に、残りの枚数だけを置く
+    const rest = Math.max(0, p.scratch.perBeat.reduce((s, x) => s + x.count * x.share, 0) * beats - scratch.length) / openBeats;
+    perBeat = [{ count: Math.floor(rest), share: 1 - (rest % 1) }, { count: Math.floor(rest) + 1, share: rest % 1 }];
+  }
+  deck(perBeat.map((s) => ({ value: s.count, share: s.share })), Math.max(0, openBeats), rng).forEach((count, i) => {
+    let beat = cycleBars * 4 + i;
+    if (rollBeats > 0 && beat >= rollFrom) beat += Math.ceil(rollBeats);
     if (count === 0) return;
     const own = onsets.filter((o) => o >= beat && o < beat + 1);
     const together = own.length > 0 && rng() < p.scratch.withKeys;
@@ -298,6 +366,7 @@ function synthesize(p: Target, seed: number): { notes: Omit<ChartNote, 'id' | 't
     for (let size = Math.max(sizeOf[i], popcount(must)); size > 0 && best.length === 0; size--) {
       best = BY_SIZE[size].filter((m) => (m & must) === must && !(m & never) && [0, 1, 2, 3, 4, 5, 6].every((k) => !(m & (1 << k)) || !!(must & (1 << k)) || open(k)));
     }
+    if (rolling.has(beat)) best = [rolling.get(beat)!];
     if (best.length === 0 && must) best = [must];
     if (best.length === 0) return;
     // 軸の鍵は、決まった拍でだけ押す
