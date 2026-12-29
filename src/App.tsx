@@ -124,7 +124,7 @@ import { tallied } from './engine/refitStats';
 import { analyzeGenerated, configForTraits, reseedForTraits } from './engine/traitGenerator';
 import { createWarmUpSteps } from './engine/warmUp';
 import { Live, useLiveStore } from './liveStore';
-import { baseHeightAt, useFrameFit } from './frameFit';
+import { baseHeightAt, fitFrame, useFrameFit } from './frameFit';
 import { useRunHistory } from './useRunHistory';
 import type { DecodedShareResult } from './engine/share';
 import type {
@@ -534,7 +534,7 @@ export default function App() {
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       const steps = createWarmUpSteps(
-        settingsRef.current.laneAuto ? laneWidth : settingsRef.current.laneWidth,
+        settingsRef.current.laneAuto ? fitFrame(window.innerWidth, window.innerHeight).laneWidth : settingsRef.current.laneWidth,
         window.innerHeight,
         window.devicePixelRatio || 1,
         // ボムを切っていても、入れた直後のプレイに備えて描いておく
