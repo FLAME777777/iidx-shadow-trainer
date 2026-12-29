@@ -57,7 +57,8 @@ export function KeyboardPanel({ mapping, side, connected, onChange }: KeyboardPa
       </div>
       <p className="panel-sub">
         Space: 再生・停止 ／ Enter 2回: SUD+ の入り切り ／ Enter＋鍵盤: ハイスピード ／ Enter＋上下: カバーの高さ ／ Enter＋BackSpace: FHS。
-        Shift を続けて押すと Windows の「固定キー機能」の確認が出ます。Windows の設定で切るか、皿を別のキーにしてください。
+        <br />画面の移動（選曲・難しさ・始める前・リザルト）　次へ: 白鍵のキーか Enter ／ 戻る: 黒鍵のキーか Esc・BackSpace ／ 選ぶ: 上下。始める前の画面では、Enter は E1 の代わりなので、Space か白鍵のキーで始めます。リザルトでは、白鍵のキーで始める前の画面、黒鍵のキーで難しさを選ぶ画面に戻ります。
+        <br />Shift を続けて押すと Windows の「固定キー機能」の確認が出ます。Windows の設定で切るか、皿を別のキーにしてください。
         キーボードによっては、同時に押せる数に限りがあります。
       </p>
     </div>

@@ -92,6 +92,11 @@ export class KeyboardInput {
   private enterUsed = false;
   private lastEnterMs = -1e9;
 
+  /** Enter を押したままか。押している間の Backspace は、戻る操作ではなく FHS */
+  modified(): boolean {
+    return this.enter;
+  }
+
   /** 使ったら true。呼んだ側は、ブラウザの既定の動きを止める */
   down(code: string, repeat: boolean, nowMs: number, side: SideKeys, actions: KeyboardActions): boolean {
     if (code === 'Enter') {

@@ -133,7 +133,7 @@ export function HomeView({
   };
 
   return (
-    <div className="home-container">
+    <div className={`home-container ${tab === 'songs' ? 'wide' : ''}`}>
       <FirstTableChoice />
       <div className="home-hero">
         <div>

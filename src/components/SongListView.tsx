@@ -1,9 +1,8 @@
-import { useContext, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { KeyboardEvent } from 'react';
+import { useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { KeyboardEvent, RefObject } from 'react';
 import { bmsSongs, loadOwnChart } from '../bmsSongs';
 import { RULERS } from '../engine/ability/domains';
 import type { Domain } from '../engine/ability/domains';
-import { bmsToChart } from '../engine/bms/bmsChart';
 import type { BmsChartData } from '../engine/bms/bmsChart';
 import { recordsOfRuns } from '../engine/bms/selectList';
 import type { RunRecord } from '../engine/runTypes';
@@ -13,7 +12,7 @@ import type { Catalog, CatalogChart, GapPart } from '../engine/song/catalog';
 import { STRENGTH_LABELS } from '../engine/song/scale';
 import { COLUMNS, NO_FILTERS, RECENT_DAYS, filterCharts, foldersOf, levelsOf, sortCharts, withAppRecords } from '../engine/song/songList';
 import type { ColumnId, Filters, Sort } from '../engine/song/songList';
-import { blueprintOfNote, pendingOf, seedsOfNote } from '../engine/song/songNotes';
+import { blueprintOfNote, pendingOf } from '../engine/song/songNotes';
 import type { SongNote } from '../engine/song/songNotes';
 import type { ChartData, ChartSource, CountermeasureLaunchSpec } from '../engine/types';
 import { takeMenuInput } from '../menuInput';
@@ -23,33 +22,54 @@ import { BmsFolderButton } from './BmsFolderButton';
 import { BmsRadar } from './BmsRadar';
 import { CHART_COLORS } from './chartColors';
 import { LAMP_COLORS } from './LampBar';
-import { DrillMaker, SongPractice } from './SongPractice';
+import { DrillPage } from './DrillPage';
 import { WeakPractice } from './WeakPractice';
 import { glide, nearest, useWheelPosition } from './useGlide';
 
 const MAX_ROWS = 200;
 /** ホイールで、選んだ曲の上下に見せる数 */
-const AROUND = 7;
+const AROUND = 14;
 /** 1曲の帯の高さ（px）と、選んでいない帯を右へ下げる幅 */
-const BAR = 42;
+const BAR = 34;
 const INDENT = 28;
-/** リストの上下にある見出しや操作欄の高さ（px）。残りにリストを収める（.song-table の高さも同じ決め方） */
-const AROUND_LIST = 590;
-const onResize = (changed: () => void) => {
-  window.addEventListener('resize', changed);
-  return () => window.removeEventListener('resize', changed);
-};
-const fitting = () => Math.min(AROUND, Math.max(2, Math.floor(((window.innerHeight - AROUND_LIST) / BAR - 1) / 2)));
+/** 枠の下の余白（px）と、リストの下に置く操作の説明の高さ */
+const EDGE = 30;
+const HINT = 34;
+
+/** その場所から、下に below を残して使える高さ（px）。上にある操作欄の行数が変わっても、画面の大きさが変わっても測り直す */
+function useRoom(ref: RefObject<HTMLElement | null>, below = EDGE): number {
+  const [room, setRoom] = useState(480);
+  useLayoutEffect(() => {
+    const measure = () => {
+      const box = ref.current;
+      const home = box?.closest('.home-container');
+      if (box && home) setRoom(Math.max(240, Math.floor(home.getBoundingClientRect().bottom - box.getBoundingClientRect().top - home.scrollTop - below)));
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(document.documentElement);
+    const above = ref.current?.closest('.panel');
+    if (above) watch.observe(above);
+    return () => watch.disconnect();
+  }, [ref, below]);
+  return room;
+}
 const WORTH = ['－', '△', '○', '◎'];
 const KIND_NAMES = { A: 'ANOTHER', L: 'LEGGENDARIA' } as const;
 const day = (at: number) => new Date(at).toLocaleDateString('ja-JP');
 const percent = (v: number) => `${Math.round(v * 100)}%`;
 const partLabel = (domain: Domain, part: GapPart) => (part === 'overall' ? '総合の地力' : RULERS[domain].axisLabels[part]);
 
+/** ドリルを作れる譜面か。作れなければ、難しさを選ぶ画面へは進めない */
+const canPractice = (chart: CatalogChart): boolean => {
+  const note = noteOfChart(chart.ids.chart);
+  return bmsSongs.get().has(chart.md5) || (!!note && blueprintOfNote(note) !== null);
+};
+
 type ViewMode = 'table' | 'wheel';
-interface Place { domain: Domain; mode: ViewMode; filters: Filters; sort: Sort; selected: string | null; folder: string | null }
+interface Place { /** choose は、難しさを選ぶ画面 */ page: 'list' | 'choose'; domain: Domain; mode: ViewMode; filters: Filters; sort: Sort; selected: string | null; folder: string | null }
 /** 練習から戻ったときに、同じ所から続けられるように覚えておく。ページを閉じると消える */
-let lastPlace: Place = { domain: 'bms', mode: 'table', filters: NO_FILTERS, sort: { column: 'worth', descending: true }, selected: null, folder: null };
+let lastPlace: Place = { page: 'list', domain: 'bms', mode: 'table', filters: NO_FILTERS, sort: { column: 'worth', descending: true }, selected: null, folder: null };
 
 interface SongListViewProps {
   /** このアプリで通しで遊んだ BMS（難所ドリルも含む） */
@@ -65,37 +85,30 @@ export function SongListView(props: SongListViewProps) {
   const [domain, setDomain] = useState(lastPlace.domain);
   const pick = (d: Domain) => {
     if (d === domain) return;
-    lastPlace = { ...lastPlace, domain: d, filters: NO_FILTERS, selected: null, folder: null };
+    lastPlace = { ...lastPlace, page: 'list', domain: d, filters: NO_FILTERS, selected: null, folder: null };
     setDomain(d);
   };
   return (
     <DomainContext.Provider value={domain}>
       <div className="panel">
-        <div className="panel-header">
-          <h2 className="panel-title">選曲リスト</h2>
-          <div className="inline-row" role="group" aria-label="対象">
-            {(['bms', 'iidx'] as const).map((d) => (
-              <button key={d} className={`pill ${domain === d ? 'active' : ''}`} aria-pressed={domain === d} onClick={() => pick(d)}>{d === 'bms' ? 'BMS' : 'IIDX'}</button>
-            ))}
-          </div>
-        </div>
-        <Browser key={domain} domain={domain} {...props} />
+        <Browser key={domain} domain={domain} onDomain={pick} {...props} />
       </div>
     </DomainContext.Provider>
   );
 }
 
-function Browser({ domain, runs, practiceRuns, onPlay, onLaunchSpec }: SongListViewProps & { domain: Domain }) {
+function Browser({ domain, onDomain, runs, practiceRuns, onPlay, onLaunchSpec }: SongListViewProps & { domain: Domain; onDomain: (domain: Domain) => void }) {
   const { data: catalog, busy, error } = useAbility('songs', null);
   const [filters, setFilters] = useState(lastPlace.filters);
   const [sort, setSort] = useState(lastPlace.sort);
   const [mode, setMode] = useState(lastPlace.mode);
   const [selectedId, setSelectedId] = useState(lastPlace.selected);
   const [folderId, setFolderId] = useState(lastPlace.folder);
+  const [page, setPage] = useState(lastPlace.page);
   const [now] = useState(Date.now);
   useEffect(() => {
-    lastPlace = { domain, mode, filters, sort, selected: selectedId, folder: folderId };
-  }, [domain, mode, filters, sort, selectedId, folderId]);
+    lastPlace = { page, domain, mode, filters, sort, selected: selectedId, folder: folderId };
+  }, [page, domain, mode, filters, sort, selectedId, folderId]);
   const change = (next: Partial<Filters>) => setFilters((f) => ({ ...f, ...next }));
 
   const charts = useMemo(() => withAppRecords(catalog?.charts ?? [], recordsOfRuns(runs), runs), [catalog, runs]);
@@ -104,25 +117,38 @@ function Browser({ domain, runs, practiceRuns, onPlay, onLaunchSpec }: SongListV
   const shown = useMemo(() => filterCharts(charts, wanted), [charts, wanted]);
   const selected = useMemo(() => shown.find((c) => c.ids.chart === selectedId) ?? null, [shown, selectedId]);
 
-  if (error) return <div className="error-text" role="alert">{error}</div>;
-  if (!catalog) return <p className="panel-sub" role="status">{busy ? '一覧を作っています…' : ''}</p>;
+  const domains = (
+    <span className="inline-row" role="group" aria-label="対象">
+      {(['bms', 'iidx'] as const).map((d) => (
+        <button key={d} className={`pill ${domain === d ? 'active' : ''}`} aria-pressed={domain === d} onClick={() => onDomain(d)}>{d === 'bms' ? 'BMS' : 'IIDX'}</button>
+      ))}
+    </span>
+  );
+  if (error) return <>{domains}<div className="error-text" role="alert">{error}</div></>;
+  if (!catalog) return <>{domains}<p className="panel-sub" role="status">{busy ? '一覧を作っています…' : ''}</p></>;
   if (charts.length === 0) {
     return (
       <div className="home-stack">
+        {domains}
         <p className="panel-sub">まだ譜面がありません。BMS のフォルダを解析すると、ここに並びます。難易度表と記録は「BMS 選曲」から取り込めます。</p>
         <div><BmsFolderButton /></div>
       </div>
     );
   }
   const hasFit = catalog.capacity !== null;
-  const start = async (c: CatalogChart) => {
-    const data = c.md5 ? await loadOwnChart({ md5: c.md5 }) : null;
-    if (data) onPlay(bmsToChart(data, sourceOf(c)));
+  const start = (c: CatalogChart) => {
+    if (canPractice(c)) setPage('choose');
   };
+  const chosen = page === 'choose' ? charts.find((c) => c.ids.chart === selectedId) : undefined;
+  if (chosen) {
+    const note = noteOfChart(chosen.ids.chart);
+    return <DrillPage key={chosen.ids.chart} chart={chosen} source={sourceOf(chosen)} onPlay={onPlay} onBack={() => setPage('list')}>{note && <NotePanel note={note} />}</DrillPage>;
+  }
   return (
     <>
       <div className="song-tools">
         <div className="inline-row">
+          {domains}
           <input type="search" className="text-input" value={filters.query} placeholder="曲名・アーティスト・通称" aria-label="曲名・アーティスト・通称で探す" onChange={(e) => change({ query: e.target.value })} />
           <select className="select-input" aria-label="難易度" value={filters.level ?? ''} onChange={(e) => change({ level: e.target.value || null })}>
             <option value="">難易度: すべて</option>
@@ -148,10 +174,10 @@ function Browser({ domain, runs, practiceRuns, onPlay, onLaunchSpec }: SongListV
       {domain === 'iidx' && charts.length < 10 && <p className="panel-sub">IIDX の曲は、「リコメンド」で IIDX のスコアデータ（CSV）やレーダー値の一覧を読み込むと、ここに並びます。今は、曲メモのある曲だけを出しています。</p>}
       <div className={`song-body ${mode}`}>
         {mode === 'table'
-          ? <SongTable charts={shown} sort={sort} onSort={setSort} selected={selectedId} onSelect={setSelectedId} onStart={(c) => void start(c)} domain={domain} />
-          : <Wheel charts={shown} now={now} folderId={folderId} onFolder={setFolderId} selected={selectedId} onSelect={setSelectedId} onStart={(c) => void start(c)} />}
+          ? <SongTable charts={shown} sort={sort} onSort={setSort} selected={selectedId} onSelect={setSelectedId} onStart={start} domain={domain} />
+          : <Wheel charts={shown} now={now} folderId={folderId} onFolder={setFolderId} selected={selectedId} onSelect={setSelectedId} onStart={start} />}
         {selected
-          ? <Detail key={selected.ids.chart} chart={selected} catalog={catalog} siblings={charts.filter((c) => c.ids.song === selected.ids.song && c !== selected)} onSelect={setSelectedId} practiceRuns={practiceRuns} onPlay={onPlay} onStart={start} onLaunchSpec={onLaunchSpec} />
+          ? <Detail key={selected.ids.chart} chart={selected} catalog={catalog} siblings={charts.filter((c) => c.ids.song === selected.ids.song && c !== selected)} onSelect={setSelectedId} practiceRuns={practiceRuns} onStart={start} onLaunchSpec={onLaunchSpec} />
           : <p className="panel-sub song-detail">曲を選ぶと、難しさの内訳と練習の始め方がここに出ます。</p>}
       </div>
     </>
@@ -179,6 +205,7 @@ function SongTable({ charts, sort, onSort, selected, onSelect, onStart, domain }
   const rows = sorted.slice(0, MAX_ROWS);
   const at = rows.findIndex((c) => c.ids.chart === selected);
   const boxRef = useRef<HTMLDivElement | null>(null);
+  const room = useRoom(boxRef);
   // 描き直しの前に続けて届いた皿の入力も、取りこぼさずに数える
   const atRef = useRef(at);
   const move = (m: MenuMove) => {
@@ -209,15 +236,16 @@ function SongTable({ charts, sort, onSort, selected, onSelect, onStart, domain }
     return glide(box.scrollTop, to, (v) => (box.scrollTop = v), 1);
   }, [at]);
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    const key = ({ ArrowUp: 'up', ArrowDown: 'down' } as Partial<Record<string, MenuMove>>)[e.key];
+    if (!key) return;
     e.preventDefault();
-    move(e.key === 'ArrowUp' ? 'up' : 'down');
+    move(key);
   };
   const columns = (Object.keys(COLUMNS) as ColumnId[]).filter((c) => c !== 'kind' || domain === 'iidx');
   const labels = RULERS[domain].axisLabels;
   const cell = (c: CatalogChart, column: ColumnId) => {
     switch (column) {
-      case 'title': return <button className="song-pick" onClick={() => onSelect(c.ids.chart)}><strong>{c.title}</strong> <span className="panel-sub">{c.artist}</span>{c.tags.length > 0 && <span className="song-tags">{c.tags.slice(0, 3).map((t) => labels[t]).join('・')}</span>}</button>;
+      case 'title': return <button className="song-pick" onClick={() => (c.ids.chart === selected ? onStart(c) : onSelect(c.ids.chart))}><strong>{c.title}</strong> <span className="panel-sub">{c.artist}</span>{c.tags.length > 0 && <span className="song-tags">{c.tags.slice(0, 3).map((t) => labels[t]).join('・')}</span>}</button>;
       case 'kind': return <KindBadge chart={c} />;
       case 'level': return c.level;
       case 'density': return c.density?.toFixed(1) ?? '-';
@@ -229,7 +257,7 @@ function SongTable({ charts, sort, onSort, selected, onSelect, onStart, domain }
     }
   };
   return (
-    <div ref={boxRef} className="song-table" onKeyDown={onKeyDown}>
+    <div ref={boxRef} className="song-table" style={{ maxHeight: room }} onKeyDown={onKeyDown}>
       <table className="lane-table">
         <thead>
           <tr>
@@ -252,7 +280,7 @@ function SongTable({ charts, sort, onSort, selected, onSelect, onStart, domain }
       </table>
       {sorted.length === 0 && <p className="panel-sub">当てはまる譜面はありません。</p>}
       {sorted.length > MAX_ROWS && <p className="panel-sub">ほか {sorted.length - MAX_ROWS} 譜面。絞り込むと表示されます。</p>}
-      <p className="panel-sub">密度は1秒あたりのノーツ数の目安。練習推奨度は、◎ すぐ狙えて苦手にも効く、○ どちらか、△ 手の届く範囲、－ 易しすぎるか難しすぎる。専用コントローラーは、皿で選ぶ、白鍵で始める</p>
+      <p className="panel-sub">密度は1秒あたりのノーツ数の目安。練習推奨度は、◎ すぐ狙えて苦手にも効く、○ どちらか、△ 手の届く範囲、－ 易しすぎるか難しすぎる。皿か ↑↓ で選ぶ、白鍵か Enter で難しさを選ぶ画面へ</p>
     </div>
   );
 }
@@ -313,19 +341,19 @@ function Wheel({ charts, now, folderId, onFolder, selected, onSelect, onStart }:
   const onKeyDown = (e: KeyboardEvent) => {
     const keys: Record<string, () => void> = {
       ArrowUp: () => move('up'), ArrowDown: () => move('down'), Enter: () => move('open'), ArrowRight: () => !folder && move('open'),
-      ArrowLeft: back, Escape: back, PageUp: () => goTo(Math.max(0, at - 10)), PageDown: () => goTo(Math.min(count - 1, at + 10)), Home: () => goTo(0), End: () => goTo(count - 1),
+      ArrowLeft: back, Escape: back, Backspace: back, PageUp: () => goTo(Math.max(0, at - 10)), PageDown: () => goTo(Math.min(count - 1, at + 10)), Home: () => goTo(0), End: () => goTo(count - 1),
     };
     if (!keys[e.key] || count === 0) return;
     e.preventDefault();
     keys[e.key]();
   };
-  const most = useSyncExternalStore(onResize, fitting);
+  const most = Math.min(AROUND, Math.max(2, Math.floor((useRoom(boxRef, EDGE + HINT) / BAR - 1) / 2)));
   const position = useWheelPosition(at, count, folder?.id ?? '', most);
   // 真ん中から、画面に収まる本数ずつ。数が少ないときは、同じ曲を2度見せない
   const reach = Math.min(most, Math.floor(count / 2));
   const seen = Array.from({ length: count }, (_, i) => ({ i, off: nearest(((position % count) + count) % count, i, count) })).filter((x) => Math.abs(x.off) < reach + 1);
   const place = (off: number, color?: string) => ({
-    transform: `translateY(${((off + reach) * BAR).toFixed(2)}px)`, left: Math.min(1, Math.abs(off)) * INDENT, height: BAR - 3, ...(color ? { borderLeftColor: color } : {}),
+    transform: `translateY(${((off + reach) * BAR).toFixed(2)}px)`, left: Math.min(1, Math.abs(off)) * INDENT, height: BAR - 2, ...(color ? { borderLeftColor: color } : {}),
   });
   return (
     <div className="song-wheel-box">
@@ -334,7 +362,7 @@ function Wheel({ charts, now, folderId, onFolder, selected, onSelect, onStart }:
         {folder && <strong>{folder.label}</strong>}
         <span className="panel-sub">{count === 0 ? 0 : at + 1} / {count}</span>
       </div>
-      <div ref={boxRef} className="song-wheel" style={{ height: (reach * 2 + 1) * BAR - 3 }} role="listbox" tabIndex={0} aria-label={folder ? `${folder.label} の曲` : 'フォルダ'} aria-activedescendant={count > 0 ? `wheel-${at}` : undefined} onKeyDown={onKeyDown}>
+      <div ref={boxRef} className="song-wheel" style={{ height: (reach * 2 + 1) * BAR - 2 }} role="listbox" tabIndex={0} aria-label={folder ? `${folder.label} の曲` : 'フォルダ'} aria-activedescendant={count > 0 ? `wheel-${at}` : undefined} onKeyDown={onKeyDown}>
         {seen.map(({ i, off }) => {
           const current = i === at;
           if (!folder) {
@@ -357,7 +385,7 @@ function Wheel({ charts, now, folderId, onFolder, selected, onSelect, onStart }:
           );
         })}
       </div>
-      <p className="panel-sub">↑↓ で選ぶ、Enter でフォルダを開く・譜面を始める、← か Esc で戻る。専用コントローラーは、皿で選ぶ、白鍵で決定、黒鍵で戻る</p>
+      <p className="panel-sub">皿か ↑↓ で選ぶ、白鍵か Enter でフォルダを開く・難しさを選ぶ画面へ、黒鍵か Esc で戻る</p>
     </div>
   );
 }
@@ -386,7 +414,7 @@ function DifficultyLine({ data }: { data: BmsChartData }) {
   );
 }
 
-function NotePanel({ note, chart, onPlay }: { note: SongNote; chart: CatalogChart; onPlay: (chart: ChartData) => void }) {
+function NotePanel({ note }: { note: SongNote }) {
   const blueprint = useMemo(() => blueprintOfNote(note), [note]);
   const pending = pendingOf(note);
   const roles = { hard: '難所', sustained: '休みなし', rest: '回復' } as const;
@@ -400,9 +428,7 @@ function NotePanel({ note, chart, onPlay }: { note: SongNote; chart: CatalogChar
           <li key={s.where}><strong>{roles[s.role]}・{s.where}</strong> {s.why}{s.main.length > 0 && <span className="panel-sub">　主役: {s.main.map((l) => LOAD_LABELS[l]).join('＋')}{s.loads.length > s.main.length && `（ほかに ${s.loads.filter((l) => !s.main.includes(l)).map((l) => LOAD_LABELS[l]).join('・')}）`}</span>}</li>
         ))}
       </ul>
-      {blueprint
-        ? <DrillMaker blueprint={blueprint} original={null} verified={seedsOfNote(note)} suggested={chart.fit?.strength} onPlay={onPlay} />
-        : <p className="panel-sub">解説だけでは数値が決まらないので、この曲のドリルはまだ作れません。</p>}
+      {!blueprint && <p className="panel-sub">解説だけでは数値が決まらないので、この曲のドリルはまだ作れません。</p>}
       {!note.analysis && note.sections.some((s) => s.numbersFrom === 'measured') && <p className="panel-sub">区間の長さ・BPM・密度などの数値は、解説には書かれていないので、実測候補に基づいています。</p>}
       {pending.length > 0 && (
         <details>
@@ -434,18 +460,16 @@ interface DetailProps {
   siblings: readonly CatalogChart[];
   onSelect: (id: string) => void;
   practiceRuns: readonly RunRecord[];
-  onPlay: (chart: ChartData) => void;
-  onStart: (chart: CatalogChart) => Promise<void>;
+  onStart: (chart: CatalogChart) => void;
   onLaunchSpec: (spec: CountermeasureLaunchSpec) => void;
 }
 
-function Detail({ chart, catalog, siblings, onSelect, practiceRuns, onPlay, onStart, onLaunchSpec }: DetailProps) {
+function Detail({ chart, catalog, siblings, onSelect, practiceRuns, onStart, onLaunchSpec }: DetailProps) {
   const domain = useContext(DomainContext);
   const { data: points } = useAbility('weakPoints', null);
   const owned = useSyncExternalStore(bmsSongs.subscribe, bmsSongs.get).has(chart.md5);
   const [data, setData] = useState<BmsChartData | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [practicing, setPracticing] = useState(false);
   // 素早く選び替えている間は、読み込みを始めない
   useEffect(() => {
     if (!owned) return;
@@ -458,13 +482,14 @@ function Detail({ chart, catalog, siblings, onSelect, practiceRuns, onPlay, onSt
       window.clearTimeout(timer);
     };
   }, [chart.md5, owned]);
-  const source = useMemo(() => sourceOf(chart), [chart]);
   const { fit, radar } = chart;
   const { axes, axisLabels } = RULERS[domain];
   const note = noteOfChart(chart.ids.chart);
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const room = useRoom(boxRef);
   const lacking = points?.filter((p) => fit?.weak.includes(p.axis)) ?? [];
   return (
-    <div className="song-detail">
+    <div ref={boxRef} className="song-detail" style={{ maxHeight: room }}>
       <div>
         <KindBadge chart={chart} /> <strong>{chart.title}</strong> <span className="bms-level">{chart.level}</span>
         <div className="panel-sub">{chart.artist}</div>
@@ -484,13 +509,12 @@ function Detail({ chart, catalog, siblings, onSelect, practiceRuns, onPlay, onSt
         </div>
       )}
       <div className="inline-row">
-        {owned && <button className="btn btn-primary" onClick={() => void onStart(chart)}>この譜面を練習する</button>}
-        {owned && data && !practicing && <button className="btn" onClick={() => setPracticing(true)}>難所ドリルを作る</button>}
+        <button className="btn btn-primary" disabled={!canPractice(chart)} onClick={() => onStart(chart)}>難しさを選ぶ →</button>
       </div>
       {domain === 'bms' && !owned && <div className="panel-sub">譜面のファイルが開かれていません。「BMS 選曲」でフォルダを読み込むと、練習と難所ドリルが使えます。</div>}
       {problem && <div className="error-text" role="alert">この譜面は読めません: {problem}</div>}
-      {practicing && data ? <SongPractice data={data} source={source} suggested={fit?.strength} onPlay={onPlay} /> : data && <DifficultyLine data={data} />}
-      {note && <NotePanel note={note} chart={chart} onPlay={onPlay} />}
+      {data && <DifficultyLine data={data} />}
+      {note && <NotePanel note={note} />}
       {domain === 'iidx' && !note && <p className="panel-sub">この曲の曲メモは、まだありません。</p>}
       {domain === 'iidx' && lacking.length > 0 && <WeakPractice points={lacking.map((p) => ({ ...p, retry: [] }))} runs={practiceRuns} onLaunchSpec={onLaunchSpec} />}
       {radar && (

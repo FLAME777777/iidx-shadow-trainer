@@ -24,6 +24,14 @@ export function turnMenu(amount: number): boolean {
   return true;
 }
 
+/** キーボードの矢印・Enter・Esc を、選曲画面の操作に読み替える。使わないキーなら false */
+export function keyMenu(code: string): boolean {
+  const move = ({ ArrowUp: 'up', ArrowDown: 'down', Enter: 'open', NumpadEnter: 'open', Escape: 'back', Backspace: 'back' } as Partial<Record<string, MenuMove>>)[code];
+  if (!handler || !move) return false;
+  handler(move);
+  return true;
+}
+
 /** 白鍵で決定、黒鍵で戻る。皿（0）は turnMenu が受け持つ */
 export function pressMenu(lane: number): boolean {
   if (!handler || lane === 0) return false;

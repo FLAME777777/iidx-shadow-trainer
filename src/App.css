@@ -2997,12 +2997,12 @@
 
 .song-tools {
   position: sticky;
-  top: -26px;
+  top: -12px;
   z-index: 5;
   display: grid;
-  gap: 8px;
-  margin: 0 -16px 12px;
-  padding: 10px 16px;
+  gap: 6px;
+  margin: 0 -16px 8px;
+  padding: 6px 16px;
   border-bottom: 1px solid #1f2937;
   background: #111622;
 }
@@ -3028,7 +3028,6 @@
 
 .song-table {
   position: relative;
-  max-height: max(260px, calc(100dvh - 520px));
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -3111,6 +3110,82 @@
   flex-direction: column;
   gap: 10px;
   min-width: 0;
+  overflow-y: auto;
+}
+
+.home-container.wide {
+  max-width: 1500px;
+  padding: 12px 24px;
+}
+
+.home-container.wide .home-hero {
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+}
+
+.home-container.wide .home-hero > div:first-child {
+  display: none;
+}
+
+.drill-page {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.drill-title {
+  font-size: 20px;
+}
+
+.drill-choices {
+  display: grid;
+  gap: 8px;
+  max-width: 760px;
+  outline: none;
+}
+
+.drill-choice {
+  display: grid;
+  gap: 4px;
+  padding: 14px 18px;
+  border-left: 6px solid #334155;
+  border-radius: 4px;
+  background: #151c2b;
+  cursor: pointer;
+}
+
+.drill-choice.gentle {
+  border-left-color: #4ade80;
+}
+
+.drill-choice.same {
+  border-left-color: #38bdf8;
+}
+
+.drill-choice.hard {
+  border-left-color: #f87171;
+}
+
+.drill-choice strong {
+  font-size: 18px;
+}
+
+.drill-choice.current {
+  background: #1f3350;
+  outline: 2px solid #38bdf8;
+  outline-offset: -2px;
+}
+
+.modal-backdrop.result-page {
+  align-items: stretch;
+  padding: 0;
+  background: #0b0f17;
+}
+
+.result-page .modal-card {
+  max-height: none;
+  border-radius: 0;
+  border-width: 0 1px;
 }
 
 .song-fit {

@@ -6,7 +6,7 @@ import type { CalibrationTapHandler } from './components/CalibrationModal';
 import { ControllerModal } from './components/ControllerModal';
 import { TraitPicker, TraitTagList, formatTags } from './components/ChartTraits';
 import { PLACEMENT_OPTIONS } from './components/placementOptions';
-import { pressMenu, turnMenu } from './menuInput';
+import { keyMenu, pressMenu, turnMenu } from './menuInput';
 import { HomeView } from './components/HomeView';
 import type { HomeTab } from './components/HomeView';
 import { InlineNumberInput } from './components/InlineNumberInput';
@@ -63,7 +63,7 @@ import { PROGRESS_MS } from './engine/arena/protocol';
 import { computeChartHash } from './engine/chartHash';
 import { useArena } from './useArena';
 import { FrameLog } from './engine/frameLog';
-import { KeyboardInput, codeName, loadKeyboard, saveKeyboard } from './engine/keyboard';
+import { KeyboardInput, codeName, laneOfCode, loadKeyboard, saveKeyboard } from './engine/keyboard';
 import type { KeyboardActions, KeyboardMapping } from './engine/keyboard';
 import { loadFrameReports, saveFrameReport } from './engine/frameReports';
 import { FrameReportNote } from './components/FrameReportNote';
@@ -243,6 +243,9 @@ function loadDailyPractice(): { date: string; playSec: number; presses: number }
   }
 }
 
+/** リザルトが出てから、鍵盤での移動を受け付けるまでの時間。打ち終わりの連打で閉じてしまうのを防ぐ */
+const RESULT_GUARD_MS = 1000;
+
 export default function App() {
   const [view, setView] = useState<'home' | 'play'>('home');
   const [homeInitialTab, setHomeInitialTab] = useState<HomeTab>('hub');
@@ -316,6 +319,8 @@ export default function App() {
   const [connectedGamepad, setConnectedGamepad] = useState<string | null>(null);
   const [showControllerModal, setShowControllerModal] = useState(false);
   const [showCalibrationModal, setShowCalibrationModal] = useState(false);
+  /** リザルトを出した時刻。直後の打鍵で閉じてしまわないように使う */
+  const resultShownAtRef = useRef(0);
   const [playResult, setPlayResult] = useState<PlayResultPayload | null>(null);
   /** 直前に保存した打鍵と、開いているリザルトの打鍵 */
   const lastRunRef = useRef<RunBundle | null>(null);
@@ -1196,17 +1201,47 @@ export default function App() {
     else if (RANDOM_PLACEMENTS.includes(settings.placement)) retryShuffled();
   };
 
+  useEffect(() => {
+    if (playResult) resultShownAtRef.current = performance.now();
+  }, [playResult]);
+  /** リザルトから、難しさや譜面を選ぶ画面へ戻る。生成した譜面なら、設定を開いたプレイ画面 */
+  const chooseAgain = () => {
+    if (bmsChart && !room && !attempt) return handleLeaveToHome(pickedFrom);
+    closeResult();
+    setActiveTab('generator');
+  };
+  /** リザルトを閉じて、始める前の画面に戻る */
+  const backToReady = () => {
+    closeResult();
+    handleReset();
+  };
+  /** リザルトで鍵盤が押されたとき。黒鍵は選び直し、白鍵はプレイ前の画面。打ち終わりの連打では動かさない */
+  const pressResult = (lane: number) => {
+    if (!playResult || replayBundle || lane === 0 || performance.now() - resultShownAtRef.current < RESULT_GUARD_MS) return;
+    if (lane % 2 === 0) chooseAgain();
+    else backToReady();
+  };
+  /** 始める前のプレイ画面で鍵盤が押されたとき。白鍵で始め、黒鍵で選ぶ画面へ戻る。途中で止めているときは何もしない */
+  const pressReady = (lane: number) => {
+    const engine = audioRef.current;
+    if (!engine || engine.isPlaying() || cancelStartRef.current || matchRef.current || lane === 0) return;
+    const at = engine.getCurrentTimeMs();
+    if (at > 0 && at < chart.totalDurationMs) return;
+    if (lane % 2 === 1) togglePlay();
+    else if (bmsChart && !room && !attempt) handleLeaveToHome(pickedFrom);
+  };
+
   /** 大会は続けて挑戦するので、戻すのは画面を離れるとき */
   const closeResult = () => {
     setPlayResult(null);
     if (!attempt && room) giveBackSetup();
   };
 
-  /** いちばん手前に開いているものを閉じる */
-  const closeOverlay = () => {
+  /** いちばん手前に開いているものから、1つ戻る */
+  const leaveOverlay = () => {
     if (replayBundle) return setReplayBundle(null);
-    setSavedRun(null);
-    closeResult();
+    if (savedRun) return setSavedRun(null);
+    pressResult(2);
   };
 
   const actionsRef = useRef({
@@ -1220,7 +1255,9 @@ export default function App() {
     pausePlayback,
     rerollChart,
     retryFromResult,
-    closeOverlay,
+    leaveOverlay,
+    pressResult,
+    pressReady,
   });
   actionsRef.current = {
     togglePlay,
@@ -1233,7 +1270,9 @@ export default function App() {
     pausePlayback,
     rerollChart,
     retryFromResult,
-    closeOverlay,
+    leaveOverlay,
+    pressResult,
+    pressReady,
   };
 
   useEffect(() => {
@@ -1390,7 +1429,10 @@ export default function App() {
               }
               return;
             }
-            if (overlayRef.current) return;
+            if (overlayRef.current) {
+              if (kind === 'press' && !showControllerModalRef.current) actionsRef.current.pressResult(lane);
+              return;
+            }
             if (viewRef.current === 'home') {
               if (kind === 'press' && !showControllerModalRef.current) pressMenu(lane);
               return;
@@ -1410,7 +1452,7 @@ export default function App() {
                 settingsRef.current.judgeEnabled
               );
               if (kind === 'press') engine.pressKeySound(lane, toJudgeMs(getAudibleChartMs(perfTimeMs)));
-            }
+            } else if (viewRef.current === 'play' && kind === 'press' && !showControllerModalRef.current) actionsRef.current.pressReady(lane);
           },
         });
       }
@@ -1584,7 +1626,14 @@ export default function App() {
     const actions: KeyboardActions = {
       lane: (lane, kind) => {
         controllerRef.current?.setKeyboardLane(lane, kind === 'press');
-        if (viewRef.current !== 'play' || showCalibrationModalRef.current || overlayRef.current || !isPlayingNow()) return;
+        if (showCalibrationModalRef.current || showControllerModalRef.current) return;
+        if (kind === 'press' && overlayRef.current) return actionsRef.current.pressResult(lane);
+        if (kind === 'press' && viewRef.current === 'home') return void pressMenu(lane);
+        if (viewRef.current !== 'play' || overlayRef.current) return;
+        if (!isPlayingNow()) {
+          if (kind === 'press') actionsRef.current.pressReady(lane);
+          return;
+        }
         if (kind === 'press') actionsRef.current.bumpDailyPress();
         session.input(
           { lane, kind, source: 'keyboard', chartMs: toJudgeMs(getAudibleChartMs(perfMs)), perfMs, quantMs: 0 },
@@ -1624,16 +1673,23 @@ export default function App() {
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || showCalibrationModalRef.current || showControllerModalRef.current) return;
+      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement;
+      const onButton = e.target instanceof HTMLElement && e.target.closest('button, a, summary') !== null;
+      const lanes = keyboardMappingRef.current.sides[settingsRef.current.side];
       if (overlayRef.current) {
-        if (e.code === 'Escape') actionsRef.current.closeOverlay();
+        if (e.code === 'Escape' || e.code === 'Backspace') actionsRef.current.leaveOverlay();
+        else if (e.repeat || typing || e.ctrlKey || e.metaKey) return;
+        else if (e.code === 'Enter' && !onButton) actionsRef.current.pressResult(1);
+        else actionsRef.current.pressResult(laneOfCode(lanes, e.code) ?? 0);
         return;
       }
-      if (viewRef.current !== 'play' || showCalibrationModalRef.current || showControllerModalRef.current) return;
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLSelectElement ||
-        e.target instanceof HTMLTextAreaElement
-      ) {
+      if (typing) return;
+      if (viewRef.current === 'home') {
+        // 選んでいるボタンの Enter は、そのボタンを押すために残す
+        if (e.ctrlKey || e.metaKey || (e.code === 'Enter' && onButton)) return;
+        const lane = e.repeat ? null : laneOfCode(lanes, e.code);
+        if (keyMenu(e.code) || (lane !== null && pressMenu(lane))) e.preventDefault();
         return;
       }
       if (e.code === 'Space') {
@@ -1645,8 +1701,13 @@ export default function App() {
         setSettings((s) => ({ ...s, theaterMode: false }));
         return;
       }
+      if ((e.code === 'Escape' || e.code === 'Backspace') && !e.repeat && !keyboard.modified()) return actionsRef.current.pressReady(2);
       const mapping = keyboardMappingRef.current;
-      if (controllerRef.current?.isConnected() && !mapping.always) return;
+      if (controllerRef.current?.isConnected() && !mapping.always) {
+        // 鍵盤は休んでいても、始める・戻るの移動にはキーボードも使える
+        if (!e.repeat && !e.ctrlKey && !e.metaKey) actionsRef.current.pressReady(laneOfCode(lanes, e.code) ?? 0);
+        return;
+      }
       // 止まっている間の Enter は、選んでいるボタンを押すために残す
       if (e.code === 'Enter' && !audioRef.current?.isPlaying() && e.target instanceof HTMLButtonElement) return;
       perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
@@ -4468,7 +4529,9 @@ export default function App() {
             rerollChart();
           }}
           onResetBreakTimer={() => setContinuousPlaySec(0)}
-          onClose={closeResult}
+          onClose={backToReady}
+          onChooseAgain={chooseAgain}
+          chooseLabel={bmsChart && !room && !attempt ? (pickedFrom === 'songs' ? '難しさを選び直す' : '譜面を選び直す') : '譜面の設定に戻る'}
         />
       )}
       {savedRun && (

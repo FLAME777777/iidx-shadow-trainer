@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pressMenu, takeMenuInput, turnMenu } from '../../menuInput';
+import { keyMenu, pressMenu, takeMenuInput, turnMenu } from '../../menuInput';
 
 describe('選曲画面のコントローラー操作', () => {
   it('受け取る画面がなければ、何もせずに false を返す', () => {
@@ -18,5 +18,14 @@ describe('選曲画面のコントローラー操作', () => {
     expect(pressMenu(0)).toBe(false);
     stop();
     expect(pressMenu(1)).toBe(false);
+  });
+  it('キーボードの矢印・Enter・Esc・Backspace でも、同じように動く', () => {
+    const moves: string[] = [];
+    const stop = takeMenuInput((m) => moves.push(m));
+    expect(['ArrowUp', 'ArrowDown', 'Enter', 'Escape', 'Backspace'].every(keyMenu)).toBe(true);
+    expect(keyMenu('KeyQ')).toBe(false);
+    expect(moves).toEqual(['up', 'down', 'open', 'back', 'back']);
+    stop();
+    expect(keyMenu('Enter')).toBe(false);
   });
 });
