@@ -3,7 +3,8 @@ import { HandclapEngine } from '../engine/audio';
 import { chartFromNotes } from '../engine/chartFromNotes';
 import { beatToTimeMs } from '../engine/generator';
 import { loadCustomSoundFile } from '../engine/mediaStore';
-import { computeEffectiveWhite, computeHiSpeed, renderPlayfield } from '../engine/renderer';
+import { useFrameFit } from '../frameFit';
+import { computeEffectiveWhite, renderPlayfield, startHiSpeed } from '../engine/renderer';
 import { ReplayPlayer } from '../engine/replay';
 import { downloadBlob, fileStamp } from '../engine/resultImage';
 import type { RunBundle } from '../engine/runTypes';
@@ -42,6 +43,7 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
   const [error, setError] = useState<string | null>(null);
   const timeStore = useLiveStore(() => startMs);
   const judgeStore = useLiveStore<JudgeLiveSnapshot>(() => player.judge.getSnapshot());
+  const fit = useFrameFit();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const view = useRef({ settings, suddenMedia, liftMedia, judgeSkins, rate });
@@ -82,7 +84,7 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
       const ms = engine.getCurrentTimeMs();
       if (engine.isPlaying() && engine.getCountdownMs() <= 0) player.advance(ms - record.settings.judgeOffsetMs, now, (lane, at) => engine.pressKeySound(lane, at));
       const judge = player.judge.getSnapshot();
-      const hs = computeHiSpeed(Math.max(1, Math.round(chart.referenceBpm * v.rate)), v.settings.greenNumber, computeEffectiveWhite(v.settings));
+      const hs = startHiSpeed(chart, v.rate, v.settings.greenNumber, computeEffectiveWhite(v.settings));
       renderPlayfield(ctx, box.width, box.height, chart, v.settings, hs, ms, v.rate, engine.getCountdownMs(), player.activeLanes, v.suddenMedia, v.liftMedia, judge, v.judgeSkins, now, judge.fullComboAtPerfMs);
       if (now - lastHud > 80) {
         lastHud = now;
@@ -152,7 +154,7 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
   return (
     <div className="modal-backdrop replay-backdrop">
       <div className="replay-view" role="dialog" aria-label="リプレイ">
-        <div className="replay-stage" style={{ width: settings.laneWidth }}><canvas ref={canvasRef} /></div>
+        <div className="replay-stage" style={{ width: settings.laneAuto ? fit.laneWidth : settings.laneWidth }}><canvas ref={canvasRef} /></div>
         <div className="replay-side">
           <div className="panel-header">
             <h2 className="panel-title">リプレイ</h2>

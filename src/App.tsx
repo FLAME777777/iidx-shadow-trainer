@@ -6,7 +6,9 @@ import type { CalibrationTapHandler } from './components/CalibrationModal';
 import { ControllerModal } from './components/ControllerModal';
 import { TraitPicker, TraitTagList, formatTags } from './components/ChartTraits';
 import { PLACEMENT_OPTIONS } from './components/placementOptions';
-import { pressMenu, turnMenu } from './menuInput';
+import { QuickOptions } from './components/QuickOptions';
+import type { QuickItem } from './components/QuickOptions';
+import { keyMenu, pressMenu, turnMenu } from './menuInput';
 import { HomeView } from './components/HomeView';
 import type { HomeTab } from './components/HomeView';
 import { InlineNumberInput } from './components/InlineNumberInput';
@@ -63,7 +65,9 @@ import { PROGRESS_MS } from './engine/arena/protocol';
 import { computeChartHash } from './engine/chartHash';
 import { useArena } from './useArena';
 import { FrameLog } from './engine/frameLog';
-import { KeyboardInput, codeName, loadKeyboard, saveKeyboard } from './engine/keyboard';
+import { HoldMenu } from './engine/holdMenu';
+import { StartPause } from './engine/startPause';
+import { KeyboardInput, codeName, laneOfCode, loadKeyboard, saveKeyboard } from './engine/keyboard';
 import type { KeyboardActions, KeyboardMapping } from './engine/keyboard';
 import { loadFrameReports, saveFrameReport } from './engine/frameReports';
 import { FrameReportNote } from './components/FrameReportNote';
@@ -76,7 +80,7 @@ import { isBmsCn } from './engine/cnBms';
 import { DIFFICULTY_LEVELS, configBandLabel, configLevelLabel, getLevelMeta } from './engine/levels';
 import { whenSteady } from './engine/steadyFrames';
 import { JUDGE_TIMINGS, JUDGE_TIMING_LABELS } from './engine/judge';
-import { DENSITY_RANGE, GENERATOR_VERSION } from './engine/limits';
+import { clampGreen, DENSITY_RANGE, GENERATOR_VERSION } from './engine/limits';
 import { measureScratchKeys, scratchKeyGroup } from './engine/scratchKeys';
 import {
   JUDGE_OFFSET_MAX,
@@ -104,6 +108,8 @@ import {
   computeEffectiveWhite,
   computeGreenFromHiSpeed,
   computeHiSpeed,
+  greenRange,
+  startHiSpeed,
   renderPlayfield,
 } from './engine/renderer';
 import type { RunBundle, RunOutcome, RunRecord } from './engine/runTypes';
@@ -124,6 +130,7 @@ import { tallied } from './engine/refitStats';
 import { analyzeGenerated, configForTraits, reseedForTraits } from './engine/traitGenerator';
 import { createWarmUpSteps } from './engine/warmUp';
 import { Live, useLiveStore } from './liveStore';
+import { baseHeightAt, fitFrame, useFrameFit } from './frameFit';
 import { useRunHistory } from './useRunHistory';
 import type { DecodedShareResult } from './engine/share';
 import type {
@@ -166,7 +173,9 @@ import type {
 /** 同時に狙える傾向の数。増やすほど1つあたりが薄まり、狙いが外れやすくなる。 */
 const MAX_TARGET_TAGS = 3;
 
-type ControlTab = 'generator' | 'display' | 'sound' | 'share';
+type ControlTab = 'basic' | 'generator' | 'display' | 'sound' | 'share';
+const TAB_NAMES: Record<ControlTab, string> = { basic: '基本', generator: '譜面・16段階Lv', display: '判定・表示・詳細', sound: 'サウンド・校正', share: '保存・共有コード' };
+const GAUGE_ORDER: { id: GaugeType; label: string }[] = [{ id: 'normal', label: 'NORMAL' }, { id: 'hard', label: 'HARD' }, { id: 'ex-hard', label: 'EX-HARD' }];
 
 const MODE_LABELS: { id: ChartMode; label: string }[] = [
   { id: 'randa', label: '16分乱打' },
@@ -209,7 +218,6 @@ const RATE_PRESETS = [0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0];
 /** これより長い譜面は、生成の前に「生成中」を画面に出す（小節） */
 const LONG_CHART_MEASURES = 128;
 const MEASURE_PRESETS = [16, 32, 64, 128, 256, 512, 1024];
-const DEFAULT_LANE_WIDTH = 360;
 
 const DAILY_PRACTICE_KEY = storageKey('daily-practice-v1');
 
@@ -243,10 +251,16 @@ function loadDailyPractice(): { date: string; playSec: number; presses: number }
   }
 }
 
+/** リザルトが出てから、鍵盤での移動を受け付けるまでの時間。打ち終わりの連打で閉じてしまうのを防ぐ */
+const RESULT_GUARD_MS = 1000;
+
 export default function App() {
   const [view, setView] = useState<'home' | 'play'>('home');
   const [homeInitialTab, setHomeInitialTab] = useState<HomeTab>('hub');
-  const [activeTab, setActiveTab] = useState<ControlTab>('generator');
+  const [activeTab, setActiveTab] = useState<ControlTab>('basic');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menu] = useState(() => new HoldMenu(setMenuOpen));
+  const menuRef = useRef<HTMLElement | null>(null);
   /** 選曲から始めた BMS。null なら、下の設定から生成した譜面を流す */
   const [bmsChart, setBmsChart] = useState<ChartData | null>(null);
   /** 選曲した画面。「選曲に戻る」で開く */
@@ -316,6 +330,8 @@ export default function App() {
   const [connectedGamepad, setConnectedGamepad] = useState<string | null>(null);
   const [showControllerModal, setShowControllerModal] = useState(false);
   const [showCalibrationModal, setShowCalibrationModal] = useState(false);
+  /** リザルトを出した時刻。直後の打鍵で閉じてしまわないように使う */
+  const resultShownAtRef = useRef(0);
   const [playResult, setPlayResult] = useState<PlayResultPayload | null>(null);
   /** 直前に保存した打鍵と、開いているリザルトの打鍵 */
   const lastRunRef = useRef<RunBundle | null>(null);
@@ -526,13 +542,15 @@ export default function App() {
     };
   }, []);
 
+  const fit = useFrameFit();
+  const laneWidth = settings.laneAuto ? fit.laneWidth : settings.laneWidth;
   const usesJudgeImage = settings.judgeStyle === 'custom-image';
   // 判定文字やボムを、プレイ前の手の空いた時間に一度描いておく。ホームにいるうちから始める
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       const steps = createWarmUpSteps(
-        settingsRef.current.laneWidth,
+        settingsRef.current.laneAuto ? fitFrame(window.innerWidth, window.innerHeight).laneWidth : settingsRef.current.laneWidth,
         window.innerHeight,
         window.devicePixelRatio || 1,
         // ボムを切っていても、入れた直後のプレイに備えて描いておく
@@ -661,6 +679,10 @@ export default function App() {
   const liveBpmRef = useRef(bpmStore.get());
   const liveRateRef = useRef(liveRate);
   const lastStepUpBlockRef = useRef(0);
+  /** プレイ中の、いちばん新しい緑数字。次の始まりへ引き継いだら null */
+  const playedGreenRef = useRef<number | null>(null);
+  const startPauseRef = useRef(new StartPause());
+  const [isPausing, setIsPausing] = useState(false);
 
   const getAudibleChartMs = (perfMs = performance.now()): number => {
     const engine = audioRef.current;
@@ -689,6 +711,15 @@ export default function App() {
     lastStepUpBlockRef.current = 0;
   }, [session, settings.playbackRate]);
 
+  /** 本家と同じく、始まりの緑数字は、前のプレイの終わりの値にする。以後の皿チョンも、この値に戻す */
+  const takeStartGreen = useCallback((): number => {
+    if (playedGreenRef.current === null) return settingsRef.current.greenNumber;
+    const greenNumber = clampGreen(playedGreenRef.current);
+    playedGreenRef.current = null;
+    setSettings((s) => ({ ...s, greenNumber }));
+    return greenNumber;
+  }, []);
+
   useEffect(() => {
     audioRef.current?.reset();
     audioRef.current?.setChartTiming(chart.bpmTimeline);
@@ -711,8 +742,7 @@ export default function App() {
     setLiveRate(rate);
 
     const effW = computeEffectiveWhite(settingsRef.current);
-    const refEffBpm = Math.max(1, Math.round(chart.referenceBpm * rate));
-    const initialHs = computeHiSpeed(refEffBpm, settingsRef.current.greenNumber, effW);
+    const initialHs = startHiSpeed(chart, rate, takeStartGreen(), effW);
     liveHiSpeedRef.current = initialHs;
     setLiveHiSpeed(initialHs);
 
@@ -723,20 +753,21 @@ export default function App() {
     liveBpmRef.current = startEffBpm;
     setLiveBpm(startEffBpm);
     setLiveGreen(computeGreenFromHiSpeed(startEffBpm, initialHs, effW));
-  }, [session, chart, placement, placementSeed, setLiveJudge, setCurrentMeasure, setLiveBpm, setLiveGreen]);
+  }, [session, chart, placement, placementSeed, takeStartGreen, setLiveJudge, setCurrentMeasure, setLiveBpm, setLiveGreen]);
+
+  /** 先頭に戻ったときの、始まりのハイスピード */
+  const resetHiSpeed = () => {
+    const hs = startHiSpeed(chartRef.current, liveRateRef.current, takeStartGreen(), computeEffectiveWhite(settingsRef.current));
+    liveHiSpeedRef.current = hs;
+    setLiveHiSpeed(hs);
+  };
 
   const setFhsMode = (nextFhs: boolean) => {
     setSettings((prev) => {
       if (prev.fhs === nextFhs) return prev;
       if (nextFhs) {
         const effW = computeEffectiveWhite(prev);
-        const lockedGreen = Math.max(
-          100,
-          Math.min(
-            800,
-            computeGreenFromHiSpeed(liveBpmRef.current, liveHiSpeedRef.current, effW)
-          )
-        );
+        const lockedGreen = clampGreen(computeGreenFromHiSpeed(liveBpmRef.current, liveHiSpeedRef.current, effW));
         setLiveGreen(lockedGreen);
         return { ...prev, fhs: true, greenNumber: lockedGreen };
       }
@@ -744,24 +775,31 @@ export default function App() {
     });
   };
 
+  /** 途中で止めている間に変えた緑数字も、終わりの値として引き継ぐ */
+  const notePausedGreen = (green: number) => {
+    if (playedGreenRef.current !== null) playedGreenRef.current = green;
+  };
+  /** まだ1つも流れていないか。カウントダウン中も含む */
+  const atStart = (): boolean => {
+    const engine = audioRef.current;
+    return playedGreenRef.current === null && (!engine?.isPlaying() || engine.getCountdownMs() > 0);
+  };
+
   const toggleFhsMode = () => setFhsMode(!settingsRef.current.fhs);
 
   const handleTargetGreenChange = (nextTargetGreen: number) => {
-    const clamped = Math.max(100, Math.min(800, Math.round(nextTargetGreen)));
+    const clamped = clampGreen(nextTargetGreen);
     const effW = computeEffectiveWhite(settingsRef.current);
-    const baseBpm = audioRef.current?.isPlaying()
-      ? liveBpmRef.current
-      : Math.max(1, Math.round(chartRef.current.referenceBpm * liveRateRef.current));
-    const nextHs = computeHiSpeed(baseBpm, clamped, effW);
+    const nextHs = computeHiSpeed(liveBpmRef.current, clamped, effW);
     liveHiSpeedRef.current = nextHs;
     setLiveHiSpeed(nextHs);
     setLiveGreen(clamped);
+    notePausedGreen(clamped);
     setSettings((s) => ({ ...s, greenNumber: clamped }));
   };
 
   const updateWhiteCover = (
-    patch: Partial<Pick<PlaySettings, 'suddenPlus' | 'suddenEnabled' | 'lift'>>,
-    forceResyncToLiveBpm = false
+    patch: Partial<Pick<PlaySettings, 'suddenPlus' | 'suddenEnabled' | 'lift'>>
   ) => {
     setSettings((prev) => {
       const next: PlaySettings = { ...prev, ...patch };
@@ -773,17 +811,13 @@ export default function App() {
       }
       const newW = computeEffectiveWhite(next);
       if (next.fhs) {
-        const syncBpm =
-          forceResyncToLiveBpm || audioRef.current?.isPlaying()
-            ? liveBpmRef.current
-            : Math.max(1, Math.round(chartRef.current.referenceBpm * liveRateRef.current));
-        const nextHs = computeHiSpeed(syncBpm, next.greenNumber, newW);
+        const nextHs = computeHiSpeed(liveBpmRef.current, next.greenNumber, newW);
         liveHiSpeedRef.current = nextHs;
         setLiveHiSpeed(nextHs);
-        setLiveGreen(computeGreenFromHiSpeed(liveBpmRef.current, nextHs, newW));
-      } else {
-        setLiveGreen(computeGreenFromHiSpeed(liveBpmRef.current, liveHiSpeedRef.current, newW));
       }
+      const green = computeGreenFromHiSpeed(liveBpmRef.current, liveHiSpeedRef.current, newW);
+      setLiveGreen(green);
+      notePausedGreen(green);
       return next;
     });
   };
@@ -810,8 +844,10 @@ export default function App() {
     setLiveHiSpeed(nextHs);
     const newG = computeGreenFromHiSpeed(liveBpmRef.current, nextHs, effW);
     setLiveGreen(newG);
-    if (prev.fhs && chartRef.current.bpmTimeline.length <= 1) {
-      setSettings((s) => ({ ...s, greenNumber: Math.max(100, Math.min(800, newG)) }));
+    notePausedGreen(newG);
+    // 始める前に変えたら、それが始まりの緑数字になる
+    if ((prev.fhs && chartRef.current.bpmTimeline.length <= 1) || atStart()) {
+      setSettings((s) => ({ ...s, greenNumber: clampGreen(newG) }));
     }
   };
 
@@ -946,6 +982,8 @@ export default function App() {
   const cancelWaitingStart = () => {
     cancelStartRef.current?.();
     cancelStartRef.current = null;
+    startPauseRef.current.cancel();
+    setIsPausing(false);
     setIsPreparing(false);
   };
 
@@ -962,6 +1000,33 @@ export default function App() {
     setIsPlaying(false);
   };
 
+  /** 空白時間に入る。終わったら、画面の更新の中から startPlayback を呼ぶ */
+  const beginStartPause = () => {
+    cancelWaitingStart();
+    menu.set(false);
+    setActiveTab('basic');
+    startPauseRef.current.begin();
+    cancelStartRef.current = () => {};
+    setIsPausing(true);
+  };
+  /** 先頭から始めるときは、設定を直せるように空白時間をはさむ。止めた所から続けるときは、はさまない */
+  const startOrPause = () => {
+    if (startPoint().fresh) beginStartPause();
+    else startPlayback();
+  };
+  const endStartPause = () => {
+    cancelWaitingStart();
+    startPlayback();
+  };
+  /** カウントダウン中に設定を開いたら、空白時間へ戻す */
+  const holdCountdown = () => {
+    if (matchRef.current) return;
+    pausePlayback();
+    startPauseRef.current.begin();
+    cancelStartRef.current = () => {};
+    setIsPausing(true);
+  };
+
   const togglePlay = () => {
     const engine = audioRef.current;
     if (!engine) return;
@@ -976,49 +1041,36 @@ export default function App() {
         () => pendingChangesRef.current === 0 && !bmsSoundPendingRef.current,
         () => {
           cancelWaitingStart();
-          startPlayback();
+          startOrPause();
         }
       );
-    } else startPlayback();
+    } else startOrPause();
+  };
+
+  /** 今始めると、どこからになるか。fresh は、先頭か、選んだ区間の頭から */
+  const startPoint = (): { startMs: number; fresh: boolean } => {
+    const curChart = chartRef.current;
+    const curMs = audioRef.current?.getCurrentTimeMs() ?? 0;
+    const { start, end } = loopRangeRef.current;
+    if (start !== null && end !== null) {
+      const at = (measure: number) => beatToTimeMs(curChart.bpmTimeline, curChart.leadInBeats + measure * 4);
+      const loopStartMs = at(start - 1);
+      const inside = curMs >= loopStartMs && curMs < at(end) - 50;
+      return inside ? { startMs: curMs, fresh: false } : { startMs: loopStartMs, fresh: true };
+    }
+    const ended = !curChart.config.infinite && curMs >= curChart.totalDurationMs;
+    return curMs <= 0 || ended ? { startMs: 0, fresh: true } : { startMs: curMs, fresh: false };
   };
 
   /** delayMs を渡すと、先頭から、ちょうどその時間のあとに始める */
   const startPlayback = (delayMs?: number) => {
     const engine = audioRef.current;
     if (!engine) return;
+    menu.set(false);
     const curChart = chartRef.current;
     startedChartRef.current = curChart;
     const lr = loopRangeRef.current;
-    let startMs: number;
-    let shouldResetJudge = false;
-    if (delayMs !== undefined) {
-      startMs = 0;
-      shouldResetJudge = true;
-    } else if (lr.start !== null && lr.end !== null) {
-      const loopStartMs = beatToTimeMs(
-        curChart.bpmTimeline,
-        curChart.leadInBeats + (lr.start - 1) * 4
-      );
-      const loopEndMs = beatToTimeMs(
-        curChart.bpmTimeline,
-        curChart.leadInBeats + lr.end * 4
-      );
-      const curMs = engine.getCurrentTimeMs();
-      if (curMs >= loopStartMs && curMs < loopEndMs - 50) {
-        startMs = curMs;
-      } else {
-        startMs = loopStartMs;
-        shouldResetJudge = true;
-      }
-    } else {
-      const curMs = engine.getCurrentTimeMs();
-      if (!curChart.config.infinite && (curMs >= curChart.totalDurationMs || curMs <= 0)) {
-        startMs = 0;
-        shouldResetJudge = true;
-      } else {
-        startMs = Math.max(0, curMs);
-      }
-    }
+    const { startMs, fresh: shouldResetJudge } = delayMs !== undefined ? { startMs: 0, fresh: true } : startPoint();
     if (shouldResetJudge) {
       session.restart(lr.start !== null && lr.end !== null ? 'loop' : 'start', startMs);
       setLiveJudge(session.judge.getSnapshot());
@@ -1194,17 +1246,81 @@ export default function App() {
     else if (RANDOM_PLACEMENTS.includes(settings.placement)) retryShuffled();
   };
 
+  useEffect(() => {
+    if (playResult) resultShownAtRef.current = performance.now();
+  }, [playResult]);
+  /** リザルトから、難しさや譜面を選ぶ画面へ戻る。生成した譜面なら、設定を開いたプレイ画面 */
+  const chooseAgain = () => {
+    if (bmsChart && !room && !attempt) return handleLeaveToHome(pickedFrom);
+    closeResult();
+    setActiveTab('generator');
+    menu.set(true);
+  };
+  /** リザルトを閉じて、始める前の画面に戻る */
+  const backToReady = () => {
+    closeResult();
+    handleReset();
+  };
+  /** リザルトで鍵盤が押されたとき。黒鍵は選び直し、白鍵はプレイ前の画面。打ち終わりの連打では動かさない */
+  const pressResult = (lane: number) => {
+    if (!playResult || replayBundle || lane === 0 || performance.now() - resultShownAtRef.current < RESULT_GUARD_MS) return;
+    if (lane % 2 === 0) chooseAgain();
+    else backToReady();
+  };
+  /** 始める前のプレイ画面で鍵盤が押されたとき。白鍵で始め、黒鍵で選ぶ画面へ戻る。途中で止めているときは何もしない */
+  const pressReady = (lane: number) => {
+    const engine = audioRef.current;
+    if (!engine || engine.isPlaying() || cancelStartRef.current || matchRef.current || lane === 0) return;
+    const at = engine.getCurrentTimeMs();
+    if (at > 0 && at < chart.totalDurationMs) return;
+    if (lane % 2 === 1) togglePlay();
+    else if (bmsChart && !room && !attempt) handleLeaveToHome(pickedFrom);
+  };
+
   /** 大会は続けて挑戦するので、戻すのは画面を離れるとき */
   const closeResult = () => {
     setPlayResult(null);
     if (!attempt && room) giveBackSetup();
   };
 
-  /** いちばん手前に開いているものを閉じる */
-  const closeOverlay = () => {
+  /** いちばん手前に開いているものから、1つ戻る */
+  const leaveOverlay = () => {
     if (replayBundle) return setReplayBundle(null);
-    setSavedRun(null);
-    closeResult();
+    if (savedRun) return setSavedRun(null);
+    pressResult(2);
+  };
+
+  /** 止まっているときの設定。カテゴリの並びと、「基本」で鍵盤ごとに変えるもの */
+  const menuTabs = (Object.keys(TAB_NAMES) as ControlTab[]).filter((t) => !bmsChart || (t !== 'generator' && t !== 'share'));
+  const shownTab = menuTabs.includes(activeTab) ? activeTab : 'basic';
+  const nextMenuTab = () => {
+    if (!menu.visible) return;
+    menu.use();
+    setActiveTab(menuTabs[(menuTabs.indexOf(shownTab) + 1) % menuTabs.length]);
+    menuRef.current?.scrollTo(0, 0);
+  };
+  const after = <T extends { id: unknown }>(list: readonly T[], id: unknown): T => list[(list.findIndex((x) => x.id === id) + 1) % list.length];
+  const placementLocked = drawPlacement !== null || arena.state.room?.phase === 'playing';
+  const quickItems: QuickItem[] = [
+    { name: '配置', value: PLACEMENT_OPTIONS.find((o) => o.id === settings.placement)?.label ?? '', disabled: placementLocked, run: () => setSettings((s) => {
+      const { id } = after(PLACEMENT_OPTIONS, s.placement);
+      return { ...s, placement: id, placementSeed: RANDOM_PLACEMENTS.includes(id) ? randomSeed() : s.placementSeed };
+    }) },
+    { name: 'ゲージ', value: GAUGE_ORDER.find((g) => g.id === settings.gaugeType)?.label ?? '', disabled: !settings.judgeEnabled, run: () => setSettings((s) => ({ ...s, gaugeType: after(GAUGE_ORDER, s.gaugeType).id })) },
+    { name: 'SUDDEN+', value: settings.suddenEnabled ? '入' : '切', run: () => updateWhiteCover({ suddenEnabled: !settingsRef.current.suddenEnabled }) },
+    { name: '集中モード', value: settings.theaterMode ? '入' : '切', run: () => setSettings((s) => ({ ...s, theaterMode: !s.theaterMode })) },
+    { name: 'ハイスピード', value: '下げる', run: () => adjustHiSpeedByStep(-1) },
+    { name: 'FHS（緑数字を固定）', value: settings.fhs ? '入' : '切', run: toggleFhsMode },
+    { name: 'ハイスピード', value: '上げる', run: () => adjustHiSpeedByStep(1) },
+  ];
+  /** 設定を出している間の鍵盤。始める操作には渡さない。ほかのカテゴリで E1 を押したままなら、ハイスピードに使う */
+  const pressMenuKey = (lane: number, held: boolean): boolean => {
+    if (!menu.visible) return false;
+    if (shownTab !== 'basic') return !held;
+    menu.use();
+    const item = quickItems[lane - 1];
+    if (item && !item.disabled) item.run();
+    return true;
   };
 
   const actionsRef = useRef({
@@ -1218,7 +1334,15 @@ export default function App() {
     pausePlayback,
     rerollChart,
     retryFromResult,
-    closeOverlay,
+    leaveOverlay,
+    pressResult,
+    pressReady,
+    nextMenuTab,
+    pressMenuKey,
+    resetHiSpeed,
+    holdCountdown,
+    endStartPause,
+    startPoint,
   });
   actionsRef.current = {
     togglePlay,
@@ -1231,7 +1355,15 @@ export default function App() {
     pausePlayback,
     rerollChart,
     retryFromResult,
-    closeOverlay,
+    leaveOverlay,
+    pressResult,
+    pressReady,
+    nextMenuTab,
+    pressMenuKey,
+    resetHiSpeed,
+    holdCountdown,
+    endStartPause,
+    startPoint,
   };
 
   useEffect(() => {
@@ -1284,6 +1416,16 @@ export default function App() {
             !showCalibrationModalRef.current &&
             !overlayRef.current &&
             engine.isPlaying(),
+          menu: () =>
+            viewRef.current !== 'play' || showCalibrationModalRef.current || showControllerModalRef.current || overlayRef.current || engine.isPlaying()
+              ? null
+              : {
+                  press: () => menu.press(nowMs),
+                  release: () => menu.release(nowMs),
+                  next: () => actionsRef.current.nextMenuTab(),
+                  key: (lane) => actionsRef.current.pressMenuKey(lane, controller.isHeld('e1')),
+                  scratch: () => menu.use(),
+                },
           onTogglePlay: () => {
             if (viewRef.current === 'play' && !showCalibrationModalRef.current && overlayRef.current) {
               actionsRef.current.retryFromResult('same');
@@ -1306,9 +1448,7 @@ export default function App() {
               return;
             }
             actionsRef.current.updateWhiteCover(
-              { suddenEnabled: !settingsRef.current.suddenEnabled },
-              true
-            );
+              { suddenEnabled: !settingsRef.current.suddenEnabled });
           },
           onToggleFhs: () => {
             if (
@@ -1330,14 +1470,10 @@ export default function App() {
             const moveDownSteps = deltaSteps * (settingsRef.current.side === '1P' ? -1 : 1);
             if (settingsRef.current.suddenEnabled) {
               actionsRef.current.updateWhiteCover(
-                { suddenPlus: settingsRef.current.suddenPlus + moveDownSteps },
-                true
-              );
+                { suddenPlus: settingsRef.current.suddenPlus + moveDownSteps });
             } else {
               actionsRef.current.updateWhiteCover(
-                { lift: settingsRef.current.lift - moveDownSteps },
-                true
-              );
+                { lift: settingsRef.current.lift - moveDownSteps });
             }
           },
           onScratchScroll: (scaledDelta) => {
@@ -1352,6 +1488,10 @@ export default function App() {
               if (turnMenu(scaledDelta * (settingsRef.current.side === '1P' ? -1 : 1))) return;
               const home = document.querySelector('.home-container');
               if (home) home.scrollTop += scrollPx;
+              return;
+            }
+            if (menuRef.current) {
+              menuRef.current.scrollTop += scrollPx;
               return;
             }
             if (controlSectionRef.current) controlSectionRef.current.scrollTop += scrollPx;
@@ -1388,7 +1528,10 @@ export default function App() {
               }
               return;
             }
-            if (overlayRef.current) return;
+            if (overlayRef.current) {
+              if (kind === 'press' && !showControllerModalRef.current) actionsRef.current.pressResult(lane);
+              return;
+            }
             if (viewRef.current === 'home') {
               if (kind === 'press' && !showControllerModalRef.current) pressMenu(lane);
               return;
@@ -1408,7 +1551,7 @@ export default function App() {
                 settingsRef.current.judgeEnabled
               );
               if (kind === 'press') engine.pressKeySound(lane, toJudgeMs(getAudibleChartMs(perfTimeMs)));
-            }
+            } else if (viewRef.current === 'play' && kind === 'press' && !showControllerModalRef.current) actionsRef.current.pressReady(lane);
           },
         });
       }
@@ -1463,8 +1606,18 @@ export default function App() {
             }
             engine.finish();
             setIsPlaying(false);
+            actionsRef.current.resetHiSpeed();
           }
 
+          const pause = startPauseRef.current;
+          if (menu.visible && engine.isPlaying() && engine.getCountdownMs() > 0) actionsRef.current.holdCountdown();
+          if (pause.active) {
+            const held = menu.visible || showCalibrationModalRef.current || showControllerModalRef.current || pendingChangesRef.current > 0 || bmsSoundPendingRef.current;
+            if (pause.tick(perfNow, held)) {
+              actionsRef.current.endStartPause();
+              nowPlayMs = getAudibleChartMs(performance.now());
+            } else nowPlayMs = actionsRef.current.startPoint().startMs - settingsRef.current.startDelaySec * 1000 * liveRateRef.current;
+          }
           const countdownMs = engine.getCountdownMs();
           if (settingsRef.current.judgeEnabled && engine.isPlaying() && countdownMs <= 0) {
             session.frame(toJudgeMs(nowPlayMs), perfNow);
@@ -1494,13 +1647,15 @@ export default function App() {
             judgeSnapshot,
             judgeSkinsRef.current,
             perfNow,
-            judgeSnapshot?.fullComboAtPerfMs ?? null
+            judgeSnapshot?.fullComboAtPerfMs ?? null,
+            baseHeightAt(rect.bottom, rect.height, window.innerHeight)
           );
           if (engine.isPlaying() && countdownMs <= 0) {
             frameLog.frame(perfNow, nowPlayMs, liveRateRef.current, performance.now() - perfNow);
           }
 
           liveBpmRef.current = hud.currentBpm;
+          if (engine.isPlaying() && countdownMs <= 0) playedGreenRef.current = hud.effectiveGreen;
 
           if (currentChart.config.infinite && !hasLoop && engine.isPlaying()) {
             const remainingMeasures =
@@ -1563,7 +1718,7 @@ export default function App() {
 
     rafId = window.requestAnimationFrame(frame);
     return () => window.cancelAnimationFrame(rafId);
-  }, []);
+  }, [menu]);
 
   useEffect(() => {
     if (!showControllerModal) return;
@@ -1577,11 +1732,19 @@ export default function App() {
     const keyboard = new KeyboardInput();
     /** 叩いた時刻。イベントの時刻を使うので、処理が遅れても判定はずれない */
     let perfMs = 0;
+    const playingAny = () => Boolean(audioRef.current?.isPlaying());
     const isPlayingNow = () => Boolean(audioRef.current?.isPlaying()) && audioRef.current!.getCountdownMs() <= 0;
     const actions: KeyboardActions = {
       lane: (lane, kind) => {
         controllerRef.current?.setKeyboardLane(lane, kind === 'press');
-        if (viewRef.current !== 'play' || showCalibrationModalRef.current || overlayRef.current || !isPlayingNow()) return;
+        if (showCalibrationModalRef.current || showControllerModalRef.current) return;
+        if (kind === 'press' && overlayRef.current) return actionsRef.current.pressResult(lane);
+        if (kind === 'press' && viewRef.current === 'home') return void pressMenu(lane);
+        if (viewRef.current !== 'play' || overlayRef.current) return;
+        if (!isPlayingNow()) {
+          if (kind === 'press' && !actionsRef.current.pressMenuKey(lane, false)) actionsRef.current.pressReady(lane);
+          return;
+        }
         if (kind === 'press') actionsRef.current.bumpDailyPress();
         session.input(
           { lane, kind, source: 'keyboard', chartMs: toJudgeMs(getAudibleChartMs(perfMs)), perfMs, quantMs: 0 },
@@ -1589,18 +1752,20 @@ export default function App() {
         );
         if (kind === 'press') audioRef.current?.pressKeySound(lane, toJudgeMs(getAudibleChartMs(perfMs)));
       },
-      toggleSudden: () => actionsRef.current.updateWhiteCover({ suddenEnabled: !settingsRef.current.suddenEnabled }, true),
+      toggleSudden: () => actionsRef.current.updateWhiteCover({ suddenEnabled: !settingsRef.current.suddenEnabled }),
       toggleFhs: () => actionsRef.current.toggleFhsMode(),
       adjustHiSpeed: (direction) => actionsRef.current.adjustHiSpeedByStep(direction),
       moveCover: (steps) => {
         const { suddenEnabled, suddenPlus, lift } = settingsRef.current;
-        actionsRef.current.updateWhiteCover(suddenEnabled ? { suddenPlus: suddenPlus + steps } : { lift: lift - steps }, true);
+        actionsRef.current.updateWhiteCover(suddenEnabled ? { suddenPlus: suddenPlus + steps } : { lift: lift - steps });
       },
     };
     const releaseAllKeyboardLanes = () => {
       perfMs = performance.now();
       keyboard.releaseAll(actions);
     };
+    /** 止まっているプレイ画面で、設定を開けるか */
+    const canOpenMenu = () => viewRef.current === 'play' && !overlayRef.current && !showCalibrationModalRef.current && !showControllerModalRef.current && !audioRef.current?.isPlaying();
     const onVisibilityChange = () => {
       const match = matchRef.current;
       if (document.hidden) {
@@ -1621,16 +1786,23 @@ export default function App() {
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || showCalibrationModalRef.current || showControllerModalRef.current) return;
+      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement;
+      const onButton = e.target instanceof HTMLElement && e.target.closest('button, a, summary') !== null;
+      const lanes = keyboardMappingRef.current.sides[settingsRef.current.side];
       if (overlayRef.current) {
-        if (e.code === 'Escape') actionsRef.current.closeOverlay();
+        if (e.code === 'Escape' || e.code === 'Backspace') actionsRef.current.leaveOverlay();
+        else if (e.repeat || typing || e.ctrlKey || e.metaKey) return;
+        else if (e.code === 'Enter' && !onButton) actionsRef.current.pressResult(1);
+        else actionsRef.current.pressResult(laneOfCode(lanes, e.code) ?? 0);
         return;
       }
-      if (viewRef.current !== 'play' || showCalibrationModalRef.current || showControllerModalRef.current) return;
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLSelectElement ||
-        e.target instanceof HTMLTextAreaElement
-      ) {
+      if (typing) return;
+      if (viewRef.current === 'home') {
+        // 選んでいるボタンの Enter は、そのボタンを押すために残す
+        if (e.ctrlKey || e.metaKey || (e.code === 'Enter' && onButton)) return;
+        const lane = e.repeat ? null : laneOfCode(lanes, e.code);
+        if (keyMenu(e.code) || (lane !== null && pressMenu(lane))) e.preventDefault();
         return;
       }
       if (e.code === 'Space') {
@@ -1638,12 +1810,29 @@ export default function App() {
         actionsRef.current.togglePlay();
         return;
       }
+      // Tab は E1、Backspace は E2 に当たる。Shift＋Tab は、ふつうの移動のまま
+      if (e.code === 'Tab' && !e.shiftKey && !e.altKey && !e.ctrlKey && canOpenMenu()) {
+        e.preventDefault();
+        if (!e.repeat) menu.press(performance.now());
+        return;
+      }
+      if (menu.visible && (e.code === 'Escape' || e.code === 'Backspace')) {
+        if (e.code === 'Escape') menu.set(false);
+        else if (!e.repeat) actionsRef.current.nextMenuTab();
+        return;
+      }
       if (e.code === 'Escape' && settingsRef.current.theaterMode) {
         setSettings((s) => ({ ...s, theaterMode: false }));
         return;
       }
+      if ((e.code === 'Escape' || e.code === 'Backspace') && !e.repeat && !keyboard.modified()) return actionsRef.current.pressReady(2);
       const mapping = keyboardMappingRef.current;
-      if (controllerRef.current?.isConnected() && !mapping.always) return;
+      if (controllerRef.current?.isConnected() && !mapping.always) {
+        // 鍵盤は休んでいても、始める・戻るの移動にはキーボードも使える
+        const lane = laneOfCode(lanes, e.code);
+        if (lane && !e.repeat && !e.ctrlKey && !e.metaKey && !playingAny() && !actionsRef.current.pressMenuKey(lane, false)) actionsRef.current.pressReady(lane);
+        return;
+      }
       // 止まっている間の Enter は、選んでいるボタンを押すために残す
       if (e.code === 'Enter' && !audioRef.current?.isPlaying() && e.target instanceof HTMLButtonElement) return;
       perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
@@ -1653,6 +1842,7 @@ export default function App() {
       if (keyboard.down(e.code, e.repeat, perfMs, mapping.sides[settingsRef.current.side], actions)) e.preventDefault();
     };
     const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Tab') menu.release(performance.now());
       perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
       keyboard.up(e.code, actions);
     };
@@ -1666,10 +1856,11 @@ export default function App() {
       window.removeEventListener('blur', releaseAllKeyboardLanes);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, []);
+  }, [menu]);
 
   const handleReset = () => {
     retireMatch();
+    cancelWaitingStart();
     // 大会では、始めた後にやり直すと次の配置になる
     if (drawPlacement && session.judge.getSnapshot().judgedCount > 0) {
       const placementSeed = drawPlacement();
@@ -1685,22 +1876,24 @@ export default function App() {
     liveRateRef.current = baseRate;
     setLiveRate(baseRate);
     audioRef.current?.setPlaybackRate(baseRate);
-    const effW = computeEffectiveWhite(settingsRef.current);
-    const resetHs = computeHiSpeed(
-      Math.max(1, Math.round(chartRef.current.referenceBpm * baseRate)),
-      settingsRef.current.greenNumber,
-      effW
-    );
-    liveHiSpeedRef.current = resetHs;
-    setLiveHiSpeed(resetHs);
+    resetHiSpeed();
   };
 
   const handleLeaveToHome = (targetTab: HomeTab = 'hub') => {
     pausePlayback();
     giveBackSetup();
     setPlayResult(null);
+    menu.set(false);
     setHomeInitialTab(targetTab);
     setView('home');
+  };
+
+  /** ホームからプレイ画面へ。譜面を選んでいなければ、まず譜面の設定を出す */
+  const openTraining = () => {
+    setView('play');
+    if (bmsChart) return;
+    setActiveTab('generator');
+    menu.set(true);
   };
 
   const handleLaunchSpec = (spec: CountermeasureLaunchSpec) => {
@@ -1830,12 +2023,12 @@ export default function App() {
   const handleResizeStart = (e: ReactPointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     const startX = e.clientX;
-    const startW = settings.laneWidth;
+    const startW = laneWidth;
     const dir = settings.side === '1P' ? 1 : -1;
     setIsResizing(true);
     const onMove = (ev: PointerEvent) => {
-      const nextW = Math.max(220, Math.min(640, Math.round(startW + (ev.clientX - startX) * dir)));
-      setSettings((s) => ({ ...s, laneWidth: nextW }));
+      const nextW = Math.max(220, Math.min(720, Math.round(startW + (ev.clientX - startX) * dir)));
+      setSettings((s) => ({ ...s, laneWidth: nextW, laneAuto: false }));
     };
     const onUp = () => {
       setIsResizing(false);
@@ -2013,6 +2206,7 @@ export default function App() {
   const currentLevelMeta = getLevelMeta(genConfig.level);
   const currentBand = configBandLabel(genConfig);
   const gachiInfo = getGachiIntervalInfo(genConfig.bpm, genConfig.gachiDivision, genConfig.level);
+  const speedGreens = greenRange(chart, liveRate, liveHiSpeed, effectiveWhite);
   const isTheaterActive = settings.theaterMode || (settings.theaterAutoOnPlay && isPlaying);
   const activePlacementInfo = PLACEMENT_OPTIONS.find((p) => p.id === settings.placement);
 
@@ -2074,6 +2268,9 @@ export default function App() {
               >
                 系統別分析
               </button>
+              <button className={`btn ${menuOpen ? 'btn-primary' : ''}`} aria-expanded={menuOpen} onClick={() => menu.set(!menuOpen)}>
+                設定 (E1 / Tab)
+              </button>
               <button
                 className={`btn ${isTheaterActive ? 'btn-primary' : ''}`}
                 onClick={() => setSettings((s) => ({ ...s, theaterMode: !s.theaterMode }))}
@@ -2108,14 +2305,14 @@ export default function App() {
                 </Live>
               )}
               <button className="btn btn-primary" onClick={togglePlay}>
-                {isPreparing ? '準備中…' : isPlaying ? '一時停止 (E3 / Space)' : '再生スタート (E3 / Space)'}
+                {isPreparing ? '準備中…' : isPausing ? '開始を取りやめる (E3 / Space)' : isPlaying ? '一時停止 (E3 / Space)' : '再生スタート (E3 / Space)'}
               </button>
               <button className="btn btn-danger" onClick={handleReset}>
                 先頭へ戻す
               </button>
             </>
           ) : (
-            <button className="btn btn-primary" onClick={() => setView('play')}>
+            <button className="btn btn-primary" onClick={openTraining}>
               トレーニング画面へ →
             </button>
           )}
@@ -2138,7 +2335,7 @@ export default function App() {
           mediaError={mediaError}
           arena={arena}
           arenaSpec={{ source: { kind: 'generated', config: genConfig }, gaugeType: settings.gaugeType, judgeTiming: settings.judgeTiming }}
-          onStartTraining={() => setView('play')}
+          onStartTraining={openTraining}
           onLaunchSpec={handleLaunchSpec}
           onLoadSavedChart={handleLoadSavedChart}
           onLoadSharedChart={handleLoadSharedChart}
@@ -2161,7 +2358,7 @@ export default function App() {
           }`}
         >
           <ArenaStandings arena={arena} notice={matchNotice} onRetire={pausePlayback} onReturn={() => handleLeaveToHome('arena')} />
-          <section className="play-section">
+          <section className="play-section" style={{ [settings.side === '2P' ? 'paddingRight' : 'paddingLeft']: fit.edge }}>
             <div className="hud-column">
               <div className="hud-box">
                 <div className="hud-label">BPM / RATE</div>
@@ -2176,6 +2373,7 @@ export default function App() {
                   GREEN {settings.fhs ? `(固定:${settings.greenNumber})` : '(調整中)'}
                 </div>
                 <div className="hud-value green"><Live store={greenStore}>{(green) => green}</Live></div>
+                {speedGreens && <div className="green-range" title="今のハイスピードのまま、いちばん遅い所と、いちばん速い所での緑数字">{speedGreens.min}-{speedGreens.max}</div>}
               </div>
               <div className="hud-box">
                 <div className="hud-label">WHITE / HS</div>
@@ -2249,7 +2447,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="canvas-frame" style={{ width: settings.laneWidth }}>
+            <div className="canvas-frame" style={{ width: laneWidth }}>
               <canvas ref={canvasRef} className="playfield-canvas" />
               {(isGenerating || isPreparing) && (
                 <div className="chart-busy" role="status">{isGenerating ? '譜面を生成中…' : '準備中…'}</div>
@@ -2261,9 +2459,9 @@ export default function App() {
 
             <div
               className={`resize-handle ${isResizing ? 'active' : ''}`}
-              title="左右にドラッグしてレーン幅を調整（ダブルクリックで初期幅に戻す）"
+              title="左右にドラッグしてレーン幅を調整（ダブルクリックで、画面に合わせた幅に戻す）"
               onPointerDown={handleResizeStart}
-              onDoubleClick={() => setSettings((s) => ({ ...s, laneWidth: DEFAULT_LANE_WIDTH }))}
+              onDoubleClick={() => setSettings((s) => ({ ...s, laneAuto: true }))}
             />
           </section>
 
@@ -2440,6 +2638,33 @@ export default function App() {
             </div>
 
             {bmsChart?.source && (
+              <div className="panel-sub">
+                <strong>{bmsChart.source.title}</strong>　{bmsChart.source.artist}
+              </div>
+            )}
+            {isPausing && <p className="panel-sub ready-hint"><strong>まもなく始まります。</strong><span className="kbd">E1</span> <span className="kbd">Tab</span> で設定を開くと、閉じるまで待ちます</p>}
+            {!isPlaying && !isPausing && (
+              <p className="panel-sub ready-hint">
+                <span className="kbd">E1</span> <span className="kbd">Tab</span> 設定（短押しで固定、長押しは押している間だけ）　
+                <span className="kbd">白鍵</span> 始める{bmsChart && <>　<span className="kbd">黒鍵</span> 選び直す</>}
+              </p>
+            )}
+          </section>
+          {menuOpen && (
+          <aside className="settings-overlay" ref={menuRef} aria-label="設定">
+            <div className="overlay-head">
+              <div className="panel-tabs" role="tablist" aria-label="設定のカテゴリ">
+                {menuTabs.map((t) => (
+                  <button key={t} role="tab" aria-selected={shownTab === t} className={`panel-tab ${shownTab === t ? 'active' : ''}`} onClick={() => setActiveTab(t)}>{TAB_NAMES[t]}</button>
+                ))}
+              </div>
+              <div className="inline-row">
+                <span className="panel-sub"><span className="kbd">E1</span>（ボタン {mapping.e1}）か <span className="kbd">Tab</span>: 閉じる　<span className="kbd">E2</span>（ボタン {mapping.e2}）か <span className="kbd">BackSpace</span>: 次のカテゴリ　<span className="kbd">皿</span>: スクロール</span>
+                <button className="btn btn-sm" onClick={() => setShowControllerModal(true)}>ボタンを確かめる・変える</button>
+                <button className="btn btn-sm" onClick={() => menu.set(false)}>閉じる</button>
+              </div>
+            </div>
+            {bmsChart?.source && (
               <div className="bms-now">
                 <span>
                   <strong>{bmsChart.source.title}</strong> <span className="panel-sub">{bmsChart.source.artist}</span>
@@ -2470,36 +2695,9 @@ export default function App() {
               </div>
             )}
 
-            <div className="panel-tabs">
-              <button
-                className={`panel-tab ${activeTab === 'generator' ? 'active' : ''}`}
-                hidden={bmsChart !== null}
-                onClick={() => setActiveTab('generator')}
-              >
-                1. 譜面・16段階Lv
-              </button>
-              <button
-                className={`panel-tab ${activeTab === 'display' ? 'active' : ''}`}
-                onClick={() => setActiveTab('display')}
-              >
-                2. 判定・表示・詳細
-              </button>
-              <button
-                className={`panel-tab ${activeTab === 'sound' ? 'active' : ''}`}
-                onClick={() => setActiveTab('sound')}
-              >
-                3. サウンド・校正
-              </button>
-              <button
-                className={`panel-tab ${activeTab === 'share' ? 'active' : ''}`}
-                hidden={bmsChart !== null}
-                onClick={() => setActiveTab('share')}
-              >
-                4. 保存・共有コード
-              </button>
-            </div>
+            {shownTab === 'basic' && <QuickOptions items={quickItems} speed={<><span className="green">緑 <Live store={greenStore}>{(green) => green}</Live></span>　白 {effectiveWhite}　HS {liveHiSpeed.toFixed(2)}</>} />}
 
-            {activeTab === 'generator' && !bmsChart && (
+            {shownTab === 'generator' && !bmsChart && (
               <div className="panel">
                 <div className="panel-header">
                   <h2 className="panel-title">鍛えたい傾向 × 16段階練習強度（参考帯域）</h2>
@@ -3270,7 +3468,7 @@ export default function App() {
               </div>
             )}
 
-            {activeTab === 'display' && (
+            {shownTab === 'display' && (
               <div className="home-stack">
                 <div className="panel">
                   <div className="panel-header">
@@ -3606,7 +3804,7 @@ export default function App() {
                             type="checkbox"
                             checked={settings.suddenEnabled}
                             onChange={(e) =>
-                              updateWhiteCover({ suddenEnabled: e.target.checked }, true)
+                              updateWhiteCover({ suddenEnabled: e.target.checked })
                             }
                           />
                           SUDDEN+
@@ -3616,7 +3814,7 @@ export default function App() {
                           min={0}
                           max={850}
                           step={5}
-                          onChange={(v) => updateWhiteCover({ suddenPlus: v }, true)}
+                          onChange={(v) => updateWhiteCover({ suddenPlus: v })}
                         />
                       </div>
                       <input
@@ -3626,7 +3824,7 @@ export default function App() {
                         step={5}
                         value={settings.suddenPlus}
                         onChange={(e) =>
-                          updateWhiteCover({ suddenPlus: Number(e.target.value) }, true)
+                          updateWhiteCover({ suddenPlus: Number(e.target.value) })
                         }
                       />
                     </div>
@@ -3638,7 +3836,7 @@ export default function App() {
                           min={0}
                           max={500}
                           step={5}
-                          onChange={(v) => updateWhiteCover({ lift: v }, true)}
+                          onChange={(v) => updateWhiteCover({ lift: v })}
                         />
                       </div>
                       <input
@@ -3647,7 +3845,7 @@ export default function App() {
                         max={500}
                         step={5}
                         value={settings.lift}
-                        onChange={(e) => updateWhiteCover({ lift: Number(e.target.value) }, true)}
+                        onChange={(e) => updateWhiteCover({ lift: Number(e.target.value) })}
                       />
                     </div>
                     <div className="field">
@@ -3921,7 +4119,7 @@ export default function App() {
               </div>
             )}
 
-            {activeTab === 'sound' && (
+            {shownTab === 'sound' && (
               <div className="home-stack">
                 <div className="panel">
                   <div className="panel-header">
@@ -4289,7 +4487,7 @@ export default function App() {
               </div>
             )}
 
-            {activeTab === 'share' && !bmsChart && (
+            {shownTab === 'share' && !bmsChart && (
               <div className="panel">
                 <div className="panel-header">
                   <h2 className="panel-title">現在の譜面を保存・共有コード（{SHARE_PREFIX}...）発行</h2>
@@ -4338,7 +4536,8 @@ export default function App() {
                 </div>
               </div>
             )}
-          </section>
+          </aside>
+          )}
         </main>
       )}
 
@@ -4369,6 +4568,7 @@ export default function App() {
             <span><span className="kbd">{keyboardMapping.sides[settings.side].keys.map(codeName).join(' ')}</span>1〜7鍵</span>
             <span><span className="kbd">{keyboardMapping.sides[settings.side].scratch.map(codeName).join('・')}</span>皿</span>
             <span><span className="kbd">Space</span>再生/停止</span>
+            <span><span className="kbd">Tab</span>設定</span>
             <span><span className="kbd">Enter 2回</span>SUD+切替</span>
             <span><span className="kbd">Enter+鍵盤</span>HS</span>
             <span><span className="kbd">Enter+上下</span>カバーの高さ</span>
@@ -4376,10 +4576,10 @@ export default function App() {
         ) : (
         <div className="shortcut-chips">
           <span>
-            <span className="kbd">停止中+皿</span>設定スクロール
+            <span className="kbd">停止中 E1</span>設定
           </span>
           <span>
-            <span className="kbd">E1連打</span>SUD+切替(FHS再同期)
+            <span className="kbd">プレイ中 E1連打</span>SUD+切替(FHS再同期)
           </span>
           <span>
             <span className="kbd">E1+皿</span>皿チョン / 高さ
@@ -4465,7 +4665,9 @@ export default function App() {
             rerollChart();
           }}
           onResetBreakTimer={() => setContinuousPlaySec(0)}
-          onClose={closeResult}
+          onClose={backToReady}
+          onChooseAgain={chooseAgain}
+          chooseLabel={bmsChart && !room && !attempt ? (pickedFrom === 'songs' ? '難しさを選び直す' : '譜面を選び直す') : '譜面の設定に戻る'}
         />
       )}
       {savedRun && (

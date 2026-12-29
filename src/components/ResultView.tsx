@@ -34,6 +34,9 @@ interface ResultViewProps {
   onReplay: (() => void) | null;
   onResetBreakTimer: () => void;
   onClose: () => void;
+  /** 遊んだ直後だけ。難しさや譜面を選ぶ画面へ戻る */
+  onChooseAgain?: () => void;
+  chooseLabel?: string;
 }
 
 const LANE_LABELS = ['皿', '1鍵', '2鍵', '3鍵', '4鍵', '5鍵', '6鍵', '7鍵'];
@@ -74,7 +77,11 @@ export function ResultView({
   onReplay,
   onResetBreakTimer,
   onClose,
+  onChooseAgain,
+  chooseLabel,
 }: ResultViewProps) {
+  /** 遊んだ直後は、重ねた窓ではなく1つの画面として出す */
+  const page = onChooseAgain !== undefined;
   const { snapshot, summary, gaugeHistory } = result;
   const [tab, setTabState] = useState(startTab);
   const setTab = (next: ResultTab) => {
@@ -123,7 +130,7 @@ export function ResultView({
     breakReminderMinutes > 0 && continuousPlaySec >= breakReminderMinutes * 60;
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className={page ? 'modal-backdrop result-page' : 'modal-backdrop'} onClick={page ? undefined : onClose}>
       <div
         className="modal-card"
         style={{ width: tab === 'analysis' ? 'min(1180px, 100%)' : 'min(960px, 100%)' }}
@@ -151,9 +158,16 @@ export function ResultView({
                   : '途中・手動確認リザルト'}
             </div>
           </div>
-          <button className="btn btn-sm" onClick={onClose}>
-            閉じる
-          </button>
+          {page ? (
+            <div className="inline-row">
+              <button className="btn btn-sm" onClick={onChooseAgain}>{chooseLabel}（黒鍵 / Esc）</button>
+              <button className="btn btn-sm btn-primary" onClick={onClose}>始める前の画面へ（白鍵 / Enter）</button>
+            </div>
+          ) : (
+            <button className="btn btn-sm" onClick={onClose}>
+              閉じる
+            </button>
+          )}
         </div>
 
         <div className="result-tools">

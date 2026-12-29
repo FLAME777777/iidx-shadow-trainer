@@ -1,6 +1,6 @@
 import type { BmsChartData } from '../bms/bmsChart';
 import type { ChartNote } from '../types';
-import { clockOf, popcount, stepsOf } from './steps';
+import { clockOf, popcount, stepsOf, within } from './steps';
 
 /** 難しさの要素。1ノーツを叩く負荷を 1 として、足し合わせられる形にそろえる */
 export const LOADS = ['density', 'chord', 'jack', 'scratch', 'cn', 'delay', 'sofran', 'hand'] as const;
@@ -44,7 +44,8 @@ export interface HardSection {
   score: number;
   reasons: Reason[];
   /** peak は難しさの山、skill は密度ではなく技術で選んだ所、sustained は山ではないが落ちないまま続く所 */
-  kind: 'peak' | 'skill' | 'sustained';
+  /** sofran は、速さの変化を丸ごと含むように取り直した所 */
+  kind: 'peak' | 'skill' | 'sustained' | 'sofran';
 }
 
 /** 休憩とみなして、練習に入れない区間 */
@@ -203,12 +204,50 @@ export function analyzeSong(data: BmsChartData): SongAnalysis {
   const before = [0];
   for (const e of events) before.push(before.at(-1)! + sum(e.loads));
   const at = (ms: number) => { const i = eventTimes.findIndex((t) => t >= ms - 1); return before[i < 0 ? events.length : i]; };
-  const divided = divideSong(data, curve, average, (from, to) => ((at(to) - at(from)) * 1000) / Math.max(1, to - from));
+  const { sections: found, ...divided } = divideSong(data, curve, average, (from, to) => ((at(to) - at(from)) * 1000) / Math.max(1, to - from));
+  const sections = withSofran(data, curve, average, found);
   return {
-    curve, average, ...divided, seconds, averageDensity, longestDense,
+    curve, average, ...divided, rests: divided.rests.filter((r) => !sections.some((s) => s.kind === 'sofran' && r.fromMs < s.toMs && r.toMs > s.fromMs)), sections, seconds, averageDensity, longestDense,
     peaks: { half: peak(times, 500), one: peak(times, 1000), two: peak(times, 2000) },
-    shape: shapeOf(divided.sections, startMs, endMs),
+    shape: shapeOf(sections, startMs, endMs),
   };
+}
+
+/** 速さの変化とみなす、いちばん小さい比。続きとみなす間隔（拍）、前後に付ける長さ（拍）、いちばん長い区間（拍） */
+const [MOVE, JOINED, AROUND_MOVE, LONGEST_MOVE] = [1.04, 24, 8, 80];
+/** ソフランの区間が難所から外れている・途中で切れているときは、変化のまとまりを丸ごと1つの難所にする */
+function withSofran(data: BmsChartData, curve: readonly CurvePoint[], average: Loads, sections: readonly HardSection[]): HardSection[] {
+  const speeds = data.timeline.filter((s) => !s.stop);
+  const lastBeat = data.notes.at(-1)!.t;
+  const moves = speeds.slice(1).map((s, i) => ({ beat: s.beat, size: Math.abs(Math.log2(s.bpm / speeds[i].bpm)) })).filter((m) => m.size >= Math.log2(MOVE) && m.beat > 0 && m.beat < lastBeat);
+  const groups: { beat: number; size: number }[][] = [];
+  for (const m of moves) {
+    const own = groups.at(-1);
+    if (own && m.beat - own.at(-1)!.beat <= JOINED && m.beat - own[0].beat <= LONGEST_MOVE - 2 * AROUND_MOVE) own.push(m);
+    else groups.push([m]);
+  }
+  const total = (g: { size: number }[]) => g.reduce((s, m) => s + m.size, 0);
+  const main = groups.sort((a, b) => total(b) - total(a))[0];
+  // 3回以上動くか、1.4倍を超えて動くものだけ。わずかな揺れは、ソフランの練習にならない
+  if (!main || (main.length < 3 && total(main) < Math.log2(1.4))) return [...sections];
+  if (sections.some((s) => main.every((m) => m.beat > s.fromBeat - 1e-6 && m.beat < s.toBeat))) return [...sections];
+  const bars = data.bars.filter((b) => b <= lastBeat + 4);
+  const a = Math.max(0, bars.findLastIndex((b) => b <= Math.max(0, main[0].beat - AROUND_MOVE) + 1e-6));
+  const end = bars.findIndex((b) => b >= main.at(-1)!.beat + AROUND_MOVE - 1e-6);
+  const b = end < 0 ? bars.length - 1 : end;
+  const [fromBeat, toBeat] = [bars[a], bars[b]];
+  // 1分間に数打しかない導入や余韻の揺れは、難所にしない
+  if (within(data.notes, fromBeat, toBeat).length < (toBeat - fromBeat) * 2) return [...sections];
+  const clock = clockOf(data.timeline);
+  const [fromMs, toMs] = [clock(fromBeat), clock(toBeat)];
+  const inside = curve.filter((p) => p.timeMs >= fromMs && p.timeMs < toMs);
+  if (inside.length === 0) return [...sections];
+  const own: HardSection = {
+    fromBeat, toBeat, fromMs, toMs, fromBar: a + 1, toBar: b, kind: 'sofran', score: Math.max(...inside.map((p) => p.total)),
+    reasons: LOADS.map((load) => ({ load, here: inside.reduce((s, p) => s + p.loads[load], 0) / inside.length, usual: average[load] })).filter((r) => r.load === 'sofran' || r.here - r.usual > 0.25).sort((x, y) => (x.load === 'sofran' ? -1 : y.load === 'sofran' ? 1 : y.here - y.usual - (x.here - x.usual))).slice(0, 4),
+  };
+  const kept = sections.filter((s) => s.toBeat <= fromBeat + 1e-6 || s.fromBeat >= toBeat - 1e-6).sort((x, y) => y.score - x.score).slice(0, MAX_PEAKS);
+  return [...kept, own].sort((x, y) => x.fromBeat - y.fromBeat);
 }
 
 /** 難所の長さ（小節と時間） */

@@ -1,5 +1,5 @@
 import type { BmsChartData } from '../bms/bmsChart';
-import { climbShare, popcount, stepsOf, within } from './steps';
+import { CLOSE, climbShare, popcount, stepsOf, within } from './steps';
 
 /** 区間の中身の内訳。元の譜面と、作った練習譜面を同じ物差しで比べるためのもの */
 export interface Mix {
@@ -18,8 +18,6 @@ export interface Mix {
   onSize: number;
   offSize: number;
 }
-/** 16分とみなす、いちばん長い間隔（拍） */
-const CLOSE = 0.27;
 
 export function mixOf(data: BmsChartData, fromBeat: number, toBeat: number): Mix {
   const notes = within(data.notes, fromBeat, toBeat).filter((n) => n.l !== 0);

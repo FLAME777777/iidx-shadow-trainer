@@ -40,13 +40,43 @@ export function computeHiSpeed(bpm: number, greenNumber: number, effectiveWhite:
   return (174.75 * (1000 - effectiveWhite)) / denom;
 }
 
+/** 始まりの BPM で、決めた緑数字になるハイスピード */
+export function startHiSpeed(chart: Pick<ChartData, 'bpmTimeline' | 'referenceBpm'>, playbackRate: number, greenNumber: number, effectiveWhite: number): number {
+  return computeHiSpeed(Math.max(1, Math.round((chart.bpmTimeline[0]?.bpm ?? chart.referenceBpm) * playbackRate)), greenNumber, effectiveWhite);
+}
+
+/** 緑数字。本家と同じく、小数点以下は切り上げる */
 export function computeGreenFromHiSpeed(
   bpm: number,
   hiSpeed: number,
   effectiveWhite: number
 ): number {
   const denom = Math.max(0.01, bpm * hiSpeed);
-  return Math.max(1, Math.round((174.75 * (1000 - effectiveWhite)) / denom));
+  // 決めた緑数字から HS を求めて戻したとき、計算の誤差で1つ増えないようにする
+  return Math.max(1, Math.ceil((174.75 * (1000 - effectiveWhite)) / denom - 1e-6));
+}
+
+const speedRanges = new WeakMap<ChartData['bpmTimeline'], { length: number; min: number; max: number }>();
+/** 今のハイスピードのままで、いちばん遅い所（min）と、いちばん速い所（max）の緑数字。速さの変わらない譜面では null */
+export function greenRange(chart: Pick<ChartData, 'bpmTimeline'>, playbackRate: number, hiSpeed: number, effectiveWhite: number): { min: number; max: number } | null {
+  const line = chart.bpmTimeline;
+  let range = speedRanges.get(line);
+  if (!range || range.length !== line.length) {
+    const speeds = line.filter((s) => !s.stop && s.bpm > 0).map((s) => s.bpm);
+    range = { length: line.length, min: Math.min(...speeds), max: Math.max(...speeds) };
+    speedRanges.set(line, range);
+  }
+  const [slow, fast] = [Math.round(range.min * playbackRate), Math.round(range.max * playbackRate)];
+  if (!(fast > slow)) return null;
+  return { min: computeGreenFromHiSpeed(Math.max(1, slow), hiSpeed, effectiveWhite), max: computeGreenFromHiSpeed(fast, hiSpeed, effectiveWhite) };
+}
+
+/** 緑数字の上に小さく添える「いちばん遅い所-いちばん速い所」 */
+function drawGreenRange(ctx: CanvasRenderingContext2D, { min, max }: { min: number; max: number }, x: number, y: number): void {
+  ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#4ade80';
+  ctx.fillText(`${min}-${max}`, x, y);
 }
 
 function drawCoverMedia(
@@ -112,14 +142,16 @@ export function renderPlayfield(
   judgeState: JudgeLiveSnapshot | null = null,
   judgeSkins: Partial<Record<JudgeKind, JudgeSkinAsset>> | null = null,
   nowPerfMs = 0,
-  fullComboAtPerfMs: number | null = null
+  fullComboAtPerfMs: number | null = null,
+  /** 台座の高さ。なければ、全体の高さから決める */
+  baseHeight = frameBaseHeight(fullHeight)
 ): { currentBeat: number; currentBpm: number; effectiveGreen: number } {
   const colors = settings.colors;
 
   ctx.fillStyle = LANE_SKIN.outside;
   ctx.fillRect(0, 0, width, fullHeight);
   // 台座の分だけレーンを短くする。流れる速さは割合で決まるので、緑数字は変わらない
-  const height = fullHeight - (settings.frameEnabled ? frameBaseHeight(fullHeight) : 0);
+  const height = fullHeight - (settings.frameEnabled ? baseHeight : 0);
 
   const is2P = settings.side === '2P';
   const gutterLeft = is2P ? 12 : 40;
@@ -176,6 +208,7 @@ export function renderPlayfield(
   const safeHs = Math.max(0.25, currentHiSpeed);
   const visibleBeats = Math.max(0.15, (291.25 * (1000 - effectiveWhite)) / (60_000 * safeHs));
   const effectiveGreen = computeGreenFromHiSpeed(effectiveBpm, safeHs, effectiveWhite);
+  const range = greenRange(chart, playbackRate, safeHs, effectiveWhite);
 
   const beatToY = (targetBeat: number): number =>
     judgeY - ((targetBeat - currentBeat) / visibleBeats) * visibleHeight;
@@ -462,7 +495,10 @@ export function renderPlayfield(
       const textY = suddenPx - 14;
       const centerX = gutterLeft + playWidth / 2;
       ctx.fillStyle = 'rgba(9, 11, 16, 0.58)';
-      ctx.fillRect(gutterLeft, suddenPx - 25, playWidth, 22);
+      // 併記する分の高さがなければ、今の緑数字だけにする
+      const above = suddenPx >= 40 ? range : null;
+      const extra = above ? 13 : 0;
+      ctx.fillRect(gutterLeft, suddenPx - 25 - extra, playWidth, 22 + extra);
 
       ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textBaseline = 'middle';
@@ -474,6 +510,7 @@ export function renderPlayfield(
       ctx.textAlign = 'left';
       ctx.fillStyle = '#4ade80';
       ctx.fillText(String(effectiveGreen), centerX + 10, textY);
+      if (above) drawGreenRange(ctx, above, centerX + 10, textY - 14);
     }
   }
 
@@ -489,9 +526,10 @@ export function renderPlayfield(
 
     if (liftPx >= 26) {
       const textY = judgeY + 18;
+      const below = liftPx >= 42 ? range : null;
       const centerX = gutterLeft + playWidth / 2;
       ctx.fillStyle = 'rgba(9, 11, 16, 0.58)';
-      ctx.fillRect(gutterLeft, judgeY + 4, playWidth, 24);
+      ctx.fillRect(gutterLeft, judgeY + 4, playWidth, below ? 36 : 24);
 
       ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textBaseline = 'middle';
@@ -503,6 +541,7 @@ export function renderPlayfield(
       ctx.textAlign = 'left';
       ctx.fillStyle = '#4ade80';
       ctx.fillText(String(effectiveGreen), centerX + 10, textY);
+      if (below) drawGreenRange(ctx, below, centerX + 10, textY + 14);
     }
   }
 

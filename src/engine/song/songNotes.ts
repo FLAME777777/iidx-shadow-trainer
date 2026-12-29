@@ -3,6 +3,8 @@ import type { IidxDifficulty } from '../iidx/scoreCsv';
 import type { Load } from './analyzeSong';
 import type { Blueprint, Figures, Profile, Provenance, SpeedBand } from './blueprint';
 import { trillBeats } from './drill';
+import pilot from './pilotNotes.json' with { type: 'json' };
+import type { Strength } from './scale';
 import { SONG_ENGINE_VERSION } from './steps';
 
 /**
@@ -26,6 +28,33 @@ export interface SongNote {
   practice?: string;
   sources: NoteSource[];
   sections: SectionNote[];
+  /** 機械で解析したもの（docs/chart-criteria.md）だけが持つ、出どころと検証の記録 */
+  analysis?: {
+    /** 解析基準の版と、読み取りに使ったプログラムの版 */
+    criteria: string;
+    parser: string;
+    /** 元データのハッシュ。データが変わったら、作り直す */
+    hash: string;
+    checkedOn: string;
+    /** A は譜面データを実際に数えたもの */
+    tier: 'A';
+    /** 最初のノーツから最後のノーツまで（秒）と、1秒あたりのノーツ数（平均・1秒の窓での最大） */
+    seconds: number;
+    /** 皿の多い小節（4枚以上）の、曲全体での割合 */
+    scratchBars: number;
+    nps: { mean: number; peak: number };
+    /**
+     * 元の譜面と照らし合わせて、特徴も似すぎの検査も通った Seed。アプリの中には元の譜面がなく、その場では確かめられないので、
+     * ドリルはこの中からだけ作る。engine が今の版と違えば、確かめ直すまで使わない。print は、同じ物ができることの確かめ用
+     */
+    engine: string;
+    seeds: Record<Strength, number[]>;
+    print: string;
+    /** どの対象として入れたか */
+    sets: string[];
+  };
+  /** 機械では決められず、人や解説の裏付けを待つ項目。ドリルは作れる */
+  unconfirmed?: string[];
 }
 
 export interface NoteSource {
@@ -58,11 +87,15 @@ export interface SectionNumbers {
   offSize?: number;
   /** 直前と同じ鍵を含む打鍵の割合 */
   repeat?: number;
+  /** 押し方の種類の数の、打鍵の数に対する比。元の譜面は同じ形を何度も使うので、小さいほど読みやすい */
+  shapes?: number;
+  /** 同じ鍵を16分で続けて叩く、最大の回数 */
+  closeMax?: number;
   cnRate?: number;
   microRate?: number;
 }
 const NUMBER_LABELS: Record<keyof SectionNumbers, string> = {
-  bars: '長さ（小節）', bpm: 'BPM', bpmTo: '終わりの BPM', notesPerBeat: '1拍あたりのノーツ数', meanSize: '同時押しの平均', scratchPerBeat: '1拍あたりの皿', offPerBeat: '裏の16分の回数', offSize: '裏の16分の鍵数', repeat: '直前と同じ鍵の割合', cnRate: 'CN の割合', microRate: 'ズレの割合',
+  bars: '長さ（小節）', bpm: 'BPM', bpmTo: '終わりの BPM', notesPerBeat: '1拍あたりのノーツ数', meanSize: '同時押しの平均', scratchPerBeat: '1拍あたりの皿', offPerBeat: '裏の16分の回数', offSize: '裏の16分の鍵数', repeat: '直前と同じ鍵の割合', shapes: '押し方の種類の割合', closeMax: '16分の連打の上限', cnRate: 'CN の割合', microRate: 'ズレの割合',
 };
 const REQUIRED = ['bars', 'bpm', 'notesPerBeat', 'meanSize', 'scratchPerBeat'] as const;
 
@@ -90,6 +123,8 @@ export interface SectionNote {
   /** 根拠にした出所の番号（sources の並び） */
   evidence: number[];
   numbers: Partial<SectionNumbers>;
+  /** 譜面データを機械で数えた特徴。あれば numbers より優先する。鍵の番号も時刻も含まない */
+  measured?: Profile & { load: number };
   /** 数値の出どころ。measured は、手元の校正用データから測った候補を、人が承認したもの */
   numbersFrom?: 'commentary' | 'measured';
 }
@@ -103,7 +138,7 @@ export interface Pending {
 
 export function pendingOf(note: SongNote): Pending[] {
   return note.sections.flatMap((s, i) => {
-    if (s.role === 'rest') return [];
+    if (s.role === 'rest' || s.measured) return [];
     const needed: (keyof SectionNumbers)[] = [...REQUIRED];
     if (s.trend) needed.push('bpmTo');
     if (s.loads.includes('cn')) needed.push('cnRate');
@@ -141,6 +176,7 @@ const ratioOf = (v: number) => [{ count: Math.floor(v), share: 1 - (v % 1) }, { 
 
 /** 区間のメモを、合成に使う形にする。曲ごとの数値は numbers だけから取り、残りはどの曲にも同じ「ふつう」を使う */
 export function profileOfNote(note: SectionNote & { numbers: SectionNumbers }): Profile {
+  if (note.measured) return note.measured;
   // 帯があれば、区間の平均は帯から決める
   const mean = (key: 'notesPerBeat' | 'meanSize' | 'scratchPerBeat') => note.bands!.reduce((sum, b) => sum + b[key] * b.bars, 0) / note.bands!.reduce((sum, b) => sum + b.bars, 0);
   const s = note.bands ? { ...note, numbers: { ...note.numbers, notesPerBeat: mean('notesPerBeat'), meanSize: mean('meanSize'), scratchPerBeat: mean('scratchPerBeat') } } : note;
@@ -176,7 +212,7 @@ export function profileOfNote(note: SectionNote & { numbers: SectionNumbers }): 
     scratch: { perBeat: ratioOf(scratchPerBeat), withKeys: 0.5, minMs: Math.min(1000, beatMs / Math.max(1, Math.ceil(scratchPerBeat))) },
     cn: { rate: cnRate, beats: cnRate > 0 ? [{ length: 1, share: 1 }] : [], maxHeld: cnRate > 0 ? 2 : 0 },
     micro: { rate: microRate, gapsMs: microRate > 0 ? [10, 20, 35] : [] },
-    left: 0.5,
+    left: 0.5, ...(s.numbers.shapes === undefined ? {} : { shapes: s.numbers.shapes }), ...(s.numbers.closeMax === undefined ? {} : { closeMax: s.numbers.closeMax }),
     tempo: { bpm, ratios: Array.from({ length: steps }, (_, i) => 1 + ((bpmTo! / bpm - 1) * (i + 1)) / steps), trend: s.trend ?? 'mixed', stops: 0 },
     ...(bands ? { bands } : {}), ...(s.gaps ? { gaps: s.gaps } : {}),
     ...(s.figures || stairs > 0 || axis > 0 ? { figures: { ...s.figures, ...(stairs > 0 ? { climb: stairs } : {}), ...(axis > 0 ? { anchor: axis / 2 } : {}) } } : {}),
@@ -184,9 +220,13 @@ export function profileOfNote(note: SectionNote & { numbers: SectionNumbers }): 
 }
 
 const provenanceOf = (note: SongNote): Provenance => ({
-  obtained: 'commentary', note: note.sources.filter((s) => s.read !== 'unread').map((s) => s.url || s.title).join(' '),
+  obtained: note.analysis ? 'measured' : 'commentary', note: note.sources.filter((s) => s.read !== 'unread').map((s) => s.url || s.title).join(' '),
   license: 'own-summary', analysis: 'any', output: { save: true, distribute: true },
 });
+
+/** この曲メモで使ってよい Seed。解説から書いたものは null（好きな Seed で作れる） */
+export const seedsOfNote = ({ analysis }: SongNote): Record<Strength, number[]> | null =>
+  analysis ? (analysis.engine === SONG_ENGINE_VERSION ? analysis.seeds : { gentle: [], same: [], hard: [] }) : null;
 
 export const noteChartId = (note: Pick<SongNote, 'songId' | 'difficulty'>): string => `iidx:${note.songId}:${note.difficulty}`;
 
@@ -201,16 +241,16 @@ export function blueprintOfNote(note: SongNote): Blueprint | null {
     format: 'song-blueprint', version: 1, engine: SONG_ENGINE_VERSION,
     chart: { songId: note.songId, chartId: noteChartId(note), title: `${note.title} [${note.difficulty === 'ANOTHER' ? 'A' : 'L'}]`, artist: note.artist, level: `☆${note.level}` },
     provenance: provenanceOf(note),
-    overall: { seconds: 0, density: 0, peak: Math.round(Math.max(...profiles.map(density))), shape: '', mainLoad: note.mainLoad },
+    overall: { seconds: 0, density: 0, peak: Math.round(Math.max(...profiles.map(density))), shape: '', mainLoad: note.mainLoad, ...(note.analysis ? { scratchBars: note.analysis.scratchBars } : {}) },
     blocks: [],
     hard: ready.map(({ s, i }, k) => ({
       ...profiles[k], bars: s.numbers.bars, position: i / Math.max(1, note.sections.length - 1), reasons: s.loads,
-      main: s.main[0], score: density(profiles[k]), load: 0, flow: new Array<number>(s.numbers.bars).fill(1),
+      main: s.main[0], score: density(profiles[k]), load: s.measured?.load ?? 0, flow: new Array<number>(s.numbers.bars).fill(1),
     })),
   };
 }
 
-export const SONG_NOTES: readonly SongNote[] = [
+const WRITTEN: readonly SongNote[] = [
   {
     songId: 'mei', title: '冥', artist: 'Amuro vs Killer', aliases: ['めい', 'mei'],
     difficulty: 'ANOTHER', level: 12, noteCount: 2000, bpm: { min: 66, max: 200 },
@@ -227,7 +267,7 @@ export const SONG_NOTES: readonly SongNote[] = [
         role: 'hard', where: '前半', why: 'BPM200 で、密度の高い階段にトリルと乱打が混じり、乱打には2連までの微縦連もある。後の区間とは求められる力が違う',
         loads: ['density', 'jack'], main: ['density'], patterns: { stairs: 'main', randa: 'some', trill: 'little' },
         figures: { bursts: { hits: 2, times: 2, step: 0.25 } }, evidence: [0, 2, 3],
-        numbers: { bars: 8, bpm: 200, notesPerBeat: 5.2, meanSize: 1.74, scratchPerBeat: 0.09, offPerBeat: 1.19, offSize: 1.11, repeat: 0.16 }, numbersFrom: 'measured',
+        numbers: { bars: 8, bpm: 200, notesPerBeat: 5.2, meanSize: 1.74, scratchPerBeat: 0.09, offPerBeat: 1.19, offSize: 1.11, repeat: 0.16, shapes: 0.34, closeMax: 2 }, numbersFrom: 'measured',
       },
       {
         role: 'hard', where: '中盤（BPM100 から 200 への加速）', why: '曲でいちばんの難所。2つの鍵が単純なリズムの縦連を繰り返し、BPM が10ずつ上がるにつれて、横への認識が追いつかなくなる。縦連は BPM170 あたりまでで、その先は乱打と皿。加速しきった所に32分もある。前後に空白がない',
@@ -241,19 +281,20 @@ export const SONG_NOTES: readonly SongNote[] = [
           { to: 200, bars: 4, notesPerBeat: 7.5, meanSize: 1.75, scratchPerBeat: 0.5, jack: false },
         ],
         gaps: { before: 0, after: 0 },
-        numbers: { bars: 15, bpm: 100, bpmTo: 200, notesPerBeat: 7.7, meanSize: 1.69, scratchPerBeat: 0.47 }, numbersFrom: 'measured',
+        numbers: { bars: 15, bpm: 100, bpmTo: 200, notesPerBeat: 7.7, meanSize: 1.69, scratchPerBeat: 0.47, shapes: 0.11, closeMax: 3 }, numbersFrom: 'measured',
       },
       { role: 'rest', where: '加速の直後', why: 'ゲージを大きく回復できるとされる', loads: [], main: [], patterns: {}, evidence: [0], numbers: {} },
       {
         role: 'hard', where: '後半', why: '8分の厚い同時押しと階段が主体で、軸も押し続ける。3連の縦連が2回入る（ラスト直前の3連打とは別）。中盤より弱いだけで、易しくはない',
         loads: ['jack', 'chord', 'density'], main: ['jack', 'chord'], patterns: { axis: 'main', stairs: 'main', chord: 'some' },
         figures: { bursts: { hits: 3, times: 2, step: 0.5 } }, evidence: [0, 3],
-        numbers: { bars: 6, bpm: 200, notesPerBeat: 5.65, meanSize: 2.25, scratchPerBeat: 0.08, offPerBeat: 0.46, offSize: 1.09, repeat: 0.31 }, numbersFrom: 'measured',
+        // 実測は 5.65 と 2.25。軸を等間隔に置くぶん元より重く出るので、負荷が元と同じになるところまで下げた（後半が難しすぎるという試遊の所見）
+        numbers: { bars: 6, bpm: 200, notesPerBeat: 5.2, meanSize: 2.1, scratchPerBeat: 0.08, offPerBeat: 0.42, offSize: 1.05, repeat: 0.31, shapes: 0.45, closeMax: 1 }, numbersFrom: 'measured',
       },
       {
         role: 'hard', where: 'ラスト直前', why: '同時押しの中に、16分の3連打が2回ある。3連打の真ん中を捨て、8分で押す人が多い',
         loads: ['jack', 'chord'], main: ['jack', 'chord'], patterns: { chord: 'main', stairs: 'main', jack: 'little' }, figures: { bursts: { hits: 3, times: 2, step: 0.25 } }, evidence: [0],
-        numbers: { bars: 2, bpm: 200, notesPerBeat: 6.65, meanSize: 2.41, scratchPerBeat: 0, offPerBeat: 0.75, offSize: 1, repeat: 0.45 }, numbersFrom: 'measured',
+        numbers: { bars: 2, bpm: 200, notesPerBeat: 6.2, meanSize: 2.3, scratchPerBeat: 0, offPerBeat: 0.7, offSize: 1, repeat: 0.45, shapes: 0.7, closeMax: 3 }, numbersFrom: 'measured',
       },
     ],
   },
@@ -291,7 +332,7 @@ export const SONG_NOTES: readonly SongNote[] = [
   {
     songId: 'cadenza', title: 'CADENZA', artist: '', aliases: ['カデンツァ'],
     difficulty: 'ANOTHER', level: 12, noteCount: 2357, bpm: { min: 160, max: 160 },
-    mainLoad: 'density', tags: ['scratch'],
+    mainLoad: 'scratch', tags: ['density'],
     practice: '難しいのは1か所の配置ではなく、皿と乱打が休みなく続くこと。毎回配置の変わる譜面で、譜面を覚えずに、続けて押す力だけを練習できる。',
     sources: [
       { url: '', title: 'プレイヤーの解説（口述）', kind: 'commentary', read: 'digest', checkedOn: '2026-12-29' },
@@ -299,17 +340,29 @@ export const SONG_NOTES: readonly SongNote[] = [
     ],
     sections: [
       {
-        role: 'sustained', where: '中盤（細かい皿）', why: '付点と16分の混じった細かい皿（ジャリ）に、階段が混じる（RANDOM をかけると崩れるので見落とされやすい）。そのまま乱打へつながり、皿の後に休める所がない',
-        loads: ['scratch', 'density'], main: ['scratch', 'density'], patterns: { randa: 'main', stairs: 'main' },
-        figures: { scratchCycle: { bars: [[3, 3, 2, 3, 3], [4, 1, 1, 2, 2, 1, 2, 1]], share: 0.38 }, steady: 0.6 }, evidence: [0, 1],
-        numbers: { bars: 16, bpm: 160, notesPerBeat: 6.6, meanSize: 1.54, scratchPerBeat: 1.02, offPerBeat: 1.69, offSize: 1.41, repeat: 0.04 }, numbersFrom: 'measured',
+        role: 'hard', where: '中盤のジャリ', why: '16分と8分の混じった細かい皿（ジャリ）が、小節を埋めて続く。鍵盤は8分くらいに薄く、皿そのものが主役になる。後半にも、もう一度出てくる',
+        loads: ['scratch'], main: ['scratch'], patterns: { randa: 'some' },
+        figures: { scratchCycle: { bars: [[4, 2, 2, 1, 1, 1, 1, 2], [2, 2, 2, 1, 1, 1, 1, 1, 1]], share: 1 } }, evidence: [0, 1],
+        numbers: { bars: 8, bpm: 160, notesPerBeat: 5.75, meanSize: 1.45, scratchPerBeat: 2.35, offPerBeat: 0.55, offSize: 1.1, repeat: 0.1, shapes: 0.35, closeMax: 1 }, numbersFrom: 'measured',
       },
       {
-        role: 'sustained', where: '後半（乱打の持続）', why: '16分の乱打に皿が時々混じりながら、薄くなる所がないまま続く。回復できず、少しずつ削られる',
-        loads: ['density', 'scratch'], main: ['density', 'scratch'], patterns: { randa: 'main' },
+        role: 'sustained', where: '中盤（ジャリの後）', why: 'ジャリからそのまま、階段の混じる乱打へつながる（RANDOM をかけると崩れるので見落とされやすい）。8分や付点の皿も入り、休める所がない',
+        loads: ['density', 'scratch'], main: ['density', 'scratch'], patterns: { randa: 'main', stairs: 'main' },
+        figures: { steady: 0.6 }, evidence: [0, 1],
+        numbers: { bars: 10, bpm: 160, notesPerBeat: 6.4, meanSize: 1.55, scratchPerBeat: 0.65, offPerBeat: 1.8, offSize: 1.41, repeat: 0.04, shapes: 0.2, closeMax: 2 }, numbersFrom: 'measured',
+      },
+      {
+        role: 'sustained', where: '後半（乱打の持続）', why: '16分の乱打に階段と皿が混じりながら、薄くなる所がないまま続く。回復できず、少しずつ削られる',
+        loads: ['density', 'scratch'], main: ['density', 'scratch'], patterns: { randa: 'main', stairs: 'main' },
         figures: { steady: 0.7 }, evidence: [0, 1],
-        numbers: { bars: 16, bpm: 160, notesPerBeat: 8.05, meanSize: 1.99, scratchPerBeat: 0.24, offPerBeat: 1.89, offSize: 1.69, repeat: 0 }, numbersFrom: 'measured',
+        numbers: { bars: 16, bpm: 160, notesPerBeat: 8.05, meanSize: 1.99, scratchPerBeat: 0.24, offPerBeat: 1.89, offSize: 1.69, repeat: 0, shapes: 0.2, closeMax: 1 }, numbersFrom: 'measured',
       },
     ],
   },
+];
+
+/** 解説から書いたものが先。同じ譜面が両方にあれば、書いたほうを使う */
+export const SONG_NOTES: readonly SongNote[] = [
+  ...WRITTEN,
+  ...(pilot as unknown as SongNote[]).filter((p) => !WRITTEN.some((w) => noteChartId(w) === noteChartId(p))),
 ];

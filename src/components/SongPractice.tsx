@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { BmsChartData } from '../engine/bms/bmsChart';
 import { LOADS, LOAD_CONFIDENCE, LOAD_LABELS, PLACEMENT_BOUND, analyzeSong, commonShapes } from '../engine/song/analyzeSong';
-import type { HardSection, SongAnalysis } from '../engine/song/analyzeSong';
+import type { HardSection, Load, SongAnalysis } from '../engine/song/analyzeSong';
 import { LOCAL_FILE, makeBlueprint } from '../engine/song/blueprint';
 import type { Blueprint } from '../engine/song/blueprint';
 import { LOAD_OF_AXIS, SCALING_NOTES, STRENGTHS, STRENGTH_LABELS, hasLoad } from '../engine/song/scale';
@@ -69,7 +69,7 @@ function SectionItem({ index, section, start, data }: { index: number; section: 
   return (
     <li>
       <strong>難所 {index + 1}</strong> {section.fromBar}〜{section.toBar} 小節（{clockText(section.fromMs - start)} から {((section.toMs - section.fromMs) / 1000).toFixed(1)} 秒）難しさ {section.score.toFixed(1)}
-      {section.kind !== 'peak' && <span className="panel-sub">　{section.kind === 'skill' ? '密度ではなく技術で選んだ所' : '山ではないが、休みなく続く所'}</span>}
+      {section.kind !== 'peak' && <span className="panel-sub">　{{ skill: '密度ではなく技術で選んだ所', sustained: '山ではないが、休みなく続く所', sofran: '速さの変化を丸ごと含む所' }[section.kind]}</span>}
       <ul className="weak-retry">
         {section.reasons.map((r) => (
           <li key={r.load}>
@@ -95,7 +95,7 @@ const SIMILARITY_ROWS = [
   ['sharedRun', '鍵盤を入れ替えると同じになる並び', (v: number) => `${v} 打`],
 ] as const;
 
-function PracticeReport({ practice }: { practice: Practice }) {
+export function PracticeReport({ practice, verified }: { practice: Practice; verified: boolean }) {
   const { reports } = practice;
   const compared = reports.some((r) => r.similarity);
   const missed = new Map<string, number>();
@@ -106,7 +106,7 @@ function PracticeReport({ practice }: { practice: Practice }) {
       <summary>
         特徴の保持 {percent(practice.kept)}{practice.difficulty !== null && `・負荷は元の難所の ${practice.difficulty.toFixed(2)} 倍`}・{practice.tries} 回目で採用
       </summary>
-      {!compared && <p className="panel-sub">元の譜面が手元にないので、近さは測っていません。解説から書き起こした特徴だけで作っています。</p>}
+      {!compared && <p className="panel-sub">{verified ? '元の譜面と近すぎないことは、曲メモを作ったときに1つずつ確かめてあります。確かめた譜面だけを出しています。' : '元の譜面が手元にないので、近さは測っていません。解説から書き起こした特徴だけで作っています。'}</p>}
       {compared && <table className="lane-table">
         <thead><tr><th>元の譜面との近さ</th><th>いちばん近い区間</th><th>基準</th><th>元をずらして自分と重ねると</th></tr></thead>
         <tbody>
@@ -147,6 +147,7 @@ export function DrillMaker({ blueprint, original, suggested = 'same', onPlay }: 
   const weak = [...new Set((points ?? []).map((p) => LOAD_OF_AXIS[p.axis]))].filter((l) => blueprint.hard.some((h) => hasLoad(h, l)));
   const mains = [...new Set(blueprint.hard.map((h) => h.main ?? blueprint.overall.mainLoad))];
   const tooClose = practice?.reports.some((r) => r.check && !r.check.passed) ?? false;
+  const make = () => setPractice(practiceFor(blueprint, strength, randomSeed(), original, focus ? weak : []));
   const usable = practice !== null && !tooClose && practice.issues.length === 0;
   return (
     <>
@@ -166,7 +167,7 @@ export function DrillMaker({ blueprint, original, suggested = 'same', onPlay }: 
           : points && points.length > 0 ? ': あなたの苦手な要素は、この曲の難所にほとんどありません' : ': 苦手がまだ分かりません（リコメンドの「地力と得意・不得意」で、プレイ記録から推定します）'}
       </label>
       <div className="inline-row">
-        <button className={practice ? 'btn' : 'btn btn-primary'} onClick={() => setPractice(practiceFor(blueprint, strength, randomSeed(), original, focus ? weak : []))}>
+        <button className={practice ? 'btn' : 'btn btn-primary'} onClick={make}>
           {practice ? '別の譜面を作る' : 'ドリルを作る'}
         </button>
         {usable && <button className="btn btn-primary" onClick={() => onPlay(practiceChart(blueprint, practice, STRENGTH_LABELS[strength]))}>このドリルを練習する</button>}
@@ -176,7 +177,7 @@ export function DrillMaker({ blueprint, original, suggested = 'same', onPlay }: 
           {tooClose ? '元の譜面に近いものしかできなかったので、使えません。もう一度作ると変わることがあります。' : `譜面として成り立ちませんでした: ${practice.issues[0]}`}
         </div>
       )}
-      {practice && <PracticeReport practice={practice} />}
+      {practice && <PracticeReport practice={practice} verified={false} />}
       <span className="panel-sub">元の譜面のノーツは使わず、傾向と統計の値だけから新しく合成した練習譜面です。元の譜面の再現ではありません。</span>
     </>
   );
@@ -189,20 +190,15 @@ interface SongPracticeProps {
   onPlay: (chart: ChartData) => void;
 }
 
-/** 曲の難所を調べ、その特徴だけから新しい練習譜面を作る */
-export function SongPractice({ data, source, suggested, onPlay }: SongPracticeProps) {
-  const { analysis, blueprint } = useMemo((): { analysis: SongAnalysis; blueprint: Blueprint } => {
-    const found = analyzeSong(data);
-    return { analysis: found, blueprint: makeBlueprint(data, { songId: source.md5, chartId: source.md5, title: source.title, artist: source.artist, level: source.level }, LOCAL_FILE, found) };
-  }, [data, source]);
-  const original = useMemo(() => ({ data, analysis }), [data, analysis]);
-  const start = analysis.curve[0].timeMs;
+/** 曲の難所を調べた結果。難しさの移り変わりと、難所・休憩の一覧 */
+export function SongFindings({ data, analysis, mainLoad }: { data: BmsChartData; analysis: SongAnalysis; mainLoad: Load }) {
+  const start = analysis.curve[0]?.timeMs ?? 0;
   if (analysis.sections.length === 0) return <span className="panel-sub">練習にするほどの難所は見つかりませんでした</span>;
   return (
     <div className="song-practice">
       <DifficultyChart analysis={analysis} data={data} />
       <span className="panel-sub">
-        {analysis.shape}。平均 {analysis.averageDensity.toFixed(1)} ノーツ／秒、1秒の最大 {analysis.peaks.one}{data.timeline.some((s) => s.stop) && `、停止 ${data.timeline.filter((s) => s.stop).length} 回`}、主役は{LOAD_LABELS[blueprint.overall.mainLoad]}
+        {analysis.shape}。平均 {analysis.averageDensity.toFixed(1)} ノーツ／秒、1秒の最大 {analysis.peaks.one}{data.timeline.some((s) => s.stop) && `、停止 ${data.timeline.filter((s) => s.stop).length} 回`}、主役は{LOAD_LABELS[mainLoad]}
       </span>
       <ol className="song-sections">
         {analysis.sections.map((s, i) => <SectionItem key={s.fromBeat} index={i} section={s} start={start} data={data} />)}
@@ -225,7 +221,21 @@ export function SongPractice({ data, source, suggested, onPlay }: SongPracticePr
           {LOADS.map((k) => <li key={k}>{LOAD_LABELS[k]} {analysis.average[k].toFixed(1)}<span className="panel-sub">　{LOAD_CONFIDENCE[k] === 'sure' ? '確か' : '推定'}</span></li>)}
         </ul>
       </details>
-      <DrillMaker blueprint={blueprint} original={original} suggested={suggested} onPlay={onPlay} />
     </div>
+  );
+}
+
+/** 曲の難所を調べ、その特徴だけから新しい練習譜面を作る */
+export function SongPractice({ data, source, suggested, onPlay }: SongPracticeProps) {
+  const { analysis, blueprint } = useMemo((): { analysis: SongAnalysis; blueprint: Blueprint } => {
+    const found = analyzeSong(data);
+    return { analysis: found, blueprint: makeBlueprint(data, { songId: source.md5, chartId: source.md5, title: source.title, artist: source.artist, level: source.level }, LOCAL_FILE, found) };
+  }, [data, source]);
+  const original = useMemo(() => ({ data, analysis }), [data, analysis]);
+  return (
+    <>
+      <SongFindings data={data} analysis={analysis} mainLoad={blueprint.overall.mainLoad} />
+      {analysis.sections.length > 0 && <DrillMaker blueprint={blueprint} original={original} suggested={suggested} onPlay={onPlay} />}
+    </>
   );
 }

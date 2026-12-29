@@ -2,7 +2,7 @@ import type { BmsChartData } from '../bms/bmsChart';
 import type { ChartNote } from '../types';
 
 /** 解析の版。式を変えたら上げる。解析結果は、元データのハッシュとこの版に結びつける */
-export const SONG_ENGINE_VERSION = '1.7.0';
+export const SONG_ENGINE_VERSION = '1.9.0';
 
 /** ほぼ同時に押すひとまとまり。ズレ（数十ms の時間差）は、まとめて1つと数え、印だけ付ける */
 export interface Step {
@@ -65,6 +65,37 @@ export function stepsOf(notes: readonly ChartNote[]): Step[] {
 }
 
 export const within = <T extends { t: number }>(notes: readonly T[], from: number, to: number): T[] => notes.filter((n) => n.t >= from - 1e-6 && n.t < to - 1e-6);
+
+/** 16分とみなす、いちばん長い間隔（拍） */
+export const CLOSE = 0.27;
+/** 同じ鍵を16分以下の間隔で続けて叩く、最大の回数。続かなければ 1 */
+export function closeRunOf(notes: readonly { t: number; l: number }[]): number {
+  let most = 1;
+  for (let lane = 1; lane <= 7; lane++) {
+    let [run, last] = [0, -Infinity];
+    for (const n of notes) {
+      if (n.l !== lane) continue;
+      run = n.t - last <= CLOSE ? run + 1 : 1;
+      last = n.t;
+      most = Math.max(most, run);
+    }
+  }
+  return most;
+}
+
+/** 1拍を48に割った目盛りで、打鍵と皿を合わせた隣どうしの間隔。譜面の刻みにない半端なもの（ズレ）は数えない */
+const TICKS = 48;
+const FINE: ReadonlySet<number> = new Set([1, 5, 7, 10, 11]);
+export function spacingsOf(notes: readonly ChartNote[]): number[] {
+  const at = [...new Set([...stepsOf(notes).map((s) => s.beat), ...notes.filter((n) => n.l === 0).map((n) => n.t)].map((b) => Math.round(b * TICKS)))].sort((a, b) => a - b);
+  return at.slice(1).map((b, i) => b - at[i]).filter((g) => !FINE.has(g));
+}
+/** いちばん細かい間隔。1、2回だけの例外は数えない。まばらな所でも、8分までは細かいとみなさない */
+export function tightOf(notes: readonly ChartNote[]): number {
+  const gaps = spacingsOf(notes);
+  const least = Math.max(2, gaps.length * 0.02);
+  return Math.min(TICKS / 2, ...[...new Set(gaps)].filter((g) => gaps.filter((x) => x === g).length >= least));
+}
 
 /** 拍から時刻へ */
 export function clockOf(timeline: BmsChartData['timeline']): (beat: number) => number {
