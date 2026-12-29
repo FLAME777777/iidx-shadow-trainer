@@ -355,6 +355,8 @@ export type ScoreTarget = 'AAA' | 'AA' | 'A';
 export interface PlaySettings {
   side: PlaySide;
   laneWidth: number;
+  /** レーンの幅を、画面の大きさから決める。幅をドラッグで変えると切れる */
+  laneAuto: boolean;
   keyBeamLength: number;
   startDelaySec: number;
   greenNumber: number;

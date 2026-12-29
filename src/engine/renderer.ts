@@ -112,14 +112,16 @@ export function renderPlayfield(
   judgeState: JudgeLiveSnapshot | null = null,
   judgeSkins: Partial<Record<JudgeKind, JudgeSkinAsset>> | null = null,
   nowPerfMs = 0,
-  fullComboAtPerfMs: number | null = null
+  fullComboAtPerfMs: number | null = null,
+  /** 台座の高さ。なければ、全体の高さから決める */
+  baseHeight = frameBaseHeight(fullHeight)
 ): { currentBeat: number; currentBpm: number; effectiveGreen: number } {
   const colors = settings.colors;
 
   ctx.fillStyle = LANE_SKIN.outside;
   ctx.fillRect(0, 0, width, fullHeight);
   // 台座の分だけレーンを短くする。流れる速さは割合で決まるので、緑数字は変わらない
-  const height = fullHeight - (settings.frameEnabled ? frameBaseHeight(fullHeight) : 0);
+  const height = fullHeight - (settings.frameEnabled ? baseHeight : 0);
 
   const is2P = settings.side === '2P';
   const gutterLeft = is2P ? 12 : 40;

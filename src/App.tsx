@@ -124,6 +124,7 @@ import { tallied } from './engine/refitStats';
 import { analyzeGenerated, configForTraits, reseedForTraits } from './engine/traitGenerator';
 import { createWarmUpSteps } from './engine/warmUp';
 import { Live, useLiveStore } from './liveStore';
+import { baseHeightAt, useFrameFit } from './frameFit';
 import { useRunHistory } from './useRunHistory';
 import type { DecodedShareResult } from './engine/share';
 import type {
@@ -209,7 +210,6 @@ const RATE_PRESETS = [0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0];
 /** これより長い譜面は、生成の前に「生成中」を画面に出す（小節） */
 const LONG_CHART_MEASURES = 128;
 const MEASURE_PRESETS = [16, 32, 64, 128, 256, 512, 1024];
-const DEFAULT_LANE_WIDTH = 360;
 
 const DAILY_PRACTICE_KEY = storageKey('daily-practice-v1');
 
@@ -526,13 +526,15 @@ export default function App() {
     };
   }, []);
 
+  const fit = useFrameFit();
+  const laneWidth = settings.laneAuto ? fit.laneWidth : settings.laneWidth;
   const usesJudgeImage = settings.judgeStyle === 'custom-image';
   // 判定文字やボムを、プレイ前の手の空いた時間に一度描いておく。ホームにいるうちから始める
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       const steps = createWarmUpSteps(
-        settingsRef.current.laneWidth,
+        settingsRef.current.laneAuto ? laneWidth : settingsRef.current.laneWidth,
         window.innerHeight,
         window.devicePixelRatio || 1,
         // ボムを切っていても、入れた直後のプレイに備えて描いておく
@@ -1494,7 +1496,8 @@ export default function App() {
             judgeSnapshot,
             judgeSkinsRef.current,
             perfNow,
-            judgeSnapshot?.fullComboAtPerfMs ?? null
+            judgeSnapshot?.fullComboAtPerfMs ?? null,
+            baseHeightAt(rect.bottom, rect.height, window.innerHeight)
           );
           if (engine.isPlaying() && countdownMs <= 0) {
             frameLog.frame(perfNow, nowPlayMs, liveRateRef.current, performance.now() - perfNow);
@@ -1830,12 +1833,12 @@ export default function App() {
   const handleResizeStart = (e: ReactPointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     const startX = e.clientX;
-    const startW = settings.laneWidth;
+    const startW = laneWidth;
     const dir = settings.side === '1P' ? 1 : -1;
     setIsResizing(true);
     const onMove = (ev: PointerEvent) => {
-      const nextW = Math.max(220, Math.min(640, Math.round(startW + (ev.clientX - startX) * dir)));
-      setSettings((s) => ({ ...s, laneWidth: nextW }));
+      const nextW = Math.max(220, Math.min(720, Math.round(startW + (ev.clientX - startX) * dir)));
+      setSettings((s) => ({ ...s, laneWidth: nextW, laneAuto: false }));
     };
     const onUp = () => {
       setIsResizing(false);
@@ -2161,7 +2164,7 @@ export default function App() {
           }`}
         >
           <ArenaStandings arena={arena} notice={matchNotice} onRetire={pausePlayback} onReturn={() => handleLeaveToHome('arena')} />
-          <section className="play-section">
+          <section className="play-section" style={{ [settings.side === '2P' ? 'paddingRight' : 'paddingLeft']: fit.edge }}>
             <div className="hud-column">
               <div className="hud-box">
                 <div className="hud-label">BPM / RATE</div>
@@ -2249,7 +2252,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="canvas-frame" style={{ width: settings.laneWidth }}>
+            <div className="canvas-frame" style={{ width: laneWidth }}>
               <canvas ref={canvasRef} className="playfield-canvas" />
               {(isGenerating || isPreparing) && (
                 <div className="chart-busy" role="status">{isGenerating ? '譜面を生成中…' : '準備中…'}</div>
@@ -2261,9 +2264,9 @@ export default function App() {
 
             <div
               className={`resize-handle ${isResizing ? 'active' : ''}`}
-              title="左右にドラッグしてレーン幅を調整（ダブルクリックで初期幅に戻す）"
+              title="左右にドラッグしてレーン幅を調整（ダブルクリックで、画面に合わせた幅に戻す）"
               onPointerDown={handleResizeStart}
-              onDoubleClick={() => setSettings((s) => ({ ...s, laneWidth: DEFAULT_LANE_WIDTH }))}
+              onDoubleClick={() => setSettings((s) => ({ ...s, laneAuto: true }))}
             />
           </section>
 
