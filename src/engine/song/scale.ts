@@ -28,25 +28,52 @@ export const SCALING_NOTES: Record<Load, { keep: string; gentle: string; hard: s
   chord: { keep: '同時押しの数と厚み', gentle: 'BPM 92%', hard: 'BPM 105%、長さ 1.3倍' },
   scratch: { keep: '皿の周期とリズム', gentle: 'BPM 92%、鍵盤の同時押しと、皿の近くの1〜3鍵を減らす', hard: 'BPM 105%、皿を少し増やし、皿の近くに1〜3鍵を寄せる' },
   jack: { keep: '軸・縦連の拍感', gentle: 'BPM 92%、合いの手を減らし、最大連打を 0.75倍', hard: 'BPM 105%、軸でない側を同時押しにし、微ズレを混ぜ、連打を 1.25倍' },
-  sofran: { keep: 'BPM の変化の比と回数', gentle: 'BPM はそのまま、変化の前に半拍空け、直後の1拍を軽くする', hard: 'BPM はそのまま、変化の直後にいちばん詰まった拍を置く' },
+  sofran: { keep: 'BPM の変化の比と回数', gentle: 'BPM はそのまま（速度帯ごとの中身が分かる曲は 92%）、変化の前に半拍空け（空白のない曲では空けない）、直後の1拍を軽くする', hard: 'BPM はそのまま、変化の直後にいちばん詰まった拍を置く' },
   delay: { keep: 'ズレの幅', gentle: 'BPM 92%、ズレを 0.7倍', hard: 'BPM 105%、ズレを 1.3倍にし、皿を少し絡める' },
   cn: { keep: '押さえる本数と長さ', gentle: 'BPM 92%、同時押しを減らす', hard: 'BPM 105%、同時押しを少し足す' },
 };
 
 const clamp = (v: number, low = 0, high = 1) => Math.min(high, Math.max(low, v));
 
+function moveSizes(before: readonly number[], amount: number): number[] {
+  const sizes = [...before];
+  for (let k = 1; k < 7; k++) {
+    const moved = before[amount > 0 ? k - 1 : k] * Math.abs(amount);
+    sizes[amount > 0 ? k - 1 : k] -= moved;
+    sizes[amount > 0 ? k : k - 1] += moved;
+  }
+  return sizes;
+}
+
 /** 同時押しの混ぜ方だけを変える。amount の割合だけ、1つ厚い方（−なら薄い方）へ移す */
 function thicken(p: Target, amount: number): void {
   const mean = () => p.sizes.reduce((s, v, i) => s + v * (i + 1), 0) || 1;
   const old = mean();
-  const before = [...p.sizes];
-  for (let k = 1; k < 7; k++) {
-    const moved = before[amount > 0 ? k - 1 : k] * Math.abs(amount);
-    p.sizes[amount > 0 ? k - 1 : k] -= moved;
-    p.sizes[amount > 0 ? k : k - 1] += moved;
-  }
+  p.sizes = moveSizes(p.sizes, amount);
   const scratches = perBeatOf(p);
   p.notesPerBeat = (p.notesPerBeat - scratches) * (mean() / old) + scratches;
+}
+
+/** 裏の16分を、その割合だけ抜く */
+function thinOffs(p: Target, amount: number): void {
+  const old = p.rhythms.reduce((s, r) => s + r.count * r.share, 0);
+  p.rhythms = p.rhythms.flatMap((r) => (r.off ? [{ ...r, share: r.share * (1 - amount) }, { ...r, count: r.count - r.off, off: 0, share: r.share * amount }] : [r]));
+  const scratches = perBeatOf(p);
+  p.notesPerBeat = (p.notesPerBeat - scratches) * (p.rhythms.reduce((s, r) => s + r.count * r.share, 0) / old) + scratches;
+}
+
+/** どの速度帯も、同じ割合でノーツを増減する。減らすときは打鍵を抜き、増やすときは同時押しを足す（16分はもう埋まっている） */
+function scaleBands(p: Target, rate: number): void {
+  const mean = (sizes: readonly number[]) => sizes.reduce((s, v, i) => s + v * (i + 1), 0);
+  const total = () => p.bands!.reduce((s, b) => s + b.onsets * mean(b.sizes) * b.bars, 0);
+  const old = total();
+  for (const b of p.bands!) {
+    if (rate < 1) b.onsets *= rate;
+    else b.sizes = moveSizes(b.sizes, (rate - 1) * mean(b.sizes));
+  }
+  if (rate > 1) p.sizes = moveSizes(p.sizes, (rate - 1) * mean(p.sizes));
+  const scratches = perBeatOf(p);
+  p.notesPerBeat = (p.notesPerBeat - scratches) * (total() / old) + scratches;
 }
 
 const perBeatOf = (p: Target): number => p.scratch.perBeat.reduce((s, x) => s + x.count * x.share, 0);
@@ -86,7 +113,8 @@ export function scaleProfile<T extends Target>(profile: T, main: Load, strength:
   const hard = strength === 'hard';
   const p: T = structuredClone(profile);
   const tune = (p.tune = { ...NO_TUNING, ...p.tune });
-  if (main !== 'sofran') changeSpeed(p, hard ? FASTER : SLOWER);
+  // 速さの変化が主役の区間は速さを変えないが、帯ごとの中身が分かっていれば、比を保ったまま全体を遅くできる
+  if (main !== 'sofran' || (!hard && p.bands)) changeSpeed(p, hard ? FASTER : SLOWER);
   switch (main) {
     case 'density':
     case 'hand':
@@ -110,11 +138,16 @@ export function scaleProfile<T extends Target>(profile: T, main: Load, strength:
       } else {
         tune.thinFillers = 0.2;
         // 短い連打は減らすと別のものになるので残し、まわりの同時押しを軽くする
-        if (p.figures?.bursts) thicken(p, -0.2);
+        if (p.figures?.bursts) {
+          thicken(p, -0.35);
+          thinOffs(p, 0.3);
+        }
       }
       break;
     case 'sofran':
-      tune.grace = hard ? 0 : 0.5;
+      // 前後に空白のない区間では、変わり目にも空白を作らない
+      tune.grace = hard || p.gaps ? 0 : 0.5;
+      if (p.bands) scaleBands(p, hard ? 1.08 : 0.85);
       tune.afterChange = hard ? 1 : -1;
       // 縦連の繰り返しも主役なら、それは残して合いの手を抜く
       if (!hard && p.figures?.ostinato) {

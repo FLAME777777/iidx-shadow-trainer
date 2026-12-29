@@ -5,7 +5,7 @@ import { makeDrill } from '../song/drill';
 import { mixOf } from '../song/mix';
 import type { Mix } from '../song/mix';
 import { STRENGTHS } from '../song/scale';
-import { anchorShare, cycleShare, laneRepeats, practiceFor, steadiness, trillMoves } from '../song/songPractice';
+import { anchorShare, closingRun, cycleShare, laneRepeats, practiceFor, steadiness, trillMoves } from '../song/songPractice';
 import { SONG_NOTES, blueprintOfNote, noteChartId, pendingOf, sizesOf } from '../song/songNotes';
 import type { SongNote } from '../song/songNotes';
 
@@ -16,7 +16,8 @@ const note: SongNote = {
   sections: [
     { role: 'hard', where: '前半', why: '', loads: ['density'], main: ['density'], patterns: { stairs: 'some' }, evidence: [0], numbers },
     { role: 'rest', where: '中盤', why: '', loads: [], main: [], patterns: {}, evidence: [0], numbers },
-    { role: 'hard', where: '加速', why: '', loads: ['sofran'], main: ['sofran'], patterns: {}, trend: 'up', evidence: [0], numbers: { ...numbers, bpm: 90, bpmTo: 180 } },
+    { role: 'hard', where: '加速', why: '', loads: ['sofran'], main: ['sofran'], patterns: {}, trend: 'up', gaps: { before: 0, after: 0 }, evidence: [0],
+      bands: [{ to: 120, bars: 4, notesPerBeat: 5, meanSize: 1.5, scratchPerBeat: 0.25, jack: false }, { to: 180, bars: 4, notesPerBeat: 5, meanSize: 1.5, scratchPerBeat: 0.25, jack: false }], numbers: { ...numbers, bpm: 90, bpmTo: 180 } },
   ],
 };
 
@@ -37,8 +38,8 @@ describe('曲メモ', () => {
     }
   });
   it('足りない数値は埋めずに「要確認」とし、ドリルを作らない', () => {
-    const open = { ...note, sections: [{ ...note.sections[2], numbers: { bars: 8 } }] };
-    expect(pendingOf(open)[0].items).toEqual(['BPM', '1拍あたりのノーツ数', '同時押しの平均', '1拍あたりの皿', '終わりの BPM']);
+    const open = { ...note, sections: [{ ...note.sections[2], bands: undefined, gaps: undefined, numbers: { bars: 8 } }] };
+    expect(pendingOf(open)[0].items).toEqual(['BPM', '1拍あたりのノーツ数', '同時押しの平均', '1拍あたりの皿', '終わりの BPM', '速度帯ごとの中身（どの成分が、どの BPM まで出るか）', '前後の空白の有無']);
     expect(blueprintOfNote(open)).toBeNull();
   });
   it('解説が休憩とした所は、数値があってもドリルに入れない', () => {
@@ -80,8 +81,30 @@ describe('冥のドリル', () => {
       const bpms = data.timeline.filter((t) => t.beat >= from && t.beat < parts[1].toBeat).map((t) => Math.round(t.bpm));
       expect([bpms[0], bpms.at(-1)]).toEqual([100, 200]);
       expect(bpms).toEqual([...bpms].sort((a, b) => a - b));
-      expect(laneRepeats(data, parts[1].fromBeat, 12).filter((v) => v >= 0.8)).toHaveLength(2);
+      expect(laneRepeats(data, parts[1].fromBeat + parts[1].bands![0].bars * 4, 7).filter((v) => v >= 0.8)).toHaveLength(2);
       expect(anchorShare(data, parts[2].fromBeat, parts[2].toBeat)).toBeGreaterThan(0.2);
+    }
+  });
+  it('縦連は BPM170 まで。それより速い所と、始まりの BPM100 には出ない', () => {
+    for (const strength of STRENGTHS) for (let seed = 1; seed <= 10; seed++) {
+      const { data, parts } = makeDrill(blueprint, strength, seed);
+      const { fromBeat, toBeat } = parts.find((p) => p.hard === 1)!;
+      const speed = data.timeline.findLast((t) => t.beat <= fromBeat)!.bpm / 100;
+      for (let bar = fromBeat; bar < toBeat; bar += 4) {
+        const bpm = Math.round(data.timeline.findLast((t) => t.beat <= bar + 0.01)!.bpm / speed);
+        if (bpm <= 100 || bpm > 170) expect(mixOf(data, bar, bar + 4).jack).toBe(0);
+      }
+    }
+  });
+  it('加速の前後に空白を作らない。加速の始まる小節は、元の曲（5小節目）と必ず違う', () => {
+    for (const strength of STRENGTHS) for (let seed = 1; seed <= 10; seed++) {
+      const { data, parts } = makeDrill(blueprint, strength, seed);
+      const { fromBeat, toBeat } = parts.find((p) => p.hard === 1)!;
+      for (const edge of [fromBeat, toBeat]) {
+        const before = data.notes.findLast((n) => n.t < edge - 0.01)!;
+        expect(data.notes.find((n) => n.t >= edge - 0.01)!.t - before.t).toBeLessThanOrEqual(1);
+      }
+      expect(data.timeline.find((t) => t.beat > fromBeat + 0.01)!.beat - fromBeat).not.toBe(16);
     }
   });
   it('反復する鍵とリズムは、作るたびに変わる', () => {
@@ -169,6 +192,16 @@ describe('The Limbo(L) と CADENZA のドリル', () => {
         else runs.push(2);
       }
       expect(runs.slice(1).every((r, i) => r !== runs[i])).toBe(true);
+    }
+  });
+  it('ラストの終わりにだけ、24分の階段が1回ある', () => {
+    const { closingStairs } = limbo.hard[2].figures!;
+    for (let seed = 1; seed <= 10; seed++) {
+      const { data, parts } = makeDrill(limbo, 'same', seed);
+      for (const p of parts.filter((x) => x.hard === 2)) {
+        expect(closingRun(data, p.toBeat, closingStairs!)).toBe(6);
+        expect(mixOf(data, p.fromBeat, p.toBeat - 4).finer).toBe(0);
+      }
     }
   });
   it('CADENZA は、薄い小節がないまま続く', () => {

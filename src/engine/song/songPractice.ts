@@ -5,7 +5,7 @@ import { validateChart } from '../chartValidator';
 import type { ChartData } from '../types';
 import { loadIn } from './analyzeSong';
 import type { Load, SongAnalysis } from './analyzeSong';
-import { profileOf } from './blueprint';
+import { jackBars, profileOf } from './blueprint';
 import type { Blueprint, Figures, Profile } from './blueprint';
 import { DRILL_SECONDS, makeDrill, targetsOf } from './drill';
 import type { Drill, DrillPart } from './drill';
@@ -62,9 +62,9 @@ export function laneRepeats(data: BmsChartData, fromBeat: number, bars: number):
     .sort((a, b) => b - a);
 }
 const REPEATS = 0.8;
-function repeatCheck({ hits, share }: NonNullable<Figures['ostinato']>, drill: Drill, part: DrillPart): FeatureCheck {
-  const bars = Math.max(2, Math.round(((part.toBeat - part.fromBeat) / 4) * share));
-  const actual = laneRepeats(drill.data, part.fromBeat, bars).filter((v) => v >= REPEATS).length;
+function repeatCheck({ hits, share }: NonNullable<Figures['ostinato']>, bands: Profile['bands'], drill: Drill, part: DrillPart): FeatureCheck {
+  const range = jackBars(bands) ?? { from: 0, to: Math.max(2, Math.round(((part.toBeat - part.fromBeat) / 4) * share)) };
+  const actual = laneRepeats(drill.data, part.fromBeat + range.from * 4, range.to - range.from).filter((v) => v >= REPEATS).length;
   return { label: '同じリズムを繰り返す鍵の数', target: hits.length, actual, ok: actual === hits.length };
 }
 
@@ -84,6 +84,28 @@ export function anchorShare(data: BmsChartData, fromBeat: number, toBeat: number
   return slots.reduce((s, v) => s + v, 0) / slots.length;
 }
 
+/** 速度帯ごとの密度と、縦連の出る速さの上限が守られているか */
+export function bandChecks(bands: NonNullable<Profile['bands']>, bpm: number, { data }: Drill, { fromBeat }: DrillPart): FeatureCheck[] {
+  let bar = 0;
+  return bands.flatMap((b, k) => {
+    const [from, to] = [fromBeat + bar * 4, fromBeat + (bar += b.bars) * 4];
+    const target = b.onsets * b.sizes.reduce((s, v, i) => s + v * (i + 1), 0) + b.scratch;
+    const actual = within(data.notes, from, to).length / (to - from);
+    const mix = mixOf(data, from, to);
+    const label = `BPM${Math.round(bpm * b.to)} まで`;
+    return [
+      { label: `${label}の密度`, target, actual, ok: Math.abs(actual - target) <= target * 0.15 },
+      ...(b.jack ? [] : [{ label: `${label}の縦連（${k === 0 ? '始まる前' : '上限の先'}）`, target: 0, actual: mix.jack, ok: mix.jack === 0 }]),
+    ];
+  });
+}
+
+/** 前の区間の最後の打鍵から、この区間の最初の打鍵までの拍数。先頭の区間なら 0 */
+function blankBefore({ data }: Drill, { fromBeat }: DrillPart): number {
+  const before = data.notes.findLast((n) => n.t < fromBeat - 0.01);
+  return before ? data.notes.find((n) => n.t >= fromBeat - 0.01)!.t - (before.end ?? before.t) : 0;
+}
+
 function climbCheck(climb: number, { data }: Drill, { fromBeat, toBeat }: DrillPart): FeatureCheck {
   const actual = climbShare(stepsOf(within(data.notes, fromBeat, toBeat)).filter((s) => s.mask).map((s) => s.mask));
   return { label: '階段の流れ', target: climb, actual, ok: Math.abs(actual - climb) <= Math.max(0.15, climb * 0.4) };
@@ -99,6 +121,12 @@ export function cycleShare(data: BmsChartData, fromBeat: number, bars: number, c
 export function steadiness(data: BmsChartData, fromBeat: number, toBeat: number): number {
   const counts = Array.from({ length: Math.round((toBeat - fromBeat) / 4) }, (_, i) => within(data.notes, fromBeat + i * 4, fromBeat + (i + 1) * 4).length);
   return Math.min(...counts) / Math.max(1, counts.reduce((s, v) => s + v, 0) / counts.length);
+}
+
+/** 区間の終わりに、隣の鍵へ1つずつ、決まった間隔で流れている打鍵の数 */
+export function closingRun(data: BmsChartData, toBeat: number, { hits, step }: NonNullable<Figures['closingStairs']>): number {
+  const last = within(data.notes, toBeat - Math.ceil(hits * step - 0.01), toBeat).filter((n) => n.l !== 0).sort((a, b) => a.t - b.t);
+  return last.length > 0 ? 1 + last.slice(1).filter((n, i) => Math.abs(n.l - last[i].l) === 1 && Math.abs(n.t - last[i].t - step) < 0.02).length : 0;
 }
 
 /** 移っていくトリルが、いくつの鍵の組を通るか。2つの鍵が交互に来て、組がそろって1つずつ同じ向きへ動くときだけ数える */
@@ -162,13 +190,18 @@ function inspect(blueprint: Blueprint, targets: readonly Profile[], drill: Drill
     const target = targets[part.hard];
     // 譜面全体の「軸」の判定は厚い同時押しの中の軸を数えないので、曲メモから作ったものは別の数え方で見る
     const features = compareFeatures(target, profileOf(drill.data, part.fromBeat, part.toBeat)).filter((f) => !(target.figures?.anchor && f.label === '軸') && !(target.figures?.movingTrill && f.label === '縦連'));
-    if (target.figures?.ostinato) features.push(repeatCheck(target.figures.ostinato, drill, part));
+    if (target.figures?.ostinato) features.push(repeatCheck(target.figures.ostinato, part.bands, drill, part));
+    if (part.bands) features.push(...bandChecks(part.bands, target.tempo.bpm, drill, part));
+    if (target.gaps?.before === 0) {
+      const actual = blankBefore(drill, part);
+      features.push({ label: '前の空白（拍）', target: 0, actual, ok: actual <= 1 });
+    }
     if (target.figures?.anchor) {
       const actual = anchorShare(drill.data, part.fromBeat, part.toBeat);
       features.push({ label: '軸の続く長さ', target: target.figures.anchor, actual, ok: actual >= target.figures.anchor - 0.02 });
     }
     if (target.figures?.climb) features.push(climbCheck(target.figures.climb, drill, part));
-    const { scratchCycle, movingTrill, steady } = target.figures ?? {};
+    const { scratchCycle, movingTrill, steady, closingStairs } = target.figures ?? {};
     const bars = (part.toBeat - part.fromBeat) / 4;
     if (scratchCycle) {
       const actual = cycleShare(drill.data, part.fromBeat, Math.round(bars * scratchCycle.share), scratchCycle.bars.length);
@@ -177,6 +210,10 @@ function inspect(blueprint: Blueprint, targets: readonly Profile[], drill: Drill
     if (movingTrill) {
       const actual = trillMoves(drill.data, part.fromBeat, part.toBeat, movingTrill);
       features.push({ label: 'トリルが移る回数', target: movingTrill.moves, actual, ok: actual === movingTrill.moves });
+    }
+    if (closingStairs) {
+      const actual = closingRun(drill.data, part.toBeat, closingStairs);
+      features.push({ label: '終わりの速い階段', target: closingStairs.hits, actual, ok: actual === closingStairs.hits });
     }
     if (steady) {
       const actual = steadiness(drill.data, part.fromBeat, part.toBeat);

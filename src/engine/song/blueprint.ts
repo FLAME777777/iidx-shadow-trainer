@@ -70,6 +70,36 @@ export interface Profile {
   /** 速さの変わり方。起きた順番や位置は持たない */
   tempo: { bpm: number; ratios: number[]; /** 上がり続ける・下がり続ける・どちらでもない */ trend: 'up' | 'down' | 'mixed'; stops: number };
   figures?: Figures;
+  /** 速さが変わり続ける区間の、速度帯ごとの中身。遅い順（遅くなる区間では速い順）に並べ、bars の合計が区間の長さになる */
+  bands?: SpeedBand[];
+  /** 区間の前と後ろにある空白（拍）。0 は、休みなくつながっていること。書かなければ、速さの違う区間の前に1小節空ける */
+  gaps?: { before: number; after: number };
+}
+
+export interface SpeedBand {
+  /** この帯に入る速さの限り。区間の始まりの速さに対する比 */
+  to: number;
+  bars: number;
+  /** 1拍あたりの、鍵盤の打鍵の回数と皿の枚数 */
+  onsets: number;
+  scratch: number;
+  sizes: number[];
+  /** 同じ鍵を16分以下で続けて叩く所があるか。なければ、合成でも決して出さない */
+  jack: boolean;
+}
+
+/** 帯のうち、縦連の続く範囲（区間の頭からの小節）。帯がなければ null */
+export function jackBars(bands: readonly SpeedBand[] | undefined): { from: number; to: number } | null {
+  if (!bands) return null;
+  let [bar, from, to] = [0, -1, 0];
+  for (const b of bands) {
+    if (b.jack) {
+      if (from < 0) from = bar;
+      to = bar + b.bars;
+    }
+    bar += b.bars;
+  }
+  return { from: Math.max(0, from), to };
 }
 
 /**
@@ -98,6 +128,8 @@ export interface Figures {
   scratchCycle?: { bars: number[][]; share: number };
   /** 2つの鍵のトリルが、平均 hits 打ごとに隣へ移っていく。移るまでの打数は、元と同じ並びにならないよう、必ず不ぞろいに決め直す。moves は移る先の数、step は間隔（拍）。apart は、使ってよい2つの鍵の離れ方。元の譜面とは違うものだけを書く */
   movingTrill?: { hits: number; moves: number; step: number; apart: number[] };
+  /** 区間の終わりに1回だけ、隣の鍵へ流れる速い階段。step は間隔（拍）で、24分なら 1/6 */
+  closingStairs?: { hits: number; step: number };
   /** 休みなく続く区間。いちばん薄い小節の密度の、平均に対する比の下限 */
   steady?: number;
   /** 階段の流れ。同時押しが混じっていても、隣の鍵へ同じ向きに4打以上続いていれば数える。打鍵のうちの割合 */
