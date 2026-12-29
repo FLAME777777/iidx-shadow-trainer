@@ -107,6 +107,7 @@ import {
   computeEffectiveWhite,
   computeGreenFromHiSpeed,
   computeHiSpeed,
+  greenRange,
   renderPlayfield,
 } from './engine/renderer';
 import type { RunBundle, RunOutcome, RunRecord } from './engine/runTypes';
@@ -2163,6 +2164,7 @@ export default function App() {
   const currentLevelMeta = getLevelMeta(genConfig.level);
   const currentBand = configBandLabel(genConfig);
   const gachiInfo = getGachiIntervalInfo(genConfig.bpm, genConfig.gachiDivision, genConfig.level);
+  const speedGreens = greenRange(chart, liveRate, liveHiSpeed, effectiveWhite);
   const isTheaterActive = settings.theaterMode || (settings.theaterAutoOnPlay && isPlaying);
   const activePlacementInfo = PLACEMENT_OPTIONS.find((p) => p.id === settings.placement);
 
@@ -2329,6 +2331,7 @@ export default function App() {
                   GREEN {settings.fhs ? `(固定:${settings.greenNumber})` : '(調整中)'}
                 </div>
                 <div className="hud-value green"><Live store={greenStore}>{(green) => green}</Live></div>
+                {speedGreens && <div className="green-range" title="今のハイスピードのまま、いちばん遅い所と、いちばん速い所での緑数字">{speedGreens.min}-{speedGreens.max}</div>}
               </div>
               <div className="hud-box">
                 <div className="hud-label">WHITE / HS</div>

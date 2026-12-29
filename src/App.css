@@ -108,6 +108,12 @@
 .hud-value.green {
   color: #4ade80;
 }
+.green-range {
+  color: #4ade80;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  font-weight: 700;
+}
 .hud-value.white {
   color: #f8fafc;
 }
