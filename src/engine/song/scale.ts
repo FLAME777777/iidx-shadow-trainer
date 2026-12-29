@@ -19,7 +19,7 @@ export interface Tuning {
 }
 export const NO_TUNING: Tuning = { scratchSide: 0, grace: 0, afterChange: 0, thinFillers: 0 };
 
-export type Target = Profile & { bars: number; flow: number[]; tune?: Tuning };
+export type Target = Profile & { bars: number; flow: number[]; tune?: Tuning; main?: Load };
 
 /** 主役ごとの、守るものと動かすもの。画面と文書でも同じ言葉を使う */
 export const SCALING_NOTES: Record<Load, { keep: string; gentle: string; hard: string }> = {
@@ -112,6 +112,8 @@ export function scaleProfile<T extends Target>(profile: T, main: Load, strength:
     case 'sofran':
       tune.grace = hard ? 0 : 0.5;
       tune.afterChange = hard ? 1 : -1;
+      // 縦連の繰り返しも主役なら、それは残して合いの手を抜く
+      if (!hard && p.figures?.ostinato) tune.thinFillers = 0.4;
       break;
     case 'delay':
       p.micro.rate = clamp(p.micro.rate * (hard ? 1.3 : 0.7), 0, 0.7);

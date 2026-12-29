@@ -6,13 +6,13 @@ import type { ChartData } from '../types';
 import { loadIn } from './analyzeSong';
 import type { Load, SongAnalysis } from './analyzeSong';
 import { profileOf } from './blueprint';
-import type { Blueprint, Profile } from './blueprint';
+import type { Blueprint, Figures, Profile } from './blueprint';
 import { DRILL_SECONDS, makeDrill, targetsOf } from './drill';
-import type { Drill } from './drill';
+import type { Drill, DrillPart } from './drill';
 import type { Strength } from './scale';
 import { checkSimilarity, compareRegions, DEFAULT_LIMITS } from './similarity';
 import type { Similarity, SimilarityCheck, SimilarityLimits } from './similarity';
-import { SONG_ENGINE_VERSION, stepsOf } from './steps';
+import { SONG_ENGINE_VERSION, climbShare, stepsOf, within } from './steps';
 
 /** 作り直す回数の上限 */
 export const MAX_TRIES = 5;
@@ -46,6 +46,48 @@ export function compareFeatures(target: Profile, actual: Profile): FeatureCheck[
   });
 }
 
+/** 決めた数の鍵が、小節ごとに同じリズムを繰り返しているか。鍵ごとに、隣の小節と叩く位置がそろう割合を見る */
+export function laneRepeats(data: BmsChartData, fromBeat: number, bars: number): number[] {
+  const slots = (lane: number, bar: number) => new Set(data.notes.filter((n) => n.l === lane && n.t >= fromBeat + bar * 4 - 0.01 && n.t < fromBeat + bar * 4 + 3.99).map((n) => Math.round((n.t - fromBeat - bar * 4) * 4)));
+  return [1, 2, 3, 4, 5, 6, 7]
+    .map((lane) => {
+      let sum = 0;
+      for (let bar = 1; bar < bars; bar++) {
+        const [a, b] = [slots(lane, bar - 1), slots(lane, bar)];
+        sum += [...a].filter((x) => b.has(x)).length / Math.max(1, new Set([...a, ...b]).size);
+      }
+      return sum / Math.max(1, bars - 1);
+    })
+    .sort((a, b) => b - a);
+}
+const REPEATS = 0.8;
+function repeatCheck({ hits, share }: NonNullable<Figures['ostinato']>, drill: Drill, part: DrillPart): FeatureCheck {
+  const bars = Math.max(2, Math.round(((part.toBeat - part.fromBeat) / 4) * share));
+  const actual = laneRepeats(drill.data, part.fromBeat, bars).filter((v) => v >= REPEATS).length;
+  return { label: '同じリズムを繰り返す鍵の数', target: hits.length, actual, ok: actual === hits.length };
+}
+
+/** どれかの鍵が、拍で数えて等間隔に8回以上続いている長さの割合。16分より速い連打は軸に数えない */
+export function anchorShare(data: BmsChartData, fromBeat: number, toBeat: number): number {
+  const slots = new Uint8Array(Math.ceil((toBeat - fromBeat) * 4));
+  for (let lane = 1; lane <= 7; lane++) {
+    const at = data.notes.filter((n) => n.l === lane && n.t >= fromBeat - 0.01 && n.t < toBeat - 0.01).map((n) => n.t - fromBeat);
+    for (let i = 0; i + 1 < at.length; ) {
+      const step = at[i + 1] - at[i];
+      let j = i + 1;
+      while (j + 1 < at.length && Math.abs(at[j + 1] - at[j] - step) < 0.02) j++;
+      if (j - i >= 7 && step >= 0.45 && step <= 1.05) slots.fill(1, Math.round(at[i] * 4), Math.round((at[j] + step) * 4));
+      i = j;
+    }
+  }
+  return slots.reduce((s, v) => s + v, 0) / slots.length;
+}
+
+function climbCheck(climb: number, { data }: Drill, { fromBeat, toBeat }: DrillPart): FeatureCheck {
+  const actual = climbShare(stepsOf(within(data.notes, fromBeat, toBeat)).filter((s) => s.mask).map((s) => s.mask));
+  return { label: '階段の流れ', target: climb, actual, ok: Math.abs(actual - climb) <= Math.max(0.15, climb * 0.4) };
+}
+
 export interface PartReport {
   hard: number;
   features: FeatureCheck[];
@@ -62,8 +104,8 @@ export interface SongPractice {
   tries: number;
   reports: PartReport[];
   kept: number;
-  /** 難所の負荷の、元に対する比 */
-  difficulty: number;
+  /** 難所の負荷の、元に対する比。元の負荷を測れない（解説から作った）ときは null */
+  difficulty: number | null;
   passed: boolean;
   /** 形の上の問題（重なり・範囲外など） */
   issues: string[];
@@ -74,14 +116,23 @@ export interface Original { data: BmsChartData; analysis: SongAnalysis }
 function inspect(blueprint: Blueprint, targets: readonly Profile[], drill: Drill, original: Original | null, limits: SimilarityLimits): Omit<SongPractice, 'drill' | 'seed' | 'strength' | 'tries'> {
   const whole = original && stepsOf(original.data.notes);
   const reports = drill.parts.map((part): PartReport => {
-    const features = compareFeatures(targets[part.hard], profileOf(drill.data, part.fromBeat, part.toBeat));
+    const target = targets[part.hard];
+    // 譜面全体の「軸」の判定は厚い同時押しの中の軸を数えないので、曲メモから作ったものは別の数え方で見る
+    const features = compareFeatures(target, profileOf(drill.data, part.fromBeat, part.toBeat)).filter((f) => !target.figures?.anchor || f.label !== '軸');
+    if (target.figures?.ostinato) features.push(repeatCheck(target.figures.ostinato, drill, part));
+    if (target.figures?.anchor) {
+      const actual = anchorShare(drill.data, part.fromBeat, part.toBeat);
+      features.push({ label: '軸の続く長さ', target: target.figures.anchor, actual, ok: actual >= target.figures.anchor - 0.02 });
+    }
+    if (target.figures?.climb) features.push(climbCheck(target.figures.climb, drill, part));
     const section = original?.analysis.sections[part.hard];
     const similarity = original && section && whole ? compareRegions({ data: drill.data, ...part }, { data: original.data, fromBeat: section.fromBeat, toBeat: section.toBeat }, whole) : null;
     return { hard: part.hard, features, kept: features.filter((f) => f.ok).length / features.length, similarity, check: similarity && checkSimilarity(similarity, limits) };
   });
   const kept = reports.reduce((s, r) => s + r.kept, 0) / Math.max(1, reports.length);
   const total = (list: readonly number[]) => list.reduce((s, v) => s + v, 0);
-  const difficulty = total(drill.parts.map((p) => loadIn(drill.data, p.fromBeat, p.toBeat))) / Math.max(0.1, total(drill.parts.map((p) => blueprint.hard[p.hard].load)));
+  const known = total(drill.parts.map((p) => blueprint.hard[p.hard].load));
+  const difficulty = known === 0 ? null : total(drill.parts.map((p) => loadIn(drill.data, p.fromBeat, p.toBeat))) / Math.max(0.1, known);
   const issues = validateDrill(drill);
   return { reports, kept, difficulty, issues, passed: issues.length === 0 && kept >= KEEP_SHARE && reports.every((r) => r.kept >= KEEP_SHARE - 0.1 && (r.check?.passed ?? true)) };
 }

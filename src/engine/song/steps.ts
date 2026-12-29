@@ -2,7 +2,7 @@ import type { BmsChartData } from '../bms/bmsChart';
 import type { ChartNote } from '../types';
 
 /** 解析の版。式を変えたら上げる。解析結果は、元データのハッシュとこの版に結びつける */
-export const SONG_ENGINE_VERSION = '1.3.0';
+export const SONG_ENGINE_VERSION = '1.4.0';
 
 /** ほぼ同時に押すひとまとまり。ズレ（数十ms の時間差）は、まとめて1つと数え、印だけ付ける */
 export interface Step {
@@ -21,6 +21,23 @@ const MICRO_MS = 45;
 /** 32分・24分・48分。この長さちょうどの間隔は、ズレではなく細かいリズム */
 const FINE_GRIDS = [1 / 8, 1 / 6, 1 / 12];
 const GRID_TOLERANCE = 0.006;
+
+/** 隣の鍵へ同じ向きに least 打以上続く流れに乗っている打鍵の割合。同時押しの中に隠れた階段も数える */
+export function climbShare(masks: readonly number[], least = 4): number {
+  const on = new Uint8Array(masks.length);
+  const has = (i: number, lane: number) => lane >= 0 && lane < 7 && !!((masks[i] ?? 0) & (1 << lane));
+  for (const d of [1, -1]) {
+    for (let i = 0; i < masks.length; i++) {
+      for (let lane = 0; lane < 7; lane++) {
+        if (!has(i, lane) || (i > 0 && has(i - 1, lane - d))) continue;
+        let n = 1;
+        while (i + n < masks.length && has(i + n, lane + d * n)) n++;
+        if (n >= least) on.fill(1, i, i + n);
+      }
+    }
+  }
+  return on.reduce((s, v) => s + v, 0) / Math.max(1, masks.length);
+}
 
 export const popcount = (mask: number): number => {
   let n = 0;

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { analyzeSong } from '../song/analyzeSong';
 import { profileOf } from '../song/blueprint';
 import { makeDrill } from '../song/drill';
+import { STRENGTHS } from '../song/scale';
+import { anchorShare, laneRepeats, practiceFor } from '../song/songPractice';
 import { SONG_NOTES, blueprintOfNote, noteChartId, pendingOf, sizesOf } from '../song/songNotes';
 import type { SongNote } from '../song/songNotes';
 
@@ -10,9 +12,9 @@ const note: SongNote = {
   songId: 'x', title: '架空の曲', artist: '', aliases: [], difficulty: 'ANOTHER', level: 12, noteCount: 1500, bpm: { min: 90, max: 180 }, mainLoad: 'sofran', tags: [],
   sources: [{ url: 'https://example.com/', title: '解説', kind: 'commentary', read: 'full', checkedOn: '2026-12-28' }],
   sections: [
-    { role: 'hard', where: '前半', why: '', loads: ['density'], patterns: { stairs: 'some' }, evidence: [0], numbers },
-    { role: 'rest', where: '中盤', why: '', loads: [], patterns: {}, evidence: [0], numbers },
-    { role: 'hard', where: '加速', why: '', loads: ['sofran'], patterns: {}, trend: 'up', evidence: [0], numbers: { ...numbers, bpm: 90, bpmTo: 180 } },
+    { role: 'hard', where: '前半', why: '', loads: ['density'], main: ['density'], patterns: { stairs: 'some' }, evidence: [0], numbers },
+    { role: 'rest', where: '中盤', why: '', loads: [], main: [], patterns: {}, evidence: [0], numbers },
+    { role: 'hard', where: '加速', why: '', loads: ['sofran'], main: ['sofran'], patterns: {}, trend: 'up', evidence: [0], numbers: { ...numbers, bpm: 90, bpmTo: 180 } },
   ],
 };
 
@@ -22,6 +24,8 @@ describe('曲メモ', () => {
     for (const n of SONG_NOTES) {
       expect(n.sources.some((s) => s.kind === 'commentary' && s.read !== 'unread')).toBe(true);
       for (const s of n.sections) {
+        expect(s.loads).toEqual(expect.arrayContaining(s.main));
+        expect(s.role === 'rest').toBe(s.main.length === 0);
         expect(s.evidence.length).toBeGreaterThan(0);
         for (const e of s.evidence) expect(n.sources[e].read).not.toBe('unread');
         // 鍵盤の番号の並びや、長い引き写しを入れない
@@ -34,7 +38,6 @@ describe('曲メモ', () => {
     const open = { ...note, sections: [{ ...note.sections[2], numbers: { bars: 8 } }] };
     expect(pendingOf(open)[0].items).toEqual(['BPM', '1拍あたりのノーツ数', '同時押しの平均', '1拍あたりの皿', '終わりの BPM']);
     expect(blueprintOfNote(open)).toBeNull();
-    expect(blueprintOfNote(SONG_NOTES.find((n) => n.songId === 'mei')!)).toBeNull();
   });
   it('解説が休憩とした所は、数値があってもドリルに入れない', () => {
     const blueprint = blueprintOfNote(note)!;
@@ -52,5 +55,44 @@ describe('曲メモ', () => {
   });
   it('平均の鍵数どおりの同時押しの割合を作る', () => {
     for (const mean of [1, 1.4, 2.2, 3]) expect(sizesOf(mean).reduce((s, v, i) => s + v * (i + 1), 0)).toBeCloseTo(mean);
+  });
+});
+
+describe('冥のドリル', () => {
+  const mei = SONG_NOTES.find((n) => n.songId === 'mei')!;
+  const blueprint = blueprintOfNote(mei)!;
+
+  it('要確認が残っていない。回復の区間は入れず、ラスト直前まで4つの難所がそろう', () => {
+    expect(pendingOf(mei)).toEqual([]);
+    expect(blueprint.hard.map((h) => h.main)).toEqual(['density', 'sofran', 'jack', 'jack']);
+    for (const s of STRENGTHS) {
+      const practice = practiceFor(blueprint, s, 11);
+      expect(practice).toMatchObject({ passed: true, difficulty: null });
+      expect(practice.drill.parts.map((p) => p.hard)).toEqual([0, 1, 2, 3]);
+    }
+  });
+  it('中盤は 100 から 200 まで上がり続け、2つの鍵だけが小節ごとに同じリズムを繰り返す', () => {
+    for (const seed of [1, 2, 3]) {
+      const { data, parts } = makeDrill(blueprint, 'same', seed);
+      const from = data.timeline.findLast((t) => t.beat <= parts[1].fromBeat)!.beat;
+      const bpms = data.timeline.filter((t) => t.beat >= from && t.beat < parts[1].toBeat).map((t) => Math.round(t.bpm));
+      expect([bpms[0], bpms.at(-1)]).toEqual([100, 200]);
+      expect(bpms).toEqual([...bpms].sort((a, b) => a - b));
+      expect(laneRepeats(data, parts[1].fromBeat, 12).filter((v) => v >= 0.8)).toHaveLength(2);
+      expect(anchorShare(data, parts[2].fromBeat, parts[2].toBeat)).toBeGreaterThan(0.2);
+    }
+  });
+  it('反復する鍵とリズムは、作るたびに変わる', () => {
+    const shape = (seed: number) => {
+      const { data, parts } = makeDrill(blueprint, 'same', seed);
+      return data.notes.filter((n) => n.t >= parts[1].fromBeat && n.t < parts[1].fromBeat + 4).map((n) => `${n.l}@${n.t}`).join();
+    };
+    expect(new Set([1, 2, 3, 4, 5].map(shape)).size).toBe(5);
+  });
+  it('ラスト直前に、同じ鍵の16分3連打が2回ある', () => {
+    const { data, parts } = makeDrill(blueprint, 'same', 4);
+    const own = data.notes.filter((n) => n.t >= parts[3].fromBeat && n.t < parts[3].toBeat);
+    const threes = own.filter((n) => [0.25, 0.5].every((d) => own.some((m) => m.l === n.l && Math.abs(m.t - n.t - d) < 0.01)));
+    expect(threes.length).toBeGreaterThanOrEqual(2);
   });
 });

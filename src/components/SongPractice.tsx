@@ -104,7 +104,7 @@ function PracticeReport({ practice }: { practice: Practice }) {
   return (
     <details>
       <summary>
-        特徴の保持 {percent(practice.kept)}・負荷は元の難所の {practice.difficulty.toFixed(2)} 倍・{practice.tries} 回目で採用
+        特徴の保持 {percent(practice.kept)}{practice.difficulty !== null && `・負荷は元の難所の ${practice.difficulty.toFixed(2)} 倍`}・{practice.tries} 回目で採用
       </summary>
       {!compared && <p className="panel-sub">元の譜面が手元にないので、近さは測っていません。解説から書き起こした特徴だけで作っています。</p>}
       {compared && <table className="lane-table">
@@ -145,7 +145,7 @@ export function DrillMaker({ blueprint, original, suggested = 'same', onPlay }: 
   const [focus, setFocus] = useState(false);
   const { data: points } = useAbility('weakPoints', null);
   const weak = [...new Set((points ?? []).map((p) => LOAD_OF_AXIS[p.axis]))].filter((l) => blueprint.hard.some((h) => hasLoad(h, l)));
-  const main = blueprint.overall.mainLoad;
+  const mains = [...new Set(blueprint.hard.map((h) => h.main ?? blueprint.overall.mainLoad))];
   const tooClose = practice?.reports.some((r) => r.check && !r.check.passed) ?? false;
   const usable = practice !== null && !tooClose && practice.issues.length === 0;
   return (
@@ -157,7 +157,7 @@ export function DrillMaker({ blueprint, original, suggested = 'same', onPlay }: 
         ))}
       </div>
       <span className="panel-sub">
-        守るもの: {SCALING_NOTES[main].keep}{strength !== 'same' && `。変えるもの: ${SCALING_NOTES[main][strength]}`}
+        {mains.map((m) => <span key={m} className="scaling-note">{mains.length > 1 && `${LOAD_LABELS[m]}が主役の区間　`}守るもの: {SCALING_NOTES[m].keep}{strength !== 'same' && `。変えるもの: ${SCALING_NOTES[m][strength]}`}</span>)}
       </span>
       <label className="panel-sub">
         <input type="checkbox" checked={focus && weak.length > 0} disabled={weak.length === 0} onChange={(e) => { setFocus(e.target.checked); setPractice(null); }} /> 重点練習

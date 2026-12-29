@@ -61,7 +61,7 @@ for (const file of files) {
     for (const p of made) {
       const sims = p.reports.flatMap((r) => (r.similarity ? [r.similarity] : []));
       all.push({
-        strength, passed: p.passed, tries: p.tries, kept: p.kept, difficulty: p.difficulty,
+        strength, passed: p.passed, tries: p.tries, kept: p.kept, difficulty: p.difficulty ?? 0,
         f1: sims.map((s) => s.onsetF1), self: sims.map((s) => s.onsetSelf), corr: sims.map((s) => s.countCorrelation), cself: sims.map((s) => s.countSelf), move: sims.map((s) => s.moveOverlap), run: sims.map((s) => s.sharedRun),
         missed: [...p.issues, ...p.reports.flatMap((r) => [...r.features.filter((f) => !f.ok).map((f) => f.label), ...(r.check ? Object.entries(r.check).filter(([k, v]) => !v && k !== 'passed' && k !== 'steadyRhythm').map(([k]) => `似: ${k}`) : [])])],
       });
