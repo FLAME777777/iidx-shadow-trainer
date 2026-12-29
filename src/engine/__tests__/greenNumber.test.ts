@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeGreenFromHiSpeed, computeHiSpeed, greenRange } from '../renderer';
+import { computeGreenFromHiSpeed, computeHiSpeed, greenRange, startHiSpeed } from '../renderer';
 import type { ChartData } from '../types';
 
 const chartOf = (...bpms: number[]): Pick<ChartData, 'bpmTimeline'> => ({ bpmTimeline: bpms.map((bpm, i) => ({ beat: i * 4, timeMs: i * 1000, bpm })) });
@@ -15,6 +15,11 @@ describe('緑数字', () => {
     for (const bpm of [85, 133, 170, 200, 256]) for (let green = 100; green <= 800; green += 7) for (const white of [0, 250, 609]) {
       expect(computeGreenFromHiSpeed(bpm, computeHiSpeed(bpm, green, white), white)).toBe(green);
     }
+  });
+  it('始まりの緑数字は、主な BPM ではなく、始まりの BPM で決めた値になる', () => {
+    const hs = startHiSpeed({ ...chartOf(170, 85, 255), referenceBpm: 255 }, 1, 280, 350);
+    expect(computeGreenFromHiSpeed(170, hs, 350)).toBe(280);
+    expect(computeGreenFromHiSpeed(85, hs, 350)).toBe(560);
   });
   it('速さの変わらない譜面では、併記しない。停止は、速さの変化に数えない', () => {
     expect(greenRange(chartOf(150), 1, 2, 0)).toBeNull();

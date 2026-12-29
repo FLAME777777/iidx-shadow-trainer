@@ -13,6 +13,8 @@ import {
   SHARE_CODE_MAX_LEN,
   SHARE_DECODED_MAX_BYTES,
   SUPPORTED_GENERATOR_VERSIONS,
+  GREEN_MAX,
+  GREEN_MIN,
 } from './limits';
 import { RENSARA_STYLES, SCRATCH_MIN_GAP_RANGE } from './rensaraPhrase';
 import { DEFAULT_SCRATCH_OVERLAP } from './scratchKeys';
@@ -498,7 +500,7 @@ export function loadPlaySettings(): PlaySettings {
       laneAuto: obj.laneAuto !== false,
       keyBeamLength: Math.round(clampNum(obj.keyBeamLength, 0, 100, d.keyBeamLength)),
       startDelaySec: Number(clampNum(obj.startDelaySec, 0, 4, d.startDelaySec).toFixed(1)),
-      greenNumber: Math.round(clampNum(obj.greenNumber, 100, 800, d.greenNumber)),
+      greenNumber: Math.round(clampNum(obj.greenNumber, GREEN_MIN, GREEN_MAX, d.greenNumber)),
       suddenPlus: Math.round(clampNum(obj.suddenPlus, 0, 850, d.suddenPlus)),
       suddenEnabled: obj.suddenEnabled === undefined ? d.suddenEnabled : Boolean(obj.suddenEnabled),
       lift: Math.round(clampNum(obj.lift, 0, 500, d.lift)),

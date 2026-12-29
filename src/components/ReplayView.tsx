@@ -4,7 +4,7 @@ import { chartFromNotes } from '../engine/chartFromNotes';
 import { beatToTimeMs } from '../engine/generator';
 import { loadCustomSoundFile } from '../engine/mediaStore';
 import { useFrameFit } from '../frameFit';
-import { computeEffectiveWhite, computeHiSpeed, renderPlayfield } from '../engine/renderer';
+import { computeEffectiveWhite, renderPlayfield, startHiSpeed } from '../engine/renderer';
 import { ReplayPlayer } from '../engine/replay';
 import { downloadBlob, fileStamp } from '../engine/resultImage';
 import type { RunBundle } from '../engine/runTypes';
@@ -84,7 +84,7 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
       const ms = engine.getCurrentTimeMs();
       if (engine.isPlaying() && engine.getCountdownMs() <= 0) player.advance(ms - record.settings.judgeOffsetMs, now, (lane, at) => engine.pressKeySound(lane, at));
       const judge = player.judge.getSnapshot();
-      const hs = computeHiSpeed(Math.max(1, Math.round(chart.referenceBpm * v.rate)), v.settings.greenNumber, computeEffectiveWhite(v.settings));
+      const hs = startHiSpeed(chart, v.rate, v.settings.greenNumber, computeEffectiveWhite(v.settings));
       renderPlayfield(ctx, box.width, box.height, chart, v.settings, hs, ms, v.rate, engine.getCountdownMs(), player.activeLanes, v.suddenMedia, v.liftMedia, judge, v.judgeSkins, now, judge.fullComboAtPerfMs);
       if (now - lastHud > 80) {
         lastHud = now;

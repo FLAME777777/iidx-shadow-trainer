@@ -23,3 +23,8 @@ export const SHARE_DECODED_MAX_BYTES = 32 * 1024; // 32KB
 
 export const MAX_AUDIO_FILE_BYTES = 5 * 1024 * 1024; // 5MB
 export const MAX_MEDIA_BYTES = 50 * 1024 * 1024;     // 50MB
+
+/** 緑数字の範囲。終わりの値を次のプレイへ引き継ぐので、速さの変わる譜面の両端も入る広さにする */
+export const GREEN_MIN = 50;
+export const GREEN_MAX = 2000;
+export const clampGreen = (green: number): number => Math.max(GREEN_MIN, Math.min(GREEN_MAX, Math.round(green)));

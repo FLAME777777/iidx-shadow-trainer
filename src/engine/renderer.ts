@@ -40,6 +40,11 @@ export function computeHiSpeed(bpm: number, greenNumber: number, effectiveWhite:
   return (174.75 * (1000 - effectiveWhite)) / denom;
 }
 
+/** 始まりの BPM で、決めた緑数字になるハイスピード */
+export function startHiSpeed(chart: Pick<ChartData, 'bpmTimeline' | 'referenceBpm'>, playbackRate: number, greenNumber: number, effectiveWhite: number): number {
+  return computeHiSpeed(Math.max(1, Math.round((chart.bpmTimeline[0]?.bpm ?? chart.referenceBpm) * playbackRate)), greenNumber, effectiveWhite);
+}
+
 /** 緑数字。本家と同じく、小数点以下は切り上げる */
 export function computeGreenFromHiSpeed(
   bpm: number,

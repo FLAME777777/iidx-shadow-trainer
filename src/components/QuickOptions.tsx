@@ -8,12 +8,12 @@ export interface QuickItem {
 }
 
 /** 設定の「基本」。1〜7鍵のそれぞれで、よく変えるものを1つずつ変える */
-export function QuickOptions({ items, hiSpeed }: { items: readonly QuickItem[]; hiSpeed: ReactNode }) {
+export function QuickOptions({ items, speed }: { items: readonly QuickItem[]; speed: ReactNode }) {
   return (
     <div className="panel">
       <div className="panel-header">
         <h2 className="panel-title">基本</h2>
-        <span className="panel-sub">鍵盤を押すと、その列の設定が変わります。今のハイスピード: <strong>{hiSpeed}</strong></span>
+        <span className="panel-sub">鍵盤を押すと、その列の設定が変わります。今: <strong>{speed}</strong></span>
       </div>
       <div className="quick-options">
         {items.map((item, i) => (
