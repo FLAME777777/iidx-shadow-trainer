@@ -3,10 +3,11 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
 use rtrb::{Producer, RingBuffer};
-use wasapi::{AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode, TimingMode, WaveFormat, initialize_mta};
+use wasapi::{AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode, TimingMode, WaveFormat};
 use windows::Win32::System::Threading::{AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW};
 use windows::core::w;
 
+use crate::clock::now_sec;
 use crate::mixer::{Command, Mixer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,11 +64,12 @@ impl Player {
 
 impl Sound {
     /// 望んだ方法で開けなければ、順に緩い方法で開く
-    pub fn open(wanted: Mode) -> Result<Self, String> {
+    /// `device` は機器の名前の一部。なければ、Windows で選ばれている機器
+    pub fn open(wanted: Mode, device: Option<&str>) -> Result<Self, String> {
         let modes = [Mode::Exclusive, Mode::SharedLow, Mode::Shared];
         let mut last = String::new();
         for mode in modes.into_iter().skip_while(|m| *m != wanted) {
-            match Self::open_as(mode) {
+            match Self::open_as(mode, device.map(str::to_owned)) {
                 Ok(sound) => return Ok(sound),
                 Err(e) => last = format!("{mode:?}: {e}"),
             }
@@ -75,7 +77,7 @@ impl Sound {
         Err(last)
     }
 
-    fn open_as(mode: Mode) -> Result<Self, String> {
+    fn open_as(mode: Mode, device: Option<String>) -> Result<Self, String> {
         let (producer, mut consumer) = RingBuffer::new(8192);
         let shared = Arc::new(Shared {
             commands: Mutex::new(producer),
@@ -89,8 +91,8 @@ impl Sound {
         let thread = std::thread::Builder::new()
             .name("sound".into())
             .spawn(move || {
-                let _ = initialize_mta();
-                let stream = match Stream::open(mode) {
+                crate::init_com();
+                let stream = match Stream::open(mode, device.as_deref()) {
                     Ok(stream) => stream,
                     Err(e) => return drop(ready.send(Err(e))),
                 };
@@ -172,10 +174,25 @@ const FORMATS: [(usize, usize, SampleType, Format); 4] = [
 /// これより小さい刻みは、重い瞬間に途切れやすい（100ナノ秒単位）
 const SMALLEST_PERIOD_HNS: i64 = 26_667;
 
+/// 使える出力の名前
+pub fn output_names() -> Vec<String> {
+    let all = DeviceEnumerator::new().and_then(|d| d.get_device_collection(Direction::Render));
+    all.map(|all| all.into_iter().flatten().filter_map(|d| d.get_friendlyname().ok()).collect()).unwrap_or_default()
+}
+
+/// 音を出す機器。`name` は名前の一部で、なければ Windows で選ばれているもの
+pub fn output_device(name: Option<&str>) -> Result<wasapi::Device, String> {
+    let text = |e: wasapi::WasapiError| e.to_string();
+    let devices = DeviceEnumerator::new().map_err(text)?;
+    let Some(name) = name else { return devices.get_default_device(Direction::Render).map_err(text) };
+    let all = devices.get_device_collection(Direction::Render).map_err(text)?;
+    all.into_iter().flatten().find(|d| d.get_friendlyname().is_ok_and(|n| n.contains(name))).ok_or("その名前の機器がない".into())
+}
+
 impl Stream {
-    fn open(mode: Mode) -> Result<Self, String> {
+    fn open(mode: Mode, device: Option<&str>) -> Result<Self, String> {
         let text = |e: wasapi::WasapiError| e.to_string();
-        let device = DeviceEnumerator::new().and_then(|d| d.get_default_device(Direction::Render)).map_err(text)?;
+        let device = output_device(device)?;
         let name = device.get_friendlyname().unwrap_or_default();
         let mut client = device.get_iaudioclient().map_err(text)?;
         let mix = client.get_mixformat().map_err(text)?;
@@ -244,19 +261,23 @@ impl Stream {
         render.write_to_device(&vec![0; opened.period as usize * client_frame_bytes(format)], None).map_err(text)?;
         let mut written = opened.period as u64;
         client.start_stream().map_err(text)?;
+        let mut last_woke = now_sec();
         while !state.stop.load(Ordering::Relaxed) {
             if event.wait_for_event(1000).is_err() {
                 state.glitches.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
             let queued = if exclusive { 0 } else { client.get_current_padding().map_err(text)? };
-            let room = if exclusive { opened.period } else { (opened.period * 2).min(opened.buffer).saturating_sub(queued) };
+            let room = if exclusive { opened.period } else { opened.period.saturating_sub(queued) };
             if room == 0 {
                 continue;
             }
-            if !exclusive && queued == 0 {
+            // 次の合図までに書けていなければ、途切れている
+            let woke = now_sec();
+            if woke - last_woke > opened.period as f64 / rate * 1.9 {
                 state.glitches.fetch_add(1, Ordering::Relaxed);
             }
+            last_woke = woke;
             pressed.clear();
             while let Ok(command) = commands.pop() {
                 if let Command::Play { pressed_sec: Some(at), .. } = command {

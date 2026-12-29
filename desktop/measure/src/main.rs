@@ -2,6 +2,11 @@
 //!
 //! measure --title <窓の名前の一部> --key <キー> --area x,y,w,h [--n 40] [--out 結果.csv]
 //!
+//! measure --wait-idle <秒> <待つ上限の秒>  触られていない時間が続くまで待つ
+//!
+//! measure --until-touched <秒>  触られたらすぐ 1、時間まで触られなければ 0 で終わる
+//! measure --listen <秒>  どの出力に音が流れているかを見る
+//!
 //! 音は Windows の出力の録音、画面は画面の取り込みで拾うので、どのアプリも同じ条件で比べられる。
 //! 機器を占有する音（排他）は録音できない。スピーカーやモニターの中の遅れも入らない。
 
@@ -12,19 +17,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use shadow_core::clock::now_sec;
-use wasapi::{DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat, initialize_mta};
+use wasapi::{Direction, SampleType, StreamMode, WaveFormat};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
-use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetLastInputInfo, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, LASTINPUTINFO,
-    MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, VIRTUAL_KEY,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC,
+    MapVirtualKeyW, SendInput, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClientRect, GetForegroundWindow, GetWindowTextW, IsWindowVisible, SetForegroundWindow,
+    EnumWindows, GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowTextW, IsWindowVisible, SetForegroundWindow,
 };
 use windows::core::BOOL;
+
+const ALT: u16 = 0x12;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -34,8 +40,6 @@ struct Args {
     area: [i32; 4],
     count: usize,
     out: Option<String>,
-    /// 持ち主が操作していない時間（秒）。これより短ければ始めない
-    idle_sec: u32,
 }
 
 fn args() -> Result<Args> {
@@ -49,7 +53,6 @@ fn args() -> Result<Args> {
         area: area.try_into().map_err(|_| "--area は x,y,w,h")?,
         count: get("--n").and_then(|v| v.parse().ok()).unwrap_or(40),
         out: get("--out"),
-        idle_sec: get("--idle").and_then(|v| v.parse().ok()).unwrap_or(60),
     })
 }
 
@@ -73,11 +76,44 @@ fn find_window(part: &str) -> Option<HWND> {
     search.found
 }
 
-/// 最後に何かが入力された時刻（起動からのミリ秒）
-fn last_input() -> u32 {
-    let mut info = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
-    let _ = unsafe { GetLastInputInfo(&mut info) };
-    info.dwTime
+/// カーソルの位置。触らなくても信号を送り続ける機器があるので、「最後の入力の時刻」では持ち主の操作を見分けられない
+fn cursor() -> (i32, i32) {
+    let mut at = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut at) };
+    (at.x, at.y)
+}
+
+/// 自分が送る鍵のほかに、押されている鍵があるか。どの鍵かは残さない
+fn other_key_down(mine: u16) -> bool {
+    (1..255).any(|vk| vk != mine as i32 && unsafe { GetAsyncKeyState(vk) } < 0)
+}
+
+/// 動画などを見ているだけのときに、割り込まないため
+fn sound_is_playing() -> bool {
+    let stop = Arc::new(AtomicBool::new(false));
+    let finish = record_all(&stop);
+    std::thread::sleep(Duration::from_millis(1500));
+    stop.store(true, Ordering::Relaxed);
+    finish().iter().any(|(_, s)| loudest(s) > 0.0005)
+}
+
+/// `need` 秒のあいだ触られず、音も鳴っていなければ true。`limit` 秒待ってもだめなら false
+fn wait_idle(need: f64, limit: f64) -> bool {
+    let began = now_sec();
+    let (mut quiet_from, mut last) = (began, cursor());
+    while now_sec() - began < limit {
+        std::thread::sleep(Duration::from_millis(15));
+        let at = cursor();
+        if at != last || other_key_down(0) {
+            (quiet_from, last) = (now_sec(), at);
+        } else if now_sec() - quiet_from >= need {
+            if !sound_is_playing() {
+                return true;
+            }
+            quiet_from = now_sec();
+        }
+    }
+    false
 }
 
 /// 送る直前の時刻を返す。実物のキーボードと同じく、位置の番号も付ける
@@ -92,10 +128,10 @@ fn send_key(vk: u16, up: bool) -> f64 {
 }
 
 /// 既定の出力に流れている音を、時刻つきで録る。戻り値は (時刻, その1ミリ秒の最大の振れ)
-fn record_output(stop: &AtomicBool) -> Result<Vec<(f64, f32)>> {
+fn record_output(stop: &AtomicBool, device: Option<&str>) -> Result<Vec<(f64, f32)>> {
     let text = |e: wasapi::WasapiError| e.to_string();
-    let _ = initialize_mta();
-    let device = DeviceEnumerator::new().and_then(|d| d.get_default_device(Direction::Render)).map_err(text)?;
+    shadow_core::init_com();
+    let device = shadow_core::sound::output_device(device)?;
     let mut client = device.get_iaudioclient().map_err(text)?;
     let rate = client.get_mixformat().map_err(text)?.get_samplespersec() as usize;
     let wave = WaveFormat::new(32, 32, SampleType::Float, rate, 2, None);
@@ -121,6 +157,27 @@ fn record_output(stop: &AtomicBool) -> Result<Vec<(f64, f32)>> {
     }
     let _ = client.stop_stream();
     Ok(peaks)
+}
+
+type Series = Vec<(f64, f32)>;
+
+/// すべての出力を録る。アプリごとに出力先が違うことがあるため。止めるまで別のスレッドで続く
+fn record_all(stop: &Arc<AtomicBool>) -> impl FnOnce() -> Vec<(String, Series)> + use<> {
+    shadow_core::init_com();
+    let start = |name: String| {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            // 排他で使われている出力は録音できない
+            let series = record_output(&stop, Some(&name)).inspect_err(|e| eprintln!("録音 {name}: {e}")).unwrap_or_default();
+            (name, series)
+        })
+    };
+    let recordings: Vec<_> = shadow_core::sound::output_names().into_iter().map(start).collect();
+    || recordings.into_iter().filter_map(|r| r.join().ok()).collect()
+}
+
+fn loudest(series: &Series) -> f32 {
+    series.iter().fold(0.0, |m, (_, v)| m.max(*v))
 }
 
 struct Press {
@@ -155,10 +212,6 @@ fn summary(name: &str, values: impl Iterator<Item = Option<f64>>) -> String {
 fn run() -> Result<()> {
     let args = args()?;
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }.map_err(|e| e.to_string())?;
-    let idle_ms = unsafe { GetTickCount() }.wrapping_sub(last_input());
-    if idle_ms < args.idle_sec * 1000 {
-        return Err(format!("持ち主が操作中のようなので始めない（最後の入力から {:.0} 秒）", idle_ms as f64 / 1000.0));
-    }
     let hwnd = find_window(&args.title).ok_or("窓が見つからない")?;
     let mut client = RECT::default();
     unsafe { GetClientRect(hwnd, &mut client) }.map_err(|e| e.to_string())?;
@@ -166,15 +219,19 @@ fn run() -> Result<()> {
     let _ = unsafe { ClientToScreen(hwnd, &mut origin) };
     let [x, y, w, h] = args.area;
     let area = RECT { left: origin.x + x, top: origin.y + y, right: origin.x + x + w, bottom: origin.y + y + h };
+    // Windows は、直前に鍵を送ったプログラムにだけ、窓を前に出すことを許す
+    send_key(ALT, false);
     let _ = unsafe { SetForegroundWindow(hwnd) };
+    send_key(ALT, true);
     std::thread::sleep(Duration::from_millis(500));
 
     let stop = Arc::new(AtomicBool::new(false));
-    let (a, b) = (stop.clone(), stop.clone());
-    let sound = std::thread::spawn(move || record_output(&a));
+    let b = stop.clone();
+    let finish = record_all(&stop);
     let video = std::thread::spawn(move || screen::watch(area, &b));
     std::thread::sleep(Duration::from_millis(700));
 
+    let resting = cursor();
     let mut presses = Vec::new();
     let mut stopped = None;
     for i in 0..args.count {
@@ -186,24 +243,23 @@ fn run() -> Result<()> {
         let at = send_key(args.key, false);
         std::thread::sleep(Duration::from_millis(60));
         send_key(args.key, true);
-        let mine = last_input();
         // 画面の更新と同じ周期にそろわないように、間隔をずらす
         std::thread::sleep(Duration::from_millis(440 + (i as u64 * 37) % 101));
         presses.push(at);
-        if last_input() != mine {
+        if cursor() != resting || other_key_down(args.key) {
             stopped = Some("持ち主が操作を始めた");
             break;
         }
     }
     stop.store(true, Ordering::Relaxed);
-    let sound = sound.join().map_err(|_| "録音が落ちた")??;
+    let (output, sound) = finish().into_iter().max_by(|a, b| loudest(&a.1).total_cmp(&loudest(&b.1))).unwrap_or_default();
     let (video, monitor) = video.join().map_err(|_| "取り込みが落ちた")??;
     let results: Vec<Press> = presses
         .iter()
         .map(|&at| Press { at, sound_ms: first_change(&sound, at, at + 0.35, 0.01), screen_ms: first_change(&video, at, at + 0.35, 6.0) })
         .collect();
 
-    println!("窓: {}x{}  画面: {monitor}", client.right, client.bottom);
+    println!("窓: {}x{}  画面: {monitor}  音: {output}", client.right, client.bottom);
     println!("{}", summary("打鍵→音", results.iter().map(|p| p.sound_ms)));
     println!("{}", summary("打鍵→画面", results.iter().map(|p| p.screen_ms)));
     if let Some(why) = stopped {
@@ -212,12 +268,49 @@ fn run() -> Result<()> {
     if let Some(path) = args.out {
         let cell = |v: Option<f64>| v.map(|v| format!("{v:.2}")).unwrap_or_default();
         let rows: String = results.iter().map(|p| format!("{:.4},{},{}\n", p.at, cell(p.sound_ms), cell(p.screen_ms))).collect();
-        std::fs::write(path, format!("at_sec,sound_ms,screen_ms\n{rows}")).map_err(|e| e.to_string())?;
+        let trace = |name: &str, series: &[(f64, f32)]| {
+            let rows: String = series.iter().map(|(t, v)| format!("{t:.5},{v:.5}\n")).collect();
+            std::fs::write(format!("{path}.{name}.csv"), rows).map_err(|e| e.to_string())
+        };
+        trace("sound", &sound)?;
+        trace("screen", &video)?;
+        std::fs::write(&path, format!("at_sec,sound_ms,screen_ms\n{rows}")).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
 fn main() {
+    let list: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, need, limit] = list.as_slice()
+        && flag == "--wait-idle"
+    {
+        let idle = wait_idle(need.parse().unwrap_or(60.0), limit.parse().unwrap_or(600.0));
+        std::process::exit(if idle { 0 } else { 1 });
+    }
+    if let [flag, seconds] = list.as_slice()
+        && flag == "--until-touched"
+    {
+        let (until, resting) = (now_sec() + seconds.parse().unwrap_or(60.0), cursor());
+        while now_sec() < until {
+            if cursor() != resting || other_key_down(0) {
+                std::process::exit(1);
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        return;
+    }
+    if let [flag, seconds] = list.as_slice()
+        && flag == "--listen"
+    {
+        let stop = Arc::new(AtomicBool::new(false));
+        let finish = record_all(&stop);
+        std::thread::sleep(Duration::from_secs_f64(seconds.parse().unwrap_or(2.0)));
+        stop.store(true, Ordering::Relaxed);
+        for (name, series) in finish() {
+            println!("{name}: {} ms 分、最大 {:.5}", series.len(), loudest(&series));
+        }
+        return;
+    }
     if let Err(e) = run() {
         eprintln!("{e}");
         std::process::exit(1);

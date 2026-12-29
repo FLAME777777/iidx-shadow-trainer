@@ -16,8 +16,8 @@ use windows::Win32::UI::Input::{
     RIM_TYPEHID, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, HWND_MESSAGE, MSG, PostThreadMessageW, RI_KEY_BREAK, RegisterClassW,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_INPUT, WM_QUIT, WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE, MSG,
+    PostThreadMessageW, RI_KEY_BREAK, RegisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_INPUT, WM_QUIT, WNDCLASSW,
 };
 use windows::core::w;
 
@@ -44,6 +44,13 @@ pub struct InputEvent {
 pub struct Input {
     thread_id: u32,
     thread: Option<JoinHandle<()>>,
+}
+
+/// いちばん前の窓が、このアプリのものか
+pub fn is_in_front() -> bool {
+    let mut owner = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut owner)) };
+    owner == std::process::id()
 }
 
 impl Input {

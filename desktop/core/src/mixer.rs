@@ -89,7 +89,7 @@ impl Mixer {
             let Some(Some(sample)) = self.bank.get(v.id) else { continue };
             let skip = v.wait.min(frames as u64) as usize;
             v.wait -= skip as u64;
-            for frame in out[skip * 2..].chunks_exact_mut(2) {
+            for frame in out[skip * 2..].as_chunks_mut::<2>().0 {
                 let Some(source) = sample.get(v.next..v.next + 2) else { break };
                 let mut gain = v.gain;
                 if let Some(left) = &mut v.fade {
@@ -125,7 +125,7 @@ mod tests {
     fn left(m: &mut Mixer, frames: usize) -> Vec<f32> {
         let mut out = vec![9.0; frames * 2];
         m.render(&mut out);
-        out.chunks_exact(2).map(|f| f[0]).collect()
+        out.as_chunks::<2>().0.iter().map(|f| f[0]).collect()
     }
 
     #[test]

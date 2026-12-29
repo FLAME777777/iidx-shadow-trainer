@@ -1,15 +1,14 @@
 #![windows_subsystem = "windows"]
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use serde::{Deserialize, Serialize};
 use shadow_core::clock::now_sec;
-use shadow_core::input::{Control, Input, InputEvent};
+use shadow_core::input::{Control, Input, InputEvent, is_in_front};
 use shadow_core::mixer::Command;
 use shadow_core::sound::{Mode, Player, Sound};
 use tauri::ipc::{Channel, InvokeBody, Request};
-use tauri::{State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 /// どの入力が、どのレーンか。皿は両方向とも 0
 #[derive(Clone, Default, Deserialize)]
@@ -23,7 +22,7 @@ struct Mapping {
 }
 
 #[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase", tag = "kind")]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 enum Message {
     Lane {
         lane: u8,
@@ -50,8 +49,6 @@ struct Live {
 struct App {
     live: Arc<RwLock<Live>>,
     sound: Mutex<Option<Sound>>,
-    focused: Arc<AtomicBool>,
-    _input: Option<Input>,
 }
 
 /// 皿を、向きが変わったら押し直しとして扱う
@@ -89,12 +86,12 @@ impl Scratch {
     }
 }
 
-fn handler(live: Arc<RwLock<Live>>, focused: Arc<AtomicBool>) -> impl FnMut(InputEvent) + Send + 'static {
+fn handler(live: Arc<RwLock<Live>>) -> impl FnMut(InputEvent) + Send + 'static {
     let mut scratch = Scratch::default();
     move |event| {
         let Ok(live) = live.read() else { return };
         // 離したことは、窓が裏に回った後でも伝える
-        if event.down && !focused.load(Ordering::Relaxed) {
+        if event.down && !is_in_front() {
             return;
         }
         let find = |table: &[(u16, u8)], n: u16| table.iter().find(|(k, _)| *k == n).map(|(_, lane)| *lane);
@@ -148,7 +145,7 @@ fn sound_open(app: State<App>, mode: &str) -> Result<SoundInfo, String> {
     }
     // 占有したまま、同じ機器を開き直すことはできない
     *slot = None;
-    let sound = Sound::open(mode)?;
+    let sound = Sound::open(mode, None)?;
     if let Ok(mut live) = app.live.write() {
         live.player = Some(sound.player());
     }
@@ -232,12 +229,11 @@ fn save_report(text: String) -> Result<String, String> {
 
 fn main() {
     let live = Arc::new(RwLock::new(Live::default()));
-    let focused = Arc::new(AtomicBool::new(true));
-    let input = Input::start(handler(live.clone(), focused.clone())).inspect_err(|e| eprintln!("input: {e}")).ok();
-    let seen = focused.clone();
     tauri::Builder::default()
-        .manage(App { live, sound: Mutex::new(None), focused, _input: input })
-        .setup(|app| {
+        .manage(App { live: live.clone(), sound: Mutex::new(None) })
+        .setup(move |app| {
+            // 窓の部品もキーボードの Raw Input を登録する。1つのアプリに登録先は1つだけで、後から登録したほうが残る
+            app.manage(Input::start(handler(live))?);
             // 測るときは、`shadow-trainer mode=exclusive measures=400` のように渡す
             let query = std::env::args().skip(1).filter(|a| a.chars().all(|c| c.is_ascii_alphanumeric() || c == '=')).collect::<Vec<_>>().join("&");
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App(format!("desktop.html?{query}").into()))
@@ -245,11 +241,6 @@ fn main() {
                 .inner_size(1280.0, 720.0)
                 .build()?;
             Ok(())
-        })
-        .on_window_event(move |_, event| {
-            if let WindowEvent::Focused(on) = event {
-                seen.store(*on, Ordering::Relaxed);
-            }
         })
         .invoke_handler(tauri::generate_handler![sound_open, sound_load, sound_play, sound_stop, set_lanes, listen, clock, save_report])
         .run(tauri::generate_context!())
@@ -273,5 +264,11 @@ mod tests {
         s.turn(0.95, 0.0);
         assert!(s.turn(0.99, 0.01));
         assert!(!s.turn(-0.97, 0.02));
+    }
+
+    #[test]
+    fn messages_use_the_names_the_page_reads() {
+        let text = serde_json::to_string(&crate::Message::Lane { lane: 2, down: true, at_sec: 1.5 }).unwrap();
+        assert_eq!(text, r#"{"kind":"lane","lane":2,"down":true,"atSec":1.5}"#);
     }
 }

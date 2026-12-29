@@ -1,0 +1,3 @@
+# Visual C++ の部品が入っていない PC でも、ファイル1つで動くようにする
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

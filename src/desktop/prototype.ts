@@ -10,7 +10,7 @@ import { tone } from './sampleTones';
 
 /**
  * PC版の試作。今の描画と判定をそのまま使い、入力と音だけを入れ替えて、遅れとコマ落ちを測る。
- * ?mode=exclusive|sharedLow|shared&measures=小節数&auto=1&level=5
+ * ?mode=exclusive|sharedLow|shared&measures=小節数&quiet=1（拍の音を鳴らさない）&direct=0（比べるために、合成を通して描く）
  */
 const query = new URLSearchParams(location.search);
 const inApp = '__TAURI_INTERNALS__' in window;
@@ -28,11 +28,15 @@ const BGM = 100;
 const SCHEDULE_AHEAD_MS = 300;
 
 const settings = { ...DEFAULT_PLAY_SETTINGS, judgePositionPct: 38 };
-const chart = generateChart({ ...DEFAULT_GENERATOR_CONFIG, level: 12, density: 16, measures: Number(query.get('measures') ?? 32) });
+const LONG_MEASURES = 404; // 約10分
+const chartOf = (measures: number) => generateChart({ ...DEFAULT_GENERATOR_CONFIG, level: 12, density: 16, measures });
+let chart = chartOf(Number(query.get('measures') ?? 32));
 const judge = new JudgeEngine();
 const frames = new FrameLog();
 const held = new Array<boolean>(8).fill(false);
 const arrivals: number[] = [];
+const long = document.createElement('input');
+long.type = 'checkbox';
 let startHeardMs: number | null = null;
 let nextBeat = 0;
 let description = '';
@@ -62,6 +66,7 @@ function start(): void {
   const heard = host.heardMs(performance.now());
   if (heard === null) return;
   host.stop();
+  if (long.checked) chart = chartOf(LONG_MEASURES);
   judge.reset(chart.notes, 'normal');
   frames.reset();
   arrivals.length = 0;
@@ -72,7 +77,7 @@ function start(): void {
 
 const report = () => {
   const { pressToSoundMs, glitches } = host.stats();
-  return { host: host.name, sound: description, userAgent: navigator.userAgent, screen: `${screen.width}x${screen.height}@${devicePixelRatio}`, pressToSoundMs, glitches, arrivals: [...arrivals], frames: frames.report() };
+  return { host: host.name, query: location.search, sound: description, userAgent: navigator.userAgent, screen: `${screen.width}x${screen.height}@${devicePixelRatio}`, pressToSoundMs, glitches, arrivals: [...arrivals], frames: frames.report() };
 };
 
 function finish(): void {
@@ -80,7 +85,7 @@ function finish(): void {
   const text = JSON.stringify(report(), null, 1);
   saved = '保存中';
   void (inApp ? saveReport(text) : Promise.resolve('（ブラウザでは保存しない）')).then((path) => (saved = path));
-  Object.assign(window, { lastReport: text });
+  again.hidden = false;
 }
 
 let shownAt = 0;
@@ -90,13 +95,13 @@ function frame(nowMs: number): void {
   const box = canvas.getBoundingClientRect();
   const [w, h] = [Math.floor(box.width * devicePixelRatio), Math.floor(box.height * devicePixelRatio)];
   if (canvas.width !== w || canvas.height !== h) [canvas.width, canvas.height] = [w, h];
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d', { desynchronized: query.get('direct') !== '0', alpha: false })!;
   ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
   const chartMs = chartMsAt(began);
   if (chartMs !== null) {
     const beatMs = 60_000 / chart.referenceBpm;
     // 曲の代わりの拍。先に予約して、画面が遅れてもずれないようにする
-    for (; nextBeat * beatMs < Math.min(chartMs + SCHEDULE_AHEAD_MS, chart.totalDurationMs); nextBeat++) host.playAt(BGM, 1, startHeardMs! + nextBeat * beatMs);
+    for (; nextBeat * beatMs < Math.min(chartMs + SCHEDULE_AHEAD_MS, chart.totalDurationMs); nextBeat++) if (!query.has('quiet')) host.playAt(BGM, 1, startHeardMs! + nextBeat * beatMs);
     judge.update(chartMs, nowMs);
   }
   renderPlayfield(ctx, box.width, box.height, chart, settings, startHiSpeed(chart, 1, settings.greenNumber, computeEffectiveWhite(settings)), chartMs ?? 0, 1, 0, held, null, null, judge.getSnapshot(), null, nowMs, null);
@@ -132,8 +137,18 @@ function show(): void {
 const guide = document.createElement('p');
 guide.textContent = 'Z S X D C F V＝1〜7鍵、左Shift＝皿。コントローラーは PC版だけで使えます。音の出し方を選ぶと始まります。';
 panel.append(guide);
+const longLabel = document.createElement('label');
+longLabel.append(long, ' 10分間つづける（コマ落ちを確かめるとき）');
+const again = document.createElement('button');
+again.textContent = 'もう一度';
+again.hidden = true;
+again.onclick = () => {
+  again.hidden = true;
+  start();
+};
+panel.append(longLabel);
 const begin = async (mode: SoundMode) => {
-  for (const b of panel.querySelectorAll('button')) b.disabled = true;
+  for (const b of panel.querySelectorAll('button')) b.disabled = b !== again;
   try {
     await open(mode);
     // 時計の位置が決まるのを待つ
@@ -152,7 +167,7 @@ for (const [mode, label] of modes) {
   button.onclick = () => void begin(mode);
   panel.append(button);
 }
-panel.append(info);
+panel.append(info, again);
 requestAnimationFrame(frame);
 const auto = query.get('mode');
 if (auto) void begin(auto as SoundMode);
