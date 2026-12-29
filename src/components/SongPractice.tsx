@@ -69,7 +69,7 @@ function SectionItem({ index, section, start, data }: { index: number; section: 
   return (
     <li>
       <strong>難所 {index + 1}</strong> {section.fromBar}〜{section.toBar} 小節（{clockText(section.fromMs - start)} から {((section.toMs - section.fromMs) / 1000).toFixed(1)} 秒）難しさ {section.score.toFixed(1)}
-      {section.kind !== 'peak' && <span className="panel-sub">　{section.kind === 'skill' ? '密度ではなく技術で選んだ所' : '山ではないが、休みなく続く所'}</span>}
+      {section.kind !== 'peak' && <span className="panel-sub">　{{ skill: '密度ではなく技術で選んだ所', sustained: '山ではないが、休みなく続く所', sofran: '速さの変化を丸ごと含む所' }[section.kind]}</span>}
       <ul className="weak-retry">
         {section.reasons.map((r) => (
           <li key={r.load}>

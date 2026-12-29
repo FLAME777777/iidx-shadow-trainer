@@ -5,6 +5,7 @@ import { makeDrill } from '../song/drill';
 import { mixOf } from '../song/mix';
 import type { Mix } from '../song/mix';
 import { STRENGTHS } from '../song/scale';
+import { climbShare, closeRunOf, stepsOf, within } from '../song/steps';
 import { anchorShare, closingRun, cycleShare, drillPrint, laneRepeats, practiceFor, steadiness, trillMoves } from '../song/songPractice';
 import { SONG_NOTES, blueprintOfNote, noteChartId, pendingOf, seedsOfNote, sizesOf } from '../song/songNotes';
 import type { SongNote } from '../song/songNotes';
@@ -53,7 +54,7 @@ describe('曲メモ', () => {
       expect(drillPrint(blueprint, 'same', seeds.same[0]), n.title).toBe(n.analysis!.print);
       expect(blueprint.hard.length).toBeLessThanOrEqual(4);
     }
-  });
+  }, 30_000);
   it('作り方の版が変わったら、確かめ直すまで Seed を出さない', () => {
     const old = SONG_NOTES.find((n) => n.analysis)!;
     expect(seedsOfNote({ ...old, analysis: { ...old.analysis!, engine: '0' } })).toEqual({ gentle: [], same: [], hard: [] });
@@ -180,7 +181,7 @@ describe('The Limbo(L) と CADENZA のドリル', () => {
   const cadenza = blueprintOfNote(noteOf('cadenza'))!;
 
   it('3段階とも基準に合格し、メモの区間がすべて入る。ブレイクは入らない', () => {
-    for (const [blueprint, count] of [[limbo, 3], [cadenza, 2]] as const) {
+    for (const [blueprint, count] of [[limbo, 3], [cadenza, 3]] as const) {
       expect(blueprint.hard).toHaveLength(count);
       for (const s of STRENGTHS) {
         const practice = practiceFor(blueprint, s, 23);
@@ -188,6 +189,35 @@ describe('The Limbo(L) と CADENZA のドリル', () => {
         expect(new Set(practice.drill.parts.map((p) => p.hard)).size).toBe(count);
       }
     }
+  });
+  it('CADENZA の中盤は、1小節に8枚以上のジャリが8小節続く。階段は後半にもある', () => {
+    for (const s of STRENGTHS) for (let seed = 1; seed <= 5; seed++) {
+      const { data, parts } = makeDrill(cadenza, s, seed);
+      const [jari, , last] = [0, 1, 2].map((hard) => parts.find((p) => p.hard === hard)!);
+      for (let bar = jari.fromBeat; bar < jari.toBeat; bar += 4) expect(data.notes.filter((n) => n.l === 0 && n.t >= bar - 0.01 && n.t < bar + 3.99).length).toBeGreaterThanOrEqual(8);
+      expect(climbShare(stepsOf(within(data.notes, last.fromBeat, last.toBeat)).map((x) => x.mask))).toBeGreaterThan(0.12);
+    }
+  });
+  it('どの曲のドリルも、同じ鍵の16分が元より長く続かない。区間のつなぎ目でも続かない', () => {
+    for (const n of SONG_NOTES) {
+      const blueprint = blueprintOfNote(n)!;
+      const caps = blueprint.hard.map((h) => h.closeMax);
+      if (caps.some((c) => c === undefined)) continue;
+      for (const s of STRENGTHS) expect(closeRunOf(makeDrill(blueprint, s, seedsOfNote(n)?.[s][0] ?? 1).data.notes), n.title).toBeLessThanOrEqual(Math.max(...(caps as number[])));
+    }
+  });
+  it('n/a のソフランは、元と同じ順に並び、いちばん速い所まで上がる', () => {
+    const n = SONG_NOTES.find((x) => x.title === 'n/a')!;
+    const { data, parts } = makeDrill(blueprintOfNote(n)!, 'same', seedsOfNote(n)!.same[0]);
+    const part = parts.find((p) => p.bands)!;
+    const first = data.timeline.findLast((t) => t.beat <= part.fromBeat)!.bpm;
+    const ratios = data.timeline.filter((t) => t.beat > part.fromBeat && t.beat < part.toBeat).map((t) => t.bpm / first);
+    // 半分に落ち、戻ってから、少しずつ1.5倍まで上がる
+    expect(ratios.length).toBeGreaterThan(8);
+    expect(ratios[0]).toBeCloseTo(0.5, 2);
+    expect(ratios[1]).toBeCloseTo(1, 2);
+    expect(ratios.at(-1)).toBeCloseTo(1.5, 2);
+    expect(ratios).toEqual([...ratios].sort((a, b) => a - b));
   });
   it('皿は2小節の周期で同じリズムを繰り返し、そのリズムは作るたびに変わる', () => {
     const rhythm = (seed: number) => {

@@ -13,14 +13,14 @@ import type { Strength } from './scale';
 import { mixOf } from './mix';
 import { checkSimilarity, compareRegions, DEFAULT_LIMITS } from './similarity';
 import type { Similarity, SimilarityCheck, SimilarityLimits } from './similarity';
-import { SONG_ENGINE_VERSION, climbShare, stepsOf, within } from './steps';
+import { SONG_ENGINE_VERSION, climbShare, closeRunOf, spacingsOf, stepsOf, within } from './steps';
 
 /** 作り直す回数の上限 */
 export const MAX_TRIES = 5;
 /** 特徴のうち、許容幅に入っていなければならない割合 */
 export const KEEP_SHARE = 0.8;
 
-export interface FeatureCheck { label: string; target: number; actual: number; ok: boolean }
+export interface FeatureCheck { label: string; target: number; actual: number; ok: boolean; /** ほかがどれだけ合っていても、外れたら使わない */ strict?: boolean }
 
 const meanSize = (p: Profile): number => p.sizes.reduce((s, v, i) => s + v * (i + 1), 0) / (p.sizes.reduce((s, v) => s + v, 0) || 1);
 const perBeat = (p: Profile): number => p.scratch.perBeat.reduce((s, x) => s + x.count * x.share, 0);
@@ -92,9 +92,9 @@ export function bandChecks(bands: NonNullable<Profile['bands']>, bpm: number, { 
     const target = b.onsets * b.sizes.reduce((s, v, i) => s + v * (i + 1), 0) + b.scratch;
     const actual = within(data.notes, from, to).length / (to - from);
     const mix = mixOf(data, from, to);
-    const label = `BPM${Math.round(bpm * b.to)} まで`;
+    const label = b.ratio === undefined ? `BPM${Math.round(bpm * b.to)} まで` : `BPM${Math.round(bpm * b.ratio)}`;
     return [
-      { label: `${label}の密度`, target, actual, ok: Math.abs(actual - target) <= target * 0.15 },
+      { label: `${label}の密度`, target, actual, ok: Math.abs(actual - target) <= Math.max(target * 0.15, b.ratio === undefined ? 0 : 1) },
       ...(b.jack ? [] : [{ label: `${label}の縦連（${k === 0 ? '始まる前' : '上限の先'}）`, target: 0, actual: mix.jack, ok: mix.jack === 0 }]),
     ];
   });
@@ -159,6 +159,26 @@ function strangers({ units, figures }: Profile, { data }: Drill, { fromBeat, toB
   ];
 }
 
+/** 元の譜面にない無理。連数の上限と、いちばん細かい間隔 */
+function limitChecks({ closeMax, tight, micro, tempo }: Profile, { data }: Drill, { fromBeat, toBeat }: DrillPart): FeatureCheck[] {
+  const own = within(data.notes, fromBeat, toBeat);
+  const out: FeatureCheck[] = [];
+  if (closeMax !== undefined) {
+    const actual = closeRunOf(own);
+    out.push({ label: '同じ鍵の16分が続く数（上限）', target: closeMax, actual, ok: actual <= closeMax, strict: true });
+  }
+  if (tight !== undefined) {
+    const gaps = spacingsOf(own);
+    // ズレのある区間では、ズレの幅の間隔は細かいリズムに数えない
+    const zure = micro.rate > 0 ? 47 : 0;
+    // 1か所だけの例外は、元の譜面を数えるときと同じく数えない
+    const fine = gaps.filter((g) => g < tight && (g * 60_000) / (tempo.bpm * 48) > zure).length;
+    const actual = fine <= 1 ? 0 : fine / gaps.length;
+    out.push({ label: '元より細かい間隔の割合', target: 0, actual, ok: actual <= 0.03, strict: true });
+  }
+  return out;
+}
+
 export interface PartReport {
   hard: number;
   features: FeatureCheck[];
@@ -219,6 +239,7 @@ function inspect(blueprint: Blueprint, targets: readonly Profile[], drill: Drill
       const actual = steadiness(drill.data, part.fromBeat, part.toBeat);
       features.push({ label: 'いちばん薄い小節', target: steady, actual, ok: actual >= steady });
     }
+    features.push(...limitChecks(target, drill, part));
     if (blueprint.provenance.obtained !== 'local-file') features.push(...strangers(target, drill, part));
     const section = original?.analysis.sections[part.hard];
     const similarity = original && section && whole ? compareRegions({ data: drill.data, ...part }, { data: original.data, fromBeat: section.fromBeat, toBeat: section.toBeat }, whole) : null;
@@ -229,7 +250,7 @@ function inspect(blueprint: Blueprint, targets: readonly Profile[], drill: Drill
   const known = total(drill.parts.map((p) => blueprint.hard[p.hard].load));
   const difficulty = known === 0 ? null : total(drill.parts.map((p) => loadIn(drill.data, p.fromBeat, p.toBeat))) / Math.max(0.1, known);
   const issues = validateDrill(drill);
-  return { reports, kept, difficulty, issues, passed: issues.length === 0 && kept >= KEEP_SHARE && reports.every((r) => r.kept >= KEEP_SHARE - 0.1 && (r.check?.passed ?? true)) };
+  return { reports, kept, difficulty, issues, passed: issues.length === 0 && kept >= KEEP_SHARE && reports.every((r) => r.kept >= KEEP_SHARE - 0.1 && r.features.every((f) => f.ok || !f.strict) && (r.check?.passed ?? true)) };
 }
 
 function validateDrill(drill: Drill): string[] {
