@@ -5,8 +5,8 @@ import { makeDrill } from '../song/drill';
 import { mixOf } from '../song/mix';
 import type { Mix } from '../song/mix';
 import { STRENGTHS } from '../song/scale';
-import { anchorShare, closingRun, cycleShare, laneRepeats, practiceFor, steadiness, trillMoves } from '../song/songPractice';
-import { SONG_NOTES, blueprintOfNote, noteChartId, pendingOf, sizesOf } from '../song/songNotes';
+import { anchorShare, closingRun, cycleShare, drillPrint, laneRepeats, practiceFor, steadiness, trillMoves } from '../song/songPractice';
+import { SONG_NOTES, blueprintOfNote, noteChartId, pendingOf, seedsOfNote, sizesOf } from '../song/songNotes';
 import type { SongNote } from '../song/songNotes';
 
 const numbers = { bars: 8, bpm: 180, notesPerBeat: 5, meanSize: 1.5, scratchPerBeat: 0.25 };
@@ -25,7 +25,9 @@ describe('曲メモ', () => {
   it('収録したメモは、出所を持ち、配置を書いていない', () => {
     expect(new Set(SONG_NOTES.map(noteChartId)).size).toBe(SONG_NOTES.length);
     for (const n of SONG_NOTES) {
-      expect(n.sources.some((s) => s.kind === 'commentary' && s.read !== 'unread')).toBe(true);
+      // 機械で解析したものは、解説の代わりに、解析の記録と「要確認」を必ず持つ
+      if (n.analysis) expect(n.unconfirmed!.length).toBeGreaterThan(0);
+      else expect(n.sources.some((s) => s.kind === 'commentary' && s.read !== 'unread')).toBe(true);
       for (const s of n.sections) {
         expect(s.loads).toEqual(expect.arrayContaining(s.main));
         expect(s.role === 'rest').toBe(s.main.length === 0);
@@ -36,6 +38,26 @@ describe('曲メモ', () => {
         expect(s.why.length).toBeLessThan(120);
       }
     }
+  });
+  it('機械で解析した曲は、確かめた Seed だけから、確かめたときと同じドリルができる', () => {
+    const measured = SONG_NOTES.filter((n) => n.analysis);
+    expect(measured.length).toBeGreaterThan(50);
+    for (const n of measured) {
+      const seeds = seedsOfNote(n)!;
+      const blueprint = blueprintOfNote(n)!;
+      for (const s of STRENGTHS) {
+        expect(seeds[s].length, n.title).toBeGreaterThanOrEqual(10);
+        expect(practiceFor(blueprint, s, seeds[s][0]), n.title).toMatchObject({ passed: true, tries: 1, seed: seeds[s][0] });
+      }
+      // 作り方を変えたのに確かめ直していなければ、ここで止まる（tools/calibration/songPilot.ts で作り直す）
+      expect(drillPrint(blueprint, 'same', seeds.same[0]), n.title).toBe(n.analysis!.print);
+      expect(blueprint.hard.length).toBeLessThanOrEqual(4);
+    }
+  });
+  it('作り方の版が変わったら、確かめ直すまで Seed を出さない', () => {
+    const old = SONG_NOTES.find((n) => n.analysis)!;
+    expect(seedsOfNote({ ...old, analysis: { ...old.analysis!, engine: '0' } })).toEqual({ gentle: [], same: [], hard: [] });
+    expect(seedsOfNote(note)).toBeNull();
   });
   it('足りない数値は埋めずに「要確認」とし、ドリルを作らない', () => {
     const open = { ...note, sections: [{ ...note.sections[2], bands: undefined, gaps: undefined, numbers: { bars: 8 } }] };

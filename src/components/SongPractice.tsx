@@ -95,7 +95,7 @@ const SIMILARITY_ROWS = [
   ['sharedRun', '鍵盤を入れ替えると同じになる並び', (v: number) => `${v} 打`],
 ] as const;
 
-function PracticeReport({ practice }: { practice: Practice }) {
+function PracticeReport({ practice, verified }: { practice: Practice; verified: boolean }) {
   const { reports } = practice;
   const compared = reports.some((r) => r.similarity);
   const missed = new Map<string, number>();
@@ -106,7 +106,7 @@ function PracticeReport({ practice }: { practice: Practice }) {
       <summary>
         特徴の保持 {percent(practice.kept)}{practice.difficulty !== null && `・負荷は元の難所の ${practice.difficulty.toFixed(2)} 倍`}・{practice.tries} 回目で採用
       </summary>
-      {!compared && <p className="panel-sub">元の譜面が手元にないので、近さは測っていません。解説から書き起こした特徴だけで作っています。</p>}
+      {!compared && <p className="panel-sub">{verified ? '元の譜面と近すぎないことは、曲メモを作ったときに1つずつ確かめてあります。確かめた譜面だけを出しています。' : '元の譜面が手元にないので、近さは測っていません。解説から書き起こした特徴だけで作っています。'}</p>}
       {compared && <table className="lane-table">
         <thead><tr><th>元の譜面との近さ</th><th>いちばん近い区間</th><th>基準</th><th>元をずらして自分と重ねると</th></tr></thead>
         <tbody>
@@ -135,18 +135,26 @@ interface DrillMakerProps {
   original: { data: BmsChartData; analysis: SongAnalysis } | null;
   /** 最初に選んでおく難しさ */
   suggested?: Strength;
+  /** 元の譜面と照らし合わせて確かめた Seed。渡すと、この中からだけ作る */
+  verified?: Record<Strength, readonly number[]> | null;
   onPlay: (chart: ChartData) => void;
 }
 
 /** 難しさを選んで難所ドリルを作り、そのまま練習する */
-export function DrillMaker({ blueprint, original, suggested = 'same', onPlay }: DrillMakerProps) {
+export function DrillMaker({ blueprint, original, suggested = 'same', verified = null, onPlay }: DrillMakerProps) {
   const [strength, setStrength] = useState<Strength>(suggested);
   const [practice, setPractice] = useState<Practice | null>(null);
   const [focus, setFocus] = useState(false);
   const { data: points } = useAbility('weakPoints', null);
-  const weak = [...new Set((points ?? []).map((p) => LOAD_OF_AXIS[p.axis]))].filter((l) => blueprint.hard.some((h) => hasLoad(h, l)));
+  // 重点練習は中身が変わるので、確かめた譜面ではなくなる
+  const weak = verified ? [] : [...new Set((points ?? []).map((p) => LOAD_OF_AXIS[p.axis]))].filter((l) => blueprint.hard.some((h) => hasLoad(h, l)));
   const mains = [...new Set(blueprint.hard.map((h) => h.main ?? blueprint.overall.mainLoad))];
   const tooClose = practice?.reports.some((r) => r.check && !r.check.passed) ?? false;
+  const seeds = verified?.[strength] ?? null;
+  const make = () => {
+    const left = seeds?.filter((s) => s !== practice?.seed) ?? [];
+    setPractice(practiceFor(blueprint, strength, seeds ? (left[randomSeed() % left.length] ?? seeds[0]) : randomSeed(), original, focus ? weak : []));
+  };
   const usable = practice !== null && !tooClose && practice.issues.length === 0;
   return (
     <>
@@ -163,10 +171,11 @@ export function DrillMaker({ blueprint, original, suggested = 'same', onPlay }: 
         <input type="checkbox" checked={focus && weak.length > 0} disabled={weak.length === 0} onChange={(e) => { setFocus(e.target.checked); setPractice(null); }} /> 重点練習
         {weak.length > 0
           ? `: この曲にある苦手（${weak.slice(0, 2).map((l) => LOAD_LABELS[l]).join('・')}）を濃くし、その分だけ速さを抑える`
+          : verified ? ': 機械で解析した曲では、確かめてある譜面だけを出すので使えません'
           : points && points.length > 0 ? ': あなたの苦手な要素は、この曲の難所にほとんどありません' : ': 苦手がまだ分かりません（リコメンドの「地力と得意・不得意」で、プレイ記録から推定します）'}
       </label>
       <div className="inline-row">
-        <button className={practice ? 'btn' : 'btn btn-primary'} onClick={() => setPractice(practiceFor(blueprint, strength, randomSeed(), original, focus ? weak : []))}>
+        <button className={practice ? 'btn' : 'btn btn-primary'} disabled={seeds?.length === 0} onClick={make}>
           {practice ? '別の譜面を作る' : 'ドリルを作る'}
         </button>
         {usable && <button className="btn btn-primary" onClick={() => onPlay(practiceChart(blueprint, practice, STRENGTH_LABELS[strength]))}>このドリルを練習する</button>}
@@ -176,7 +185,8 @@ export function DrillMaker({ blueprint, original, suggested = 'same', onPlay }: 
           {tooClose ? '元の譜面に近いものしかできなかったので、使えません。もう一度作ると変わることがあります。' : `譜面として成り立ちませんでした: ${practice.issues[0]}`}
         </div>
       )}
-      {practice && <PracticeReport practice={practice} />}
+      {seeds?.length === 0 && <p className="panel-sub">ドリルの作り方が変わったので、元の譜面と照らし合わせ直すまで使えません。</p>}
+      {practice && <PracticeReport practice={practice} verified={verified !== null} />}
       <span className="panel-sub">元の譜面のノーツは使わず、傾向と統計の値だけから新しく合成した練習譜面です。元の譜面の再現ではありません。</span>
     </>
   );

@@ -219,7 +219,7 @@ function inspect(blueprint: Blueprint, targets: readonly Profile[], drill: Drill
       const actual = steadiness(drill.data, part.fromBeat, part.toBeat);
       features.push({ label: 'いちばん薄い小節', target: steady, actual, ok: actual >= steady });
     }
-    if (blueprint.provenance.obtained === 'commentary') features.push(...strangers(target, drill, part));
+    if (blueprint.provenance.obtained !== 'local-file') features.push(...strangers(target, drill, part));
     const section = original?.analysis.sections[part.hard];
     const similarity = original && section && whole ? compareRegions({ data: drill.data, ...part }, { data: original.data, fromBeat: section.fromBeat, toBeat: section.toBeat }, whole) : null;
     return { hard: part.hard, features, kept: features.filter((f) => f.ok).length / features.length, similarity, check: similarity && checkSimilarity(similarity, limits) };
@@ -254,6 +254,10 @@ export function practiceFor(blueprint: Blueprint, strength: Strength, seed: numb
   }
   return { ...best!, tries: MAX_TRIES };
 }
+
+/** ドリルの指紋。確かめたときと同じ物ができるかを見る */
+export const drillPrint = (blueprint: Blueprint, strength: Strength, seed: number): string =>
+  md5(new TextEncoder().encode(JSON.stringify(makeDrill(blueprint, strength, seed).data.notes.map((n) => [n.t, n.l, n.end ?? 0])))).slice(0, 12);
 
 /** 遊べる譜面にする。元の譜面とは別の鍵を付けるので、自己ベストもランプも混ざらない */
 export function practiceChart(blueprint: Blueprint, { drill, seed, strength }: SongPractice, label: string): ChartData {

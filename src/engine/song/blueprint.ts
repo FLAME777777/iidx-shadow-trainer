@@ -28,7 +28,8 @@ export interface Blueprint {
 /** データの出どころ。分からないものは、いちばん狭い扱いにする */
 export interface Provenance {
   /** どこから手に入れたか */
-  obtained: 'local-file' | 'commentary';
+  /** measured は、手元の校正用データを機械で数えた統計。譜面は残していない */
+  obtained: 'local-file' | 'commentary' | 'measured';
   note: string;
   /** own-summary は、解説を読んで自分で書いた要約。元の文章も譜面も含まない */
   license: 'unknown' | 'own-summary';
