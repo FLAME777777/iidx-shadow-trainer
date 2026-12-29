@@ -9,13 +9,15 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",
-    "arena": "node tools/arena/main.mjs"
+    "arena": "node tools/arena/main.mjs",
+    "build:desktop": "vite build -c vite.desktop.config.ts && cargo build --release --manifest-path desktop/Cargo.toml --features shadow-trainer/custom-protocol"
   },
   "dependencies": {
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@tauri-apps/api": "^2.13.0",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
