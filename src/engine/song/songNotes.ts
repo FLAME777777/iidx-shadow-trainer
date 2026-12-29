@@ -1,7 +1,7 @@
 import type { NoteUnit } from '../chartTraits';
 import type { IidxDifficulty } from '../iidx/scoreCsv';
 import type { Load } from './analyzeSong';
-import type { Blueprint, Figures, Profile, Provenance } from './blueprint';
+import type { Blueprint, Figures, Profile, Provenance, SpeedBand } from './blueprint';
 import { trillBeats } from './drill';
 import { SONG_ENGINE_VERSION } from './steps';
 
@@ -80,6 +80,13 @@ export interface SectionNote {
   trend?: 'up' | 'down';
   /** リズムの構造。鍵の番号や叩く位置は書かない */
   figures?: Figures;
+  /**
+   * 速さが動き続ける区間の、速度帯ごとの中身。to はその帯に入る BPM の限り。1小節の中の位置は書かない。
+   * jack は、同じ鍵を16分以下で続けて叩く所があるか（「縦連は BPM170 まで」のような、成分の上限）
+   */
+  bands?: { to: number; bars: number; notesPerBeat: number; meanSize: number; scratchPerBeat: number; jack: boolean }[];
+  /** 区間の前と後ろの空白（拍）。0 は、休みなくつながっていること */
+  gaps?: { before: number; after: number };
   /** 根拠にした出所の番号（sources の並び） */
   evidence: number[];
   numbers: Partial<SectionNumbers>;
@@ -102,6 +109,8 @@ export function pendingOf(note: SongNote): Pending[] {
     if (s.loads.includes('cn')) needed.push('cnRate');
     if (s.loads.includes('delay')) needed.push('microRate');
     const items = needed.filter((k) => s.numbers[k] === undefined).map((k) => NUMBER_LABELS[k]);
+    if (s.trend && !s.bands) items.push('速度帯ごとの中身（どの成分が、どの BPM まで出るか）');
+    if (s.trend && !s.gaps) items.push('前後の空白の有無');
     // 抜粋しか読めていない根拠だけで立てた区間は、区間そのものが確かではない
     if (s.evidence.every((e) => !['full', 'digest'].includes(note.sources[e].read))) items.push('この区間が本当にあるか（解説の本文を読めていない）');
     return items.length > 0 ? [{ section: i, where: s.where, items }] : [];
@@ -124,11 +133,18 @@ export function sizesOf(mean: number): number[] {
   });
 }
 
+const bandsOf = ({ bands, numbers }: SectionNote & { numbers: SectionNumbers }): SpeedBand[] | undefined =>
+  bands?.map((b) => ({ to: b.to / numbers.bpm, bars: b.bars, onsets: Math.min(4, (b.notesPerBeat - b.scratchPerBeat) / b.meanSize), scratch: b.scratchPerBeat, sizes: sizesOf(b.meanSize), jack: b.jack }));
+
 const share = (s: SectionNote, unit: keyof SectionNote['patterns']) => (s.patterns[unit] ? SHARES[s.patterns[unit]] : 0);
 const ratioOf = (v: number) => [{ count: Math.floor(v), share: 1 - (v % 1) }, { count: Math.floor(v) + 1, share: v % 1 }].filter((x) => x.share > 0.001);
 
 /** 区間のメモを、合成に使う形にする。曲ごとの数値は numbers だけから取り、残りはどの曲にも同じ「ふつう」を使う */
-export function profileOfNote(s: SectionNote & { numbers: SectionNumbers }): Profile {
+export function profileOfNote(note: SectionNote & { numbers: SectionNumbers }): Profile {
+  // 帯があれば、区間の平均は帯から決める
+  const mean = (key: 'notesPerBeat' | 'meanSize' | 'scratchPerBeat') => note.bands!.reduce((sum, b) => sum + b[key] * b.bars, 0) / note.bands!.reduce((sum, b) => sum + b.bars, 0);
+  const s = note.bands ? { ...note, numbers: { ...note.numbers, notesPerBeat: mean('notesPerBeat'), meanSize: mean('meanSize'), scratchPerBeat: mean('scratchPerBeat') } } : note;
+  const bands = bandsOf(note);
   const { bars, bpm, bpmTo, notesPerBeat, meanSize, scratchPerBeat, offPerBeat, offSize = 1, cnRate = 0, microRate = 0 } = s.numbers;
   const beatMs = 60_000 / bpm;
   const roll = s.figures?.movingTrill;
@@ -141,7 +157,9 @@ export function profileOfNote(s: SectionNote & { numbers: SectionNumbers }): Pro
   const onSize = split && Math.max(1, (notesPerBeat - scratchPerBeat - split.off * offSize) / split.on);
   const offs = split && sizesOf(offSize);
   const sizes = split ? sizesOf(onSize!).map((v, k) => (v * split.on + offs![k] * split.off) / (split.on + split.off)) : sizesOf(meanSize);
-  const [jack, axis, trill, stairs] = [share(s, 'jack'), share(s, 'axis'), share(s, 'trill'), share(s, 'stairs')];
+  // 縦連の量の言葉は、縦連の出る帯の中だけの話
+  const within = bands ? bands.reduce((sum, b) => sum + (b.jack ? b.bars : 0), 0) / bars : 1;
+  const [jack, axis, trill, stairs] = [share(s, 'jack') * within, share(s, 'axis'), share(s, 'trill'), share(s, 'stairs')];
   const steps = bpmTo === undefined ? 0 : Math.min(bars * 4 - 1, Math.max(3, Math.round(Math.abs(bpmTo - bpm) / 10)));
   return {
     notesPerBeat, sizes, ...(offs ? { offSizes: offs } : {}),
@@ -151,7 +169,7 @@ export function profileOfNote(s: SectionNote & { numbers: SectionNumbers }): Pro
     onBeat: 0.95,
     // 同じ鍵へ戻る割合は、押す数で決まる分（同じ 710 区間の中央値に合わせた線）に、縦連・軸・トリルの分を足す
     repeat: s.numbers.repeat ?? 0.13 * (meanSize - 1) + jack / 2, alternate: Math.min(0.9, 0.13 + 0.37 * (meanSize - 1) + axis / 3 + trill / 2),
-    units: Object.fromEntries((Object.keys(s.patterns) as (keyof SectionNote['patterns'])[]).filter((u) => u !== 'stairs').map((u) => [u, share(s, u)])),
+    units: Object.fromEntries((Object.keys(s.patterns) as (keyof SectionNote['patterns'])[]).filter((u) => u !== 'stairs').map((u) => [u, u === 'jack' ? jack : share(s, u)])),
     // 同じ鍵が 230ms より詰まると、軸ではなく縦連になる
     axisBeats: axis > 0 ? ([0.5, 1, 2].find((b) => b * beatMs >= 230) ?? 2) : 0, // 軸は、同じ鍵が続いて初めて軸になる
     jackMax: axis > 0 ? 16 : jack > 0 ? 4 : 2, jackMs: beatMs / (jack > 0 ? 4 : 2),
@@ -160,6 +178,7 @@ export function profileOfNote(s: SectionNote & { numbers: SectionNumbers }): Pro
     micro: { rate: microRate, gapsMs: microRate > 0 ? [10, 20, 35] : [] },
     left: 0.5,
     tempo: { bpm, ratios: Array.from({ length: steps }, (_, i) => 1 + ((bpmTo! / bpm - 1) * (i + 1)) / steps), trend: s.trend ?? 'mixed', stops: 0 },
+    ...(bands ? { bands } : {}), ...(s.gaps ? { gaps: s.gaps } : {}),
     ...(s.figures || stairs > 0 || axis > 0 ? { figures: { ...s.figures, ...(stairs > 0 ? { climb: stairs } : {}), ...(axis > 0 ? { anchor: axis / 2 } : {}) } } : {}),
   };
 }
@@ -211,9 +230,17 @@ export const SONG_NOTES: readonly SongNote[] = [
         numbers: { bars: 8, bpm: 200, notesPerBeat: 5.2, meanSize: 1.74, scratchPerBeat: 0.09, offPerBeat: 1.19, offSize: 1.11, repeat: 0.16 }, numbersFrom: 'measured',
       },
       {
-        role: 'hard', where: '中盤（BPM100 から 200 への加速）', why: '曲でいちばんの難所。2つの鍵が単純なリズムの縦連を繰り返し、BPM が10ずつ上がるにつれて、横への認識が追いつかなくなる。加速しきった所に32分もある',
+        role: 'hard', where: '中盤（BPM100 から 200 への加速）', why: '曲でいちばんの難所。2つの鍵が単純なリズムの縦連を繰り返し、BPM が10ずつ上がるにつれて、横への認識が追いつかなくなる。縦連は BPM170 あたりまでで、その先は乱打と皿。加速しきった所に32分もある。前後に空白がない',
         loads: ['sofran', 'jack', 'density', 'scratch'], main: ['sofran', 'jack'], patterns: { randa: 'main', jack: 'some' }, trend: 'up',
-        figures: { ostinato: { hits: [9, 6], pairs: [3, 1], run: 3, share: 0.8, exceptions: 1 } }, evidence: [0, 1, 2],
+        figures: { ostinato: { hits: [9, 6], pairs: [3, 1], run: 3, share: 0.5, exceptions: 1 } }, evidence: [0, 1, 2, 3],
+        // 始まりの100は反復なしの16分、110から縦連。最後の2つの帯は、実測（8.2 と 9.1）より薄い（濃すぎるという試遊の所見に合わせた）
+        bands: [
+          { to: 100, bars: 4, notesPerBeat: 6.55, meanSize: 1.64, scratchPerBeat: 0.06, jack: false },
+          { to: 140, bars: 4, notesPerBeat: 7, meanSize: 1.69, scratchPerBeat: 0.25, jack: true },
+          { to: 170, bars: 3, notesPerBeat: 7.5, meanSize: 1.75, scratchPerBeat: 0.5, jack: true },
+          { to: 200, bars: 4, notesPerBeat: 7.5, meanSize: 1.75, scratchPerBeat: 0.5, jack: false },
+        ],
+        gaps: { before: 0, after: 0 },
         numbers: { bars: 15, bpm: 100, bpmTo: 200, notesPerBeat: 7.7, meanSize: 1.69, scratchPerBeat: 0.47 }, numbersFrom: 'measured',
       },
       { role: 'rest', where: '加速の直後', why: 'ゲージを大きく回復できるとされる', loads: [], main: [], patterns: {}, evidence: [0], numbers: {} },
@@ -255,8 +282,8 @@ export const SONG_NOTES: readonly SongNote[] = [
       },
       { role: 'rest', where: 'ブレイク', why: '単発だけの休憩が、しばらく続く', loads: [], main: [], patterns: {}, evidence: [0], numbers: {} },
       {
-        role: 'hard', where: 'ラスト', why: '高密度の16分乱打が、曲の終わりまで続く',
-        loads: ['density'], main: ['density'], patterns: { randa: 'main' }, evidence: [0, 2],
+        role: 'hard', where: 'ラスト', why: '高密度の16分の重い乱打が、曲の終わりまで続く。主役は乱打で、階段は本当の最後に24分が1回あるだけ',
+        loads: ['density'], main: ['density'], patterns: { randa: 'main' }, figures: { closingStairs: { hits: 6, step: 1 / 6 } }, evidence: [0, 2],
         numbers: { bars: 12, bpm: 200, notesPerBeat: 8.15, meanSize: 2.02, scratchPerBeat: 0.08, offPerBeat: 2, offSize: 1.58, repeat: 0 }, numbersFrom: 'measured',
       },
     ],
@@ -272,8 +299,8 @@ export const SONG_NOTES: readonly SongNote[] = [
     ],
     sections: [
       {
-        role: 'sustained', where: '中盤（細かい皿）', why: '付点と16分の混じった細かい皿（ジャリ）が続き、そのまま乱打へつながる。皿の後に休める所がない',
-        loads: ['scratch', 'density'], main: ['scratch', 'density'], patterns: { randa: 'main' },
+        role: 'sustained', where: '中盤（細かい皿）', why: '付点と16分の混じった細かい皿（ジャリ）に、階段が混じる（RANDOM をかけると崩れるので見落とされやすい）。そのまま乱打へつながり、皿の後に休める所がない',
+        loads: ['scratch', 'density'], main: ['scratch', 'density'], patterns: { randa: 'main', stairs: 'main' },
         figures: { scratchCycle: { bars: [[3, 3, 2, 3, 3], [4, 1, 1, 2, 2, 1, 2, 1]], share: 0.38 }, steady: 0.6 }, evidence: [0, 1],
         numbers: { bars: 16, bpm: 160, notesPerBeat: 6.6, meanSize: 1.54, scratchPerBeat: 1.02, offPerBeat: 1.69, offSize: 1.41, repeat: 0.04 }, numbersFrom: 'measured',
       },

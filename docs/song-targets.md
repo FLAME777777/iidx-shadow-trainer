@@ -1,6 +1,6 @@
 # 曲メモの対象曲リスト
 
-曲メモ（[song-notes.md](song-notes.md)）を書く曲の一覧。無印は SP ANOTHER、(L) は LEGGENDARIA。冥（A）は完了。
+曲メモ（[song-notes.md](song-notes.md)）を書く曲の一覧。無印は SP ANOTHER、(L) は LEGGENDARIA。冥（A。LEGGENDARIA はない）・The Limbo(L)・CADENZA は完了。
 
 優先順位: ①数値を手元で確かめられる曲が多い主役 → ②残りの主役 → ③同じ主役の2曲目以降。
 「測定」は、手元の校正用データで数値の候補を測れるか。
@@ -19,7 +19,7 @@
 | 1 | 縦連 | EX-MASSIVE FIGHTER | | ○ |
 | 1 | 縦連 | Innocent Walls | | × |
 | 2 | 階段 | The Clown of 24stairs | | × |
-| 2 | 階段 | Dans la nuit de l'éternité（補充の案） | | ○ |
+| 2 | 階段 | Dans la nuit de l'éternité | | ○ |
 | 2 | 同時押し | BroGamer(L) | 皿、物量 | ○ |
 | 2 | 同時押し | Elemental Creation | 乱打、軸、皿、縦連 | × |
 | 2 | ズレ／ディレイ | Thor's Hammer | 階段、皿、縦連 | ○ |
