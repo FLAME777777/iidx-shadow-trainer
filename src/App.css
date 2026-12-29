@@ -3023,7 +3023,7 @@
 
 .song-table {
   position: relative;
-  max-height: 70vh;
+  max-height: max(260px, calc(100dvh - 520px));
   overflow: auto;
   overscroll-behavior: contain;
 }

@@ -33,6 +33,13 @@ const AROUND = 7;
 /** 1曲の帯の高さ（px）と、選んでいない帯を右へ下げる幅 */
 const BAR = 42;
 const INDENT = 28;
+/** リストの上下にある見出しや操作欄の高さ（px）。残りにリストを収める（.song-table の高さも同じ決め方） */
+const AROUND_LIST = 590;
+const onResize = (changed: () => void) => {
+  window.addEventListener('resize', changed);
+  return () => window.removeEventListener('resize', changed);
+};
+const fitting = () => Math.min(AROUND, Math.max(2, Math.floor(((window.innerHeight - AROUND_LIST) / BAR - 1) / 2)));
 const WORTH = ['－', '△', '○', '◎'];
 const KIND_NAMES = { A: 'ANOTHER', L: 'LEGGENDARIA' } as const;
 const day = (at: number) => new Date(at).toLocaleDateString('ja-JP');
@@ -312,9 +319,10 @@ function Wheel({ charts, now, folderId, onFolder, selected, onSelect, onStart }:
     e.preventDefault();
     keys[e.key]();
   };
-  const position = useWheelPosition(at, count, folder?.id ?? '', AROUND);
-  // 真ん中から AROUND 本ずつ。数が少ないときは、同じ曲を2度見せない
-  const reach = Math.min(AROUND, Math.floor(count / 2));
+  const most = useSyncExternalStore(onResize, fitting);
+  const position = useWheelPosition(at, count, folder?.id ?? '', most);
+  // 真ん中から、画面に収まる本数ずつ。数が少ないときは、同じ曲を2度見せない
+  const reach = Math.min(most, Math.floor(count / 2));
   const seen = Array.from({ length: count }, (_, i) => ({ i, off: nearest(((position % count) + count) % count, i, count) })).filter((x) => Math.abs(x.off) < reach + 1);
   const place = (off: number, color?: string) => ({
     transform: `translateY(${((off + reach) * BAR).toFixed(2)}px)`, left: Math.min(1, Math.abs(off)) * INDENT, height: BAR - 3, ...(color ? { borderLeftColor: color } : {}),
