@@ -57,7 +57,20 @@ export function saveControllerMapping(mapping: ControllerMapping): void {
   }
 }
 
+/** 止まっているときの、設定の操作 */
+export interface MenuActions {
+  press: () => void;
+  release: () => void;
+  next: () => void;
+  /** 鍵盤を設定の変更に使ったら true */
+  key: (lane: number) => boolean;
+  /** E1 を押したまま皿を回した */
+  scratch: () => void;
+}
+
 export interface ControllerActions {
+  /** 設定を開ける画面で止まっていれば、その操作。プレイ中や、ほかの画面では null */
+  menu?: () => MenuActions | null;
   isPlaying: () => boolean;
   onTogglePlay: () => void;
   onToggleSudden: () => void;
@@ -115,6 +128,12 @@ export class ControllerManager {
 
   public isConnected(): boolean {
     return this.connectedName !== null;
+  }
+
+  /** 今そのボタンを押しているか */
+  public isHeld(button: 'e1' | 'e2'): boolean {
+    const gp = this.findPreferredGamepad();
+    return gp !== null && this.isPressed(gp, this.mapping[button]);
   }
 
   public setMapping(mapping: ControllerMapping): void {
@@ -253,14 +272,23 @@ export class ControllerManager {
     const e4Down = this.isPressed(gp, this.mapping.e4);
 
     const modifierDown = e1Down || (playing && e4Down);
-    const modifierRising = rising(this.mapping.e1) || (playing && rising(this.mapping.e4));
+    const menu = actions.menu?.() ?? null;
+    const modifierRising = (!menu && rising(this.mapping.e1)) || (playing && rising(this.mapping.e4));
+
+    // 止まっているときの E1 は、設定を出す。E1 を離すまでに始まっても、離したことは伝える
+    if (menu && rising(this.mapping.e1)) menu.press();
+    if (falling(this.mapping.e1)) menu?.release();
+    if (menu && rising(this.mapping.e2) && !e4Down) menu.next();
+    /** 設定の変更に使った鍵盤 */
+    const taken = new Set<number>();
+    if (menu) for (let k = 0; k < 7; k++) if (rising(this.mapping.keys[k]) && menu.key(k + 1)) taken.add(k);
 
     // Phase 2 入力計測フック（修飾ボタン押下中の設定操作は打鍵イベントに含めない）
     if (!modifierDown && !e2Down) {
       for (let k = 0; k < 7; k++) {
         const btn = this.mapping.keys[k];
         if (rising(btn)) {
-          actions.onLaneInput?.(k + 1, 'press', pollPerfMs, frameDeltaMs, gp.timestamp);
+          if (!taken.has(k)) actions.onLaneInput?.(k + 1, 'press', pollPerfMs, frameDeltaMs, gp.timestamp);
         } else if (falling(btn)) {
           actions.onLaneInput?.(k + 1, 'release', pollPerfMs, frameDeltaMs, gp.timestamp);
         }
@@ -286,7 +314,7 @@ export class ControllerManager {
     }
     this.scratchWasActive = scratchActive;
 
-    const fhsChord = (e1Down && e2Down) || (e4Down && e2Down);
+    const fhsChord = (!menu && e1Down && e2Down) || (e4Down && e2Down);
     if (fhsChord && !this.prevFhsChord) {
       actions.onToggleFhs();
       this.modifierComboUsed = true;
@@ -311,6 +339,7 @@ export class ControllerManager {
       if (steps !== 0) {
         this.scratchAccum -= steps;
         this.modifierComboUsed = true;
+        menu?.scratch();
         actions.onAdjustCoverByScratch(steps);
       }
     } else {
@@ -322,10 +351,11 @@ export class ControllerManager {
 
     if (modifierDown && !e2Down) {
       for (let k = 0; k < 7; k++) {
-        if (rising(this.mapping.keys[k])) {
+        if (rising(this.mapping.keys[k]) && !taken.has(k)) {
           const laneNum = k + 1;
           const isBlackKey = laneNum % 2 === 0;
           this.modifierComboUsed = true;
+          menu?.scratch();
           actions.onAdjustHiSpeed(isBlackKey ? 1 : -1);
         }
       }

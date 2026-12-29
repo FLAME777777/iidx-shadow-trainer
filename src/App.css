@@ -51,6 +51,7 @@
   gap: 12px;
   padding: 8px 20px 16px 0;
   min-height: 0;
+  position: relative;
 }
 
 .workspace.side-2p {
@@ -166,6 +167,85 @@
 .resize-handle.active::after {
   background: #38bdf8;
   height: 90px;
+}
+
+/* E1 で出す設定。レーンを隠さないよう、レーンと反対側に重ねる */
+.settings-overlay {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  width: clamp(420px, calc(100% - 745px), 900px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 0 16px 16px;
+  overflow-y: auto;
+  border-left: 1px solid #38bdf8;
+  background: #0b0f17;
+  box-shadow: -18px 0 36px rgba(0, 0, 0, 0.55);
+}
+
+.workspace.side-2p .settings-overlay {
+  right: auto;
+  left: 0;
+  border-left: 0;
+  border-right: 1px solid #38bdf8;
+}
+
+.overlay-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  gap: 8px;
+  padding: 12px 0;
+  background: #0b0f17;
+}
+
+.overlay-head .inline-row {
+  justify-content: flex-end;
+}
+
+.overlay-head .inline-row > .panel-sub {
+  flex: 1;
+}
+
+.quick-options {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.quick-option {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-height: 130px;
+  padding: 12px 8px;
+  border: 1px solid #334155;
+  border-top: 5px solid #e2e8f0;
+  border-radius: 6px;
+  background: #151c2b;
+  color: #f1f5f9;
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+
+.quick-option.black {
+  border-top-color: #3b82f6;
+  margin-top: 18px;
+}
+
+.quick-option:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.quick-option strong {
+  font-size: 17px;
 }
 
 /* コントロールパネル */
@@ -959,7 +1039,8 @@
 /* 右側コントロール用 4タブ切替ナビ（スクロール不要で全設定へ即アクセス） */
 .panel-tabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
