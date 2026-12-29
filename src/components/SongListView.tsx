@@ -25,10 +25,14 @@ import { CHART_COLORS } from './chartColors';
 import { LAMP_COLORS } from './LampBar';
 import { DrillMaker, SongPractice } from './SongPractice';
 import { WeakPractice } from './WeakPractice';
+import { glide, nearest, useWheelPosition } from './useGlide';
 
 const MAX_ROWS = 200;
 /** ホイールで、選んだ曲の上下に見せる数 */
 const AROUND = 7;
+/** 1曲の帯の高さ（px）と、選んでいない帯を右へ下げる幅 */
+const BAR = 42;
+const INDENT = 28;
 const WORTH = ['－', '△', '○', '◎'];
 const KIND_NAMES = { A: 'ANOTHER', L: 'LEGGENDARIA' } as const;
 const day = (at: number) => new Date(at).toLocaleDateString('ja-JP');
@@ -137,7 +141,7 @@ function Browser({ domain, runs, practiceRuns, onPlay, onLaunchSpec }: SongListV
       {domain === 'iidx' && charts.length < 10 && <p className="panel-sub">IIDX の曲は、「リコメンド」で IIDX のスコアデータ（CSV）やレーダー値の一覧を読み込むと、ここに並びます。今は、曲メモのある曲だけを出しています。</p>}
       <div className={`song-body ${mode}`}>
         {mode === 'table'
-          ? <SongTable charts={shown} sort={sort} onSort={setSort} selected={selectedId} onSelect={setSelectedId} domain={domain} />
+          ? <SongTable charts={shown} sort={sort} onSort={setSort} selected={selectedId} onSelect={setSelectedId} onStart={(c) => void start(c)} domain={domain} />
           : <Wheel charts={shown} now={now} folderId={folderId} onFolder={setFolderId} selected={selectedId} onSelect={setSelectedId} onStart={(c) => void start(c)} />}
         {selected
           ? <Detail key={selected.ids.chart} chart={selected} catalog={catalog} siblings={charts.filter((c) => c.ids.song === selected.ids.song && c !== selected)} onSelect={setSelectedId} practiceRuns={practiceRuns} onPlay={onPlay} onStart={start} onLaunchSpec={onLaunchSpec} />
@@ -159,11 +163,49 @@ interface SongTableProps {
   onSort: (sort: Sort) => void;
   selected: string | null;
   onSelect: (id: string) => void;
+  onStart: (chart: CatalogChart) => void;
   domain: Domain;
 }
 
-function SongTable({ charts, sort, onSort, selected, onSelect, domain }: SongTableProps) {
+function SongTable({ charts, sort, onSort, selected, onSelect, onStart, domain }: SongTableProps) {
   const sorted = useMemo(() => sortCharts(charts, sort), [charts, sort]);
+  const rows = sorted.slice(0, MAX_ROWS);
+  const at = rows.findIndex((c) => c.ids.chart === selected);
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  // 描き直しの前に続けて届いた皿の入力も、取りこぼさずに数える
+  const atRef = useRef(at);
+  const move = (m: MenuMove) => {
+    if (rows.length === 0) return;
+    if (m === 'open') {
+      if (at >= 0) onStart(rows[at]);
+    } else if (m !== 'back') {
+      const now = atRef.current;
+      atRef.current = now < 0 ? 0 : Math.min(rows.length - 1, Math.max(0, now + (m === 'down' ? 1 : -1)));
+      onSelect(rows[atRef.current].ids.chart);
+    }
+  };
+  const moveRef = useRef(move);
+  useEffect(() => {
+    moveRef.current = move;
+    atRef.current = at;
+  });
+  useEffect(() => takeMenuInput((m) => moveRef.current(m)), []);
+  // 選んだ行が見えるように、表の中だけを動かす。画面全体は動かさない
+  useEffect(() => {
+    const box = boxRef.current;
+    const row = box?.querySelector<HTMLElement>('tbody tr.active');
+    if (!box || !row) return;
+    const head = box.querySelector('thead')!.offsetHeight;
+    const low = row.offsetTop - head - row.offsetHeight * 2;
+    const high = row.offsetTop + row.offsetHeight * 3 - box.clientHeight;
+    const to = Math.max(0, Math.min(box.scrollHeight - box.clientHeight, Math.min(low, Math.max(high, box.scrollTop))));
+    return glide(box.scrollTop, to, (v) => (box.scrollTop = v), 1);
+  }, [at]);
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    move(e.key === 'ArrowUp' ? 'up' : 'down');
+  };
   const columns = (Object.keys(COLUMNS) as ColumnId[]).filter((c) => c !== 'kind' || domain === 'iidx');
   const labels = RULERS[domain].axisLabels;
   const cell = (c: CatalogChart, column: ColumnId) => {
@@ -180,7 +222,7 @@ function SongTable({ charts, sort, onSort, selected, onSelect, domain }: SongTab
     }
   };
   return (
-    <div className="song-table">
+    <div ref={boxRef} className="song-table" onKeyDown={onKeyDown}>
       <table className="lane-table">
         <thead>
           <tr>
@@ -194,7 +236,7 @@ function SongTable({ charts, sort, onSort, selected, onSelect, domain }: SongTab
           </tr>
         </thead>
         <tbody>
-          {sorted.slice(0, MAX_ROWS).map((c) => (
+          {rows.map((c) => (
             <tr key={c.ids.chart} className={c.ids.chart === selected ? 'active' : ''} aria-selected={c.ids.chart === selected} onClick={() => onSelect(c.ids.chart)}>
               {columns.map((column) => <td key={column}>{cell(c, column)}</td>)}
             </tr>
@@ -203,7 +245,7 @@ function SongTable({ charts, sort, onSort, selected, onSelect, domain }: SongTab
       </table>
       {sorted.length === 0 && <p className="panel-sub">当てはまる譜面はありません。</p>}
       {sorted.length > MAX_ROWS && <p className="panel-sub">ほか {sorted.length - MAX_ROWS} 譜面。絞り込むと表示されます。</p>}
-      <p className="panel-sub">密度は1秒あたりのノーツ数の目安。練習推奨度は、◎ すぐ狙えて苦手にも効く、○ どちらか、△ 手の届く範囲、－ 易しすぎるか難しすぎる</p>
+      <p className="panel-sub">密度は1秒あたりのノーツ数の目安。練習推奨度は、◎ すぐ狙えて苦手にも効く、○ どちらか、△ 手の届く範囲、－ 易しすぎるか難しすぎる。専用コントローラーは、皿で選ぶ、白鍵で始める</p>
     </div>
   );
 }
@@ -228,8 +270,10 @@ function Wheel({ charts, now, folderId, onFolder, selected, onSelect, onStart }:
   const count = folder ? folder.charts.length : folders.length;
   const at = folder ? songAt : Math.min(folderAt, Math.max(0, count - 1));
 
+  const atRef = useRef(at);
   const goTo = (i: number) => {
     const next = ((i % count) + count) % count;
+    atRef.current = next;
     if (folder) onSelect(folder.charts[next].ids.chart);
     else setFolderAt(next);
   };
@@ -249,11 +293,12 @@ function Wheel({ charts, now, folderId, onFolder, selected, onSelect, onStart }:
     if (count === 0) return;
     if (m === 'open') open(at);
     else if (m === 'back') back();
-    else goTo(at + (m === 'down' ? 1 : -1));
+    else goTo(atRef.current + (m === 'down' ? 1 : -1));
   };
   const moveRef = useRef(move);
   useEffect(() => {
     moveRef.current = move;
+    atRef.current = at;
   });
   useEffect(() => takeMenuInput((m) => moveRef.current(m)), []);
   useEffect(() => boxRef.current?.focus({ preventScroll: true }), []);
@@ -267,9 +312,13 @@ function Wheel({ charts, now, folderId, onFolder, selected, onSelect, onStart }:
     e.preventDefault();
     keys[e.key]();
   };
-  // 数が少ないときは、同じ曲を2度見せない
-  const reach = Math.min(AROUND, Math.floor((count - 1) / 2));
-  const seen = count <= AROUND * 2 + 1 ? Array.from({ length: count }, (_, i) => i) : Array.from({ length: reach * 2 + 1 }, (_, i) => (((at - reach + i) % count) + count) % count);
+  const position = useWheelPosition(at, count, folder?.id ?? '', AROUND);
+  // 真ん中から AROUND 本ずつ。数が少ないときは、同じ曲を2度見せない
+  const reach = Math.min(AROUND, Math.floor(count / 2));
+  const seen = Array.from({ length: count }, (_, i) => ({ i, off: nearest(((position % count) + count) % count, i, count) })).filter((x) => Math.abs(x.off) < reach + 1);
+  const place = (off: number, color?: string) => ({
+    transform: `translateY(${((off + reach) * BAR).toFixed(2)}px)`, left: Math.min(1, Math.abs(off)) * INDENT, height: BAR - 3, ...(color ? { borderLeftColor: color } : {}),
+  });
   return (
     <div className="song-wheel-box">
       <div className="inline-row">
@@ -277,20 +326,20 @@ function Wheel({ charts, now, folderId, onFolder, selected, onSelect, onStart }:
         {folder && <strong>{folder.label}</strong>}
         <span className="panel-sub">{count === 0 ? 0 : at + 1} / {count}</span>
       </div>
-      <div ref={boxRef} className="song-wheel" role="listbox" tabIndex={0} aria-label={folder ? `${folder.label} の曲` : 'フォルダ'} aria-activedescendant={count > 0 ? `wheel-${at}` : undefined} onKeyDown={onKeyDown}>
-        {seen.map((i) => {
+      <div ref={boxRef} className="song-wheel" style={{ height: (reach * 2 + 1) * BAR - 3 }} role="listbox" tabIndex={0} aria-label={folder ? `${folder.label} の曲` : 'フォルダ'} aria-activedescendant={count > 0 ? `wheel-${at}` : undefined} onKeyDown={onKeyDown}>
+        {seen.map(({ i, off }) => {
           const current = i === at;
           if (!folder) {
             const f = folders[i];
             return (
-              <div key={f.id} id={`wheel-${i}`} role="option" aria-selected={current} className={`wheel-item folder ${f.smart ? 'smart' : ''} ${current ? 'current' : ''}`} onClick={() => open(i)}>
+              <div key={f.id} id={`wheel-${i}`} role="option" aria-selected={current} className={`wheel-item folder ${f.smart ? 'smart' : ''} ${current ? 'current' : ''}`} style={place(off)} onClick={() => open(i)}>
                 <span className="wheel-title">{f.label}</span><span className="panel-sub">{f.charts.length}</span>
               </div>
             );
           }
           const c = folder.charts[i];
           return (
-            <div key={c.ids.chart} id={`wheel-${i}`} role="option" aria-selected={current} className={`wheel-item ${c.kind ?? ''} ${current ? 'current' : ''}`} style={{ borderLeftColor: LAMP_COLORS[c.lamp] }} onClick={() => goTo(i)}>
+            <div key={c.ids.chart} id={`wheel-${i}`} role="option" aria-selected={current} className={`wheel-item ${c.kind ?? ''} ${current ? 'current' : ''}`} style={place(off, LAMP_COLORS[c.lamp])} onClick={() => goTo(i)}>
               <span className="bms-level">{c.level}</span>
               <span className="wheel-title">{c.title}</span>
               <KindBadge chart={c} />

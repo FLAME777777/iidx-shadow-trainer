@@ -3022,8 +3022,10 @@
 }
 
 .song-table {
+  position: relative;
   max-height: 70vh;
   overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .song-table table {
@@ -3152,18 +3154,20 @@
 }
 
 .song-wheel {
-  display: grid;
-  gap: 3px;
+  position: relative;
+  overflow: hidden;
   margin: 10px 0;
   outline: none;
 }
 
 .wheel-item {
+  position: absolute;
+  top: 0;
+  right: 0;
   display: flex;
   gap: 10px;
   align-items: center;
-  margin-left: 28px;
-  padding: 8px 12px;
+  padding: 0 12px;
   border-left: 6px solid #334155;
   border-radius: 4px;
   background: #151c2b;
@@ -3183,13 +3187,13 @@
 }
 
 .wheel-item.current {
-  margin-left: 0;
   background: #1f3350;
   font-weight: 700;
 }
 
 .song-wheel:focus-visible .wheel-item.current {
   outline: 2px solid #38bdf8;
+  outline-offset: -2px;
 }
 
 .wheel-title {
