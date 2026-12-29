@@ -112,6 +112,7 @@ export const COLOR_PALETTES: Record<Exclude<ColorPalettePreset, 'custom'>, NoteC
 export const DEFAULT_PLAY_SETTINGS: PlaySettings = {
   side: '1P',
   laneWidth: 360,
+  laneAuto: true,
   keyBeamLength: 25,
   startDelaySec: 1.5,
   greenNumber: 280,
@@ -493,7 +494,8 @@ export function loadPlaySettings(): PlaySettings {
 
     return {
       side: obj.side === '2P' ? '2P' : '1P',
-      laneWidth: Math.round(clampNum(obj.laneWidth, 220, 640, d.laneWidth)),
+      laneWidth: Math.round(clampNum(obj.laneWidth, 220, 720, d.laneWidth)),
+      laneAuto: obj.laneAuto !== false,
       keyBeamLength: Math.round(clampNum(obj.keyBeamLength, 0, 100, d.keyBeamLength)),
       startDelaySec: Number(clampNum(obj.startDelaySec, 0, 4, d.startDelaySec).toFixed(1)),
       greenNumber: Math.round(clampNum(obj.greenNumber, 100, 800, d.greenNumber)),
