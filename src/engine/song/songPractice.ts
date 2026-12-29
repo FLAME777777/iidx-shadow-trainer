@@ -89,13 +89,42 @@ function climbCheck(climb: number, { data }: Drill, { fromBeat, toBeat }: DrillP
   return { label: '階段の流れ', target: climb, actual, ok: Math.abs(actual - climb) <= Math.max(0.15, climb * 0.4) };
 }
 
+/** 皿の小節ごとのリズムが、決めた周期で繰り返しているか。1周期前の小節と、皿の位置がすべて同じ小節の割合 */
+export function cycleShare(data: BmsChartData, fromBeat: number, bars: number, cycle: number): number {
+  const rhythm = Array.from({ length: bars }, (_, bar) => within(data.notes, fromBeat + bar * 4, fromBeat + (bar + 1) * 4).filter((n) => n.l === 0).map((n) => Math.round((n.t - fromBeat - bar * 4) * 4)).join());
+  return rhythm.slice(cycle).filter((r, i) => r !== '' && r === rhythm[i]).length / Math.max(1, bars - cycle);
+}
+
+/** いちばん薄い小節の密度の、平均に対する比 */
+export function steadiness(data: BmsChartData, fromBeat: number, toBeat: number): number {
+  const counts = Array.from({ length: Math.round((toBeat - fromBeat) / 4) }, (_, i) => within(data.notes, fromBeat + i * 4, fromBeat + (i + 1) * 4).length);
+  return Math.min(...counts) / Math.max(1, counts.reduce((s, v) => s + v, 0) / counts.length);
+}
+
+/** 移っていくトリルが、いくつの鍵の組を通るか。2つの鍵が交互に来て、組がそろって1つずつ同じ向きへ動くときだけ数える */
+export function trillMoves(data: BmsChartData, fromBeat: number, toBeat: number, { hits, moves, step }: NonNullable<Figures['movingTrill']>): number {
+  const all = within(data.notes, fromBeat, toBeat).filter((n) => n.l !== 0);
+  let best = 0;
+  for (let from = fromBeat; from + hits * moves * step <= toBeat + 0.01; from++) {
+    const own = within(all, from, from + hits * moves * step).sort((a, b) => a.t - b.t).map((n) => n.l);
+    if (own.length !== hits * moves) continue;
+    const pairs = Array.from({ length: own.length / 2 }, (_, i) => [own[i * 2], own[i * 2 + 1]]);
+    const jumps = pairs.slice(1).map((p, i) => p[0] - pairs[i][0]).filter((d) => d !== 0);
+    const steady = pairs.every(([a, b]) => a !== b && a - b === pairs[0][0] - pairs[0][1]) && jumps.every((d) => d === jumps[0] && Math.abs(d) === 1);
+    if (steady) best = Math.max(best, jumps.length + 1);
+  }
+  return best;
+}
+
 /** メモにない要素が、主役のように混ざっていないか */
-const STRANGER = { jack: 0.1, trill: 0.35 };
+const STRANGER = { jack: 0.1, trill: 0.45 };
 function strangers({ units, figures }: Profile, { data }: Drill, { fromBeat, toBeat }: DrillPart): FeatureCheck[] {
   const mix = mixOf(data, fromBeat, toBeat);
   const jack = (units.jack ?? 0) + (units.microJack ?? 0);
   // 繰り返しのリズムは、合いの手と交互に並びやすい
   const trill = Math.max(units.trill ?? 0, figures?.ostinato ? 0.15 : 0);
+  // 32分のトリルでは、同じ鍵が16分ごとに来る
+  if (figures?.movingTrill) return [];
   return [
     { label: '16分の縦連の多すぎ', target: jack, actual: mix.jack, ok: mix.jack <= jack + STRANGER.jack },
     { label: 'トリル状の打鍵の多すぎ', target: trill, actual: mix.trill, ok: mix.trill <= trill + STRANGER.trill },
@@ -132,13 +161,27 @@ function inspect(blueprint: Blueprint, targets: readonly Profile[], drill: Drill
   const reports = drill.parts.map((part): PartReport => {
     const target = targets[part.hard];
     // 譜面全体の「軸」の判定は厚い同時押しの中の軸を数えないので、曲メモから作ったものは別の数え方で見る
-    const features = compareFeatures(target, profileOf(drill.data, part.fromBeat, part.toBeat)).filter((f) => !target.figures?.anchor || f.label !== '軸');
+    const features = compareFeatures(target, profileOf(drill.data, part.fromBeat, part.toBeat)).filter((f) => !(target.figures?.anchor && f.label === '軸') && !(target.figures?.movingTrill && f.label === '縦連'));
     if (target.figures?.ostinato) features.push(repeatCheck(target.figures.ostinato, drill, part));
     if (target.figures?.anchor) {
       const actual = anchorShare(drill.data, part.fromBeat, part.toBeat);
       features.push({ label: '軸の続く長さ', target: target.figures.anchor, actual, ok: actual >= target.figures.anchor - 0.02 });
     }
     if (target.figures?.climb) features.push(climbCheck(target.figures.climb, drill, part));
+    const { scratchCycle, movingTrill, steady } = target.figures ?? {};
+    const bars = (part.toBeat - part.fromBeat) / 4;
+    if (scratchCycle) {
+      const actual = cycleShare(drill.data, part.fromBeat, Math.round(bars * scratchCycle.share), scratchCycle.bars.length);
+      features.push({ label: '皿のリズムの周期', target: 1, actual, ok: actual >= 0.9 });
+    }
+    if (movingTrill) {
+      const actual = trillMoves(drill.data, part.fromBeat, part.toBeat, movingTrill);
+      features.push({ label: 'トリルが移る回数', target: movingTrill.moves, actual, ok: actual === movingTrill.moves });
+    }
+    if (steady) {
+      const actual = steadiness(drill.data, part.fromBeat, part.toBeat);
+      features.push({ label: 'いちばん薄い小節', target: steady, actual, ok: actual >= steady });
+    }
     if (blueprint.provenance.obtained === 'commentary') features.push(...strangers(target, drill, part));
     const section = original?.analysis.sections[part.hard];
     const similarity = original && section && whole ? compareRegions({ data: drill.data, ...part }, { data: original.data, fromBeat: section.fromBeat, toBeat: section.toBeat }, whole) : null;
