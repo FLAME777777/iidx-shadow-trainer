@@ -33,6 +33,11 @@ const quit = async (run, app) => {
 };
 
 await one(async (run, app) => {
+  // 緑数字は、ふつう E1 を押している間しか出ない
+  await run(`const s=await invoke('settings_load');const k=Object.keys(s).find(k=>k.endsWith('play-settings-v1'));await invoke('settings_save',{changes:{[k]:JSON.stringify({...JSON.parse(s[k]),numbersAlways:true})}});setTimeout(()=>location.reload(),20)`);
+  await sleep(900);
+  await app.ready();
+  await run(`click('トレーニング画面へ');await sleep(400);await shut()`);
   const a = await run(`const first=green();await bpm(300);const begin=green();await start();await faster(2);const during=green();await until(()=>document.querySelector('.result-page'));await sleep(1200);key('Escape');await until(()=>!document.querySelector('.result-page'));await bpm(150);return {first,begin,during,next:green()}`);
   check('初回は 280', a.first === 280 && a.begin === 280, a);
   check('曲A（BPM 300）の終わり → 曲B（BPM 150）の始まり', a.during !== a.begin && a.next === a.during, a);

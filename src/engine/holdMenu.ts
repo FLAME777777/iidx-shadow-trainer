@@ -19,6 +19,11 @@ export class HoldMenu {
     return this.pinned || this.downAt !== null;
   }
 
+  /** E1 か Tab を押している間 */
+  get held(): boolean {
+    return this.downAt !== null;
+  }
+
   press(nowMs: number): void {
     this.downAt = nowMs;
     this.used = false;

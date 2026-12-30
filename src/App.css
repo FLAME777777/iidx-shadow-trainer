@@ -262,6 +262,97 @@
   height: 100%;
 }
 
+/* E1 を押している間の、ハイスピードの目盛り。1em は、1080p の画面での 10px */
+.hs-list {
+  position: fixed;
+  z-index: 15;
+  width: 14.6em;
+  color: #fff;
+  pointer-events: none;
+  font-weight: 700;
+}
+.hs-list-numbers {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-around;
+  padding: 0.3em 0;
+  background: rgba(9, 11, 16, 0.85);
+}
+.hs-list-numbers > span {
+  font-size: 2em;
+}
+.hs-list-numbers .green {
+  color: #4ade80;
+  text-align: right;
+}
+.hs-list-numbers small {
+  display: block;
+  font-size: 0.6em;
+}
+.hs-list-scale {
+  display: flex;
+  height: 37.7em;
+  border-top: 2em solid #ff8a00;
+  background: #050508;
+}
+.hs-list.on-right .hs-list-scale {
+  flex-direction: row-reverse;
+}
+.hs-list-bar {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6em 0;
+}
+.hs-list-bar b {
+  font-size: 1.9em;
+  line-height: 1;
+}
+.hs-list-bar > div {
+  position: relative;
+  width: 2.5em;
+  height: 26.6em;
+  background: repeating-linear-gradient(#4b4b50 0 5.1em, #050508 5.1em 5.375em);
+}
+.hs-list-bar i {
+  position: absolute;
+  left: -1.9em;
+  right: -1.9em;
+  height: 0.5em;
+  margin-bottom: -0.25em;
+  background: #ff8a00;
+}
+.hs-list-scale > span {
+  width: 1.76em;
+  font-size: 1.7em;
+  display: grid;
+  place-items: center;
+  writing-mode: vertical-rl;
+  background: #6b7280;
+}
+.hs-list-now {
+  background: #ff8a00;
+  text-align: center;
+}
+.hs-list-now small {
+  display: block;
+  padding: 0.4em 0;
+  font-size: 1.3em;
+  color: #ff8a00;
+  background: #4a2600;
+}
+.hs-list-now b {
+  display: block;
+  font-size: 2.4em;
+  line-height: 1.4;
+}
+
 /* レーン幅ドラッグ調整ハンドル */
 .resize-handle {
   position: fixed;

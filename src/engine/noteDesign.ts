@@ -1,4 +1,4 @@
-import type { NoteDesign, NoteThickness } from './types';
+import type { NoteDesign } from './types';
 
 /** ノーツの塗り方。色は設定の色を受け取り、ここでは明るさと形だけを変える */
 
@@ -10,15 +10,11 @@ export const NOTE_DESIGNS: { id: NoteDesign; label: string }[] = [
   { id: 'light', label: 'ライト' },
 ];
 
-export const NOTE_THICKNESS: { id: NoteThickness; label: string; scale: number }[] = [
-  { id: 'extra-thin', label: '極細', scale: 0.45 },
-  { id: 'thin', label: '細', scale: 0.7 },
-  { id: 'normal', label: '普通', scale: 1 },
-  { id: 'thick', label: '太', scale: 1.4 },
-];
+/** ノーツの厚さ。1080p の画面での px。既定は本家の実測（docs/references.md） */
+export const NOTE_HEIGHT = { min: 3, max: 40, default: 11 } as const;
 
-export const thicknessScale = (id: NoteThickness): number =>
-  NOTE_THICKNESS.find((t) => t.id === id)?.scale ?? 1;
+/** 前の版は4段階で選んでいた。既定の「普通」だけは本家の値に替え、選んであった太さは見た目を保つ */
+export const oldNoteHeight = (id = ''): number | undefined => ({ 'extra-thin': 6, thin: 10, thick: 20 } as Record<string, number>)[id];
 
 /** amount が正なら白へ、負なら黒へ寄せる（-1〜1） */
 export function shade(hex: string, amount: number): string {

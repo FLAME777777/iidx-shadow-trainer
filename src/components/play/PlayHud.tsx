@@ -15,7 +15,7 @@ interface PlayHudProps {
   settings: PlaySettings;
   activePlacementInfo: PlacementChoice | undefined;
   greenStore: LiveStore<number>;
-  speedGreens: { min: number; max: number; } | null;
+  speedGreens: { slow: number; fast: number; } | null;
   effectiveWhite: number;
   liveHiSpeed: number;
   judgeStore: LiveStore<JudgeLiveSnapshot>;
@@ -60,20 +60,26 @@ export function PlayHud({
           {settings.placement !== 'regular' ? `[${activePlacementInfo?.label}]` : ''}
         </div>
       </div>
+      {settings.numbersAlways && (
       <div className="hud-box">
         <div className="hud-label">
           GREEN {settings.fhs ? `(固定:${settings.greenNumber})` : '(調整中)'}
         </div>
         <div className="hud-value green"><Live store={greenStore}>{(green) => green}</Live></div>
-        {speedGreens && <div className="green-range" title="今のハイスピードのまま、いちばん遅い所と、いちばん速い所での緑数字">{speedGreens.min}-{speedGreens.max}</div>}
+        {speedGreens && <div className="green-range" title="今のハイスピードのまま、いちばん遅い所と、いちばん速い所での緑数字">{speedGreens.slow}-{speedGreens.fast}</div>}
       </div>
+      )}
       <div className="hud-box">
-        <div className="hud-label">WHITE / HS</div>
+        <div className="hud-label">{settings.numbersAlways ? 'WHITE / HS' : 'HI-SPEED'}</div>
         <div className="hud-value white" style={{ fontSize: 19 }}>
-          {effectiveWhite}{' '}
-          <span style={{ color: '#fbbf24', fontSize: 14 }}>
-            ({liveHiSpeed.toFixed(2)})
-          </span>
+          {settings.numbersAlways ? (
+            <>
+              {effectiveWhite}{' '}
+              <span style={{ color: '#fbbf24', fontSize: 14 }}>({liveHiSpeed.toFixed(2)})</span>
+            </>
+          ) : (
+            <span style={{ color: '#fbbf24' }}>{liveHiSpeed.toFixed(2)}</span>
+          )}
         </div>
       </div>
 

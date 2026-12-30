@@ -10,6 +10,7 @@ import { appendInfiniteMeasures, beatToTimeMs } from '../engine/generator';
 import type { PlacementProcessor } from '../engine/generator';
 import { STEP_UP_MAX } from '../engine/limits';
 import { renderPlayfield } from '../engine/renderer';
+import { startGuide } from '../engine/startGuide';
 import type { StartPause } from '../engine/startPause';
 import type { ChartData, CoverMediaAsset, JudgeKind, JudgeLiveSnapshot, JudgeSkinAsset, TimingDiagnosticsSnapshot } from '../engine/types';
 import { input } from '../platform/input';
@@ -49,6 +50,8 @@ interface PlayLoopInput {
   setCurrentMeasure: (next: number | ((prev: number) => number)) => void;
   setLiveBpm: (next: number | ((prev: number) => number)) => void;
   setLiveGreen: (next: number | ((prev: number) => number)) => void;
+  enterHeldRef: RefObject<boolean>;
+  setStartHeld: (held: boolean) => void;
 }
 
 /** 画面の更新ごとに、コントローラーを読み、譜面を描き、見逃しを判定する */
@@ -82,6 +85,8 @@ export function usePlayLoop({
   setCurrentMeasure,
   setLiveBpm,
   setLiveGreen,
+  enterHeldRef,
+  setStartHeld,
 }: PlayLoopInput) {
   const { viewRef, showCalibrationModalRef, showControllerModalRef, settingsRef, actionsRef, menu, session, toJudgeMs, getAudibleChartMs } = pad;
   useEffect(() => {
@@ -193,6 +198,10 @@ export function usePlayLoop({
             } else nowPlayMs = actionsRef.current.startPoint().startMs - settingsRef.current.startDelaySec * 1000 * liveRateRef.current;
           }
           const countdownMs = engine.getCountdownMs();
+          // E4 は、プレイ中だけ E1 と同じ
+          const startHeld = menu.held || enterHeldRef.current || controller?.isHeld('e1') === true || (engine.isPlaying() && controller?.isHeld('e4') === true);
+          setStartHeld(startHeld);
+          const guide = pause.active ? startGuide(currentChart, actionsRef.current.startPoint().startMs, perfNow) : null;
           if (settingsRef.current.judgeEnabled && engine.isPlaying() && countdownMs <= 0) {
             session.frame(toJudgeMs(nowPlayMs), perfNow);
           }
@@ -222,7 +231,8 @@ export function usePlayLoop({
             judgeSkinsRef.current,
             perfNow,
             judgeSnapshot?.fullComboAtPerfMs ?? null,
-            currentFit(settingsRef.current).lane
+            currentFit(settingsRef.current).lane,
+            { numbers: startHeld || settingsRef.current.numbersAlways, guide }
           );
           if (engine.isPlaying() && countdownMs <= 0) {
             frameLog.frame(perfNow, nowPlayMs, liveRateRef.current, performance.now() - perfNow);
@@ -292,5 +302,5 @@ export function usePlayLoop({
 
     rafId = window.requestAnimationFrame(frame);
     return () => window.cancelAnimationFrame(rafId);
-  }, [menu]);
+  }, [menu, enterHeldRef, setStartHeld]);
 }

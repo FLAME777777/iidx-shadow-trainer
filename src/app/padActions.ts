@@ -20,6 +20,8 @@ export interface PadContext {
   controlSectionRef: RefObject<HTMLElement | null>;
   menu: HoldMenu;
   matchRef: RefObject<LiveMatch | null>;
+  /** 始まる前の空白にいる間だけ、入っている */
+  cancelStartRef: RefObject<(() => void) | null>;
   session: PlaySession;
   setConnectedGamepad: (name: string | null) => void;
   toJudgeMs: (audibleChartMs: number) => number;
@@ -37,6 +39,7 @@ export function padActions(c: PadContext, engine: HandclapEngine, controller: Co
 
   return {
     isPlaying: () => onPlay() && engine.isPlaying(),
+    isStarting: () => onPlay() && c.cancelStartRef.current !== null,
     menu: () =>
       !onPlay() || c.showControllerModalRef.current || engine.isPlaying()
         ? null
