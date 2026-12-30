@@ -1,4 +1,4 @@
-import { NOTE_DESIGNS, NOTE_THICKNESS } from './noteDesign';
+import { NOTE_DESIGNS, NOTE_HEIGHT, oldNoteHeight } from './noteDesign';
 import { isJudgeTiming } from './judge';
 import { ACCEPTED_SHARE_PREFIXES, SHARE_PREFIX, storageKey } from './identity';
 import { sanitizeArrange } from './arrange';
@@ -168,7 +168,8 @@ export const DEFAULT_PLAY_SETTINGS: PlaySettings = {
   hcnLikeCn: false,
   noteDesign: 'default',
   cnDesign: 'default',
-  noteThickness: 'normal',
+  noteHeightPx: NOTE_HEIGHT.default,
+  numbersAlways: false,
   frameEnabled: true,
   fullComboEffect: true,
   scoreGraphEnabled: true,
@@ -585,7 +586,8 @@ export function loadPlaySettings(): PlaySettings {
       hcnLikeCn: obj.hcnLikeCn === true,
       noteDesign: oneOf(NOTE_DESIGNS, obj.noteDesign, d.noteDesign),
       cnDesign: oneOf(NOTE_DESIGNS, obj.cnDesign, d.cnDesign),
-      noteThickness: oneOf(NOTE_THICKNESS, obj.noteThickness, d.noteThickness),
+      noteHeightPx: Math.round(clampNum(obj.noteHeightPx ?? oldNoteHeight((obj as { noteThickness?: string }).noteThickness), NOTE_HEIGHT.min, NOTE_HEIGHT.max, d.noteHeightPx)),
+      numbersAlways: obj.numbersAlways === true,
       frameEnabled: obj.frameEnabled !== false,
       fullComboEffect: obj.fullComboEffect !== false,
       scoreGraphEnabled: obj.scoreGraphEnabled !== false,

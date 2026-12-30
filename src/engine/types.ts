@@ -82,7 +82,6 @@ export type GaugeType = 'normal' | 'hard' | 'ex-hard';
 /** 判定幅の設定。normal は IIDX、easy は LR2 の EASY、hard は LR2 の HARD に合わせる */
 export type JudgeTiming = 'easy' | 'normal' | 'hard';
 export type NoteDesign = 'default' | 'simple' | 'pastel' | 'photon' | 'light';
-export type NoteThickness = 'extra-thin' | 'thin' | 'normal' | 'thick';
 export type JudgeStyle = 'arcade-flash' | 'fixed-color' | 'monochrome' | 'custom-image';
 /** 叩いた所の光（ボム）の強さ */
 export type BombLevel = 'off' | 'weak' | 'strong';
@@ -407,7 +406,10 @@ export interface PlaySettings {
   noteDesign: NoteDesign;
   /** CN・BSS・MSS・HCN の始点と終点 */
   cnDesign: NoteDesign;
-  noteThickness: NoteThickness;
+  /** 1080p の画面での、ノーツの厚さ（px）。ほかの大きさでは、画面の高さに比例させる */
+  noteHeightPx: number;
+  /** 白数字と緑数字を、いつも出しておく。false なら E1（START）を押している間だけ */
+  numbersAlways: boolean;
   /** レーンの枠と、下の台座を描く */
   frameEnabled: boolean;
   fullComboEffect: boolean;

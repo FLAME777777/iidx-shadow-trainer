@@ -98,13 +98,14 @@ export function createWarmUpSteps(
         laneHits: lanes.map(() => ({ judge: feedback.judge, atPerfMs: 0 })),
       };
       const design = NOTE_DESIGNS[scene % NOTE_DESIGNS.length].id;
-      const look = { ...settings, judgeEnabled: true, noteDesign: design, cnDesign: design, frameEnabled: true, fullComboEffect: true };
+      const look = { ...settings, judgeEnabled: true, noteDesign: design, cnDesign: design, frameEnabled: true, fullComboEffect: true, suddenEnabled: true, suddenPlus: Math.max(100, settings.suddenPlus) };
       renderPlayfield(
         ctx, width, height, chart, look, 3, NOW_MS, 1, scene === 1 ? 900 : 0,
         lanes, null, null, snapshot, judgeSkins, age,
         // 演出のないコマも、描いておく
         scene % 2 ? null : age - (scene / 16) * FULL_COMBO_MS,
-        geometry
+        geometry,
+        { numbers: true, guide: scene % 2 ? { lanes: [0, 1, 2], alpha: 0.5 } : null }
       );
     }
     // 写しを取ると、ためた描画が GPU で実行される

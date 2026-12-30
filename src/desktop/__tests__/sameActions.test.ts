@@ -16,7 +16,7 @@ const turns = (n: number): Op[] => Array.from({ length: 5 }, () => ({ turn: n })
 
 /** 何を押しながら × 何をするか */
 const HELD = { なし: [], E1: [e1], E2: [e2], E4: [e4], 'E1とE2': [e1, e2] };
-const OPS = { 'E1を2回': [...tap(e1), ...tap(e1)], E2: tap(e2), E3: tap(10), E4: tap(e4), 白鍵: tap(keys[0]), 黒鍵: tap(keys[1]), 皿を右へ: turns(0.05), 皿を左へ: turns(-0.05) };
+const OPS = { 'E1を2回': [...tap(e1), ...tap(e1)], E2: tap(e2), E3: tap(10), 'E2とE3': [...tap(e2).slice(0, 1), ...tap(10), ...tap(e2).slice(1)], E4: tap(e4), 白鍵: tap(keys[0]), 黒鍵: tap(keys[1]), 皿を右へ: turns(0.05), 皿を左へ: turns(-0.05) };
 /** 設定を開けるのは待機中だけ。空白時間とカウントダウンは再生中に数える */
 const STATES = { 待機: { playing: false, menu: true }, 再生中: { playing: true, menu: false }, リザルト: { playing: false, menu: false } };
 

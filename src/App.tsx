@@ -40,7 +40,7 @@ import { measureScratchKeys, scratchKeyGroup } from './engine/scratchKeys';
 import { JUDGE_OFFSET_MAX, JUDGE_OFFSET_MIN } from './engine/limits';
 import { PlaySession } from './engine/playSession';
 import { randomSeed } from './engine/prng';
-import { computeEffectiveWhite, computeGreenFromHiSpeed, greenRange, startHiSpeed } from './engine/renderer';
+import { computeEffectiveWhite, computeGreenFromHiSpeed, greenRange, numbersOnCover, startHiSpeed } from './engine/renderer';
 import type { RunBundle, RunOutcome, RunRecord } from './engine/runTypes';
 import { buildPlayResult } from './playResult';
 import { loadPlaySettings } from './engine/share';
@@ -62,6 +62,7 @@ import type { ControlTab } from './components/settings/choices';
 import { JudgePanel } from './components/settings/JudgePanel';
 import { LanePanel } from './components/settings/LanePanel';
 import { NoteLookPanel } from './components/settings/NoteLookPanel';
+import { HiSpeedList } from './components/play/HiSpeedList';
 import { SpeedPanel } from './components/settings/SpeedPanel';
 import { BalancePanel } from './components/settings/BalancePanel';
 import { SoundPanel } from './components/settings/SoundPanel';
@@ -94,6 +95,9 @@ import { useBestRun } from './app/useBestRun';
 import { usePlayback } from './app/usePlayback';
 import { useOwnSetup } from './app/useOwnSetup';
 
+/** 1080p の画面での、ハイスピードの目盛りの幅と、判定ラインから上端までの高さ */
+const HS_LIST_W = 146;
+const HS_LIST_UP = 423;
 const TAB_NAMES: Record<ControlTab, string> = { basic: '基本', generator: '譜面・16段階Lv', display: '判定・表示・詳細', sound: 'サウンド・校正', share: '保存・共有コード' };
 const GAUGE_ORDER: { id: GaugeType; label: string }[] = [{ id: 'normal', label: 'NORMAL' }, { id: 'hard', label: 'HARD' }, { id: 'ex-hard', label: 'EX-HARD' }];
 
@@ -107,6 +111,9 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [menu] = useState(() => new HoldMenu(setMenuOpen));
   const menuRef = useRef<HTMLElement | null>(null);
+  /** E1（START）を押している間 */
+  const startHeldStore = useLiveStore(() => false);
+  const enterHeldRef = useRef(false);
   /** 選曲から始めた BMS。null なら、下の設定から生成した譜面を流す */
   const [bmsChart, setBmsChart] = useState<ChartData | null>(null);
   const { genConfig, changeKeySettings, targetTags, selectedPresetId, setGenConfig, setTargetTags, setSelectedPresetId, pendingChangesRef, rerollChart, isGenerating, wantSlope, changeRensaraStyles, toggleTargetTag, changeSlope, handleSelectCnRange, handleSelectLevel, handleSelectPreset, toggleMixMode } = useGeneratorSettings({ setBmsChart, bmsChart });
@@ -206,7 +213,7 @@ export default function App() {
 
   const { isResizing, fit, handleResizeStart, resetLane } = useLaneResize({ settings, setSettings, locked: isPlaying });
   /** 1P は左から、2P は右から測る */
-  const [laneSide, freeSide] = settings.side === '2P' ? ['right', 'left'] : ['left', 'right'];
+  const [laneSide, freeSide] = settings.side === '2P' ? (['right', 'left'] as const) : (['left', 'right'] as const);
   useWarmUp({ settings, settingsRef, judgeSkins, audioRef });
 
   const bmsSoundStatus = useLiveStore(() => '');
@@ -504,10 +511,10 @@ export default function App() {
   // 音の出力先が変わるときは、時計が途切れる
   useEffect(() => soundDevice()?.onInterrupt(() => actionsRef.current.pausePlayback()), []);
 
-  const pad: PadContext = { viewRef, overlayRef, showCalibrationModalRef, showControllerModalRef, settingsRef, actionsRef, menu, session, toJudgeMs, getAudibleChartMs, calibrationTapRef, menuRef, controlSectionRef, setConnectedGamepad, matchRef };
-  usePlayLoop({ pad, audioRef, controllerRef, frameMonitorRef, clockMapRef, diagnosticsStore, canvasRef, chartRef, loopRangeRef, liveRateRef, frameLog, setLiveJudge, setIsPlaying, startPauseRef, pendingChangesRef, bmsSoundPendingRef, liveHiSpeedRef, suddenMediaRef, liftMediaRef, judgeSkinsRef, liveBpmRef, playedGreenRef, processorRef, setInfiniteTick, lastStepUpBlockRef, setLiveRate, setCurrentMeasure, setLiveBpm, setLiveGreen });
+  const pad: PadContext = { viewRef, overlayRef, showCalibrationModalRef, showControllerModalRef, settingsRef, actionsRef, menu, session, toJudgeMs, getAudibleChartMs, calibrationTapRef, menuRef, controlSectionRef, setConnectedGamepad, matchRef, cancelStartRef };
+  usePlayLoop({ pad, audioRef, controllerRef, frameMonitorRef, clockMapRef, diagnosticsStore, canvasRef, chartRef, loopRangeRef, liveRateRef, frameLog, setLiveJudge, setIsPlaying, startPauseRef, pendingChangesRef, bmsSoundPendingRef, liveHiSpeedRef, suddenMediaRef, liftMediaRef, judgeSkinsRef, liveBpmRef, playedGreenRef, processorRef, setInfiniteTick, lastStepUpBlockRef, setLiveRate, setCurrentMeasure, setLiveBpm, setLiveGreen, enterHeldRef, setStartHeld: startHeldStore.set });
 
-  usePlayKeys({ audioRef, controllerRef, showCalibrationModalRef, showControllerModalRef, overlayRef, actionsRef, viewRef, session, toJudgeMs, getAudibleChartMs, settingsRef, matchRef, frameLog, titleRef, setMatchNotice, keyboardMappingRef, menu, setSettings });
+  usePlayKeys({ audioRef, controllerRef, showCalibrationModalRef, showControllerModalRef, overlayRef, actionsRef, viewRef, session, toJudgeMs, getAudibleChartMs, settingsRef, matchRef, frameLog, titleRef, setMatchNotice, keyboardMappingRef, menu, enterHeldRef, setSettings });
 
   const handleReset = () => {
     retireMatch();
@@ -666,6 +673,7 @@ export default function App() {
   const effectiveWhite = computeEffectiveWhite(settings);
   const currentLevelMeta = getLevelMeta(genConfig.level);
   const currentBand = configBandLabel(genConfig);
+  const hsScale = fit.canvas.height * fit.lane.px;
   const speedGreens = greenRange(chart, liveRate, liveHiSpeed, effectiveWhite);
   const isTheaterActive = settings.theaterMode || (settings.theaterAutoOnPlay && isPlaying);
   const activePlacementInfo = PLACEMENT_OPTIONS.find((p) => p.id === settings.placement);
@@ -737,7 +745,7 @@ export default function App() {
                 </Live>
               )}
               <button className="btn btn-primary" onClick={togglePlay}>
-                {isPreparing ? '準備中…' : isPausing ? '開始を取りやめる (E3 / Space)' : isPlaying ? '一時停止 (E3 / Space)' : '再生スタート (E3 / Space)'}
+                {isPreparing ? '準備中…' : isPausing ? '開始を取りやめる (E3 / Space)' : isPlaying ? '一時停止 (E2+E3 / Space)' : '再生スタート (E3 / Space)'}
               </button>
               <button className="btn btn-danger" onClick={handleReset}>
                 先頭へ戻す
@@ -818,6 +826,18 @@ export default function App() {
                 <div className="chart-busy" role="status">{isGenerating ? '譜面を生成中…' : '準備中…'}</div>
               )}
             </div>
+            <Live store={startHeldStore}>
+              {(held) => held && (
+                <HiSpeedList
+                  hiSpeed={liveHiSpeed}
+                  numbers={settings.numbersAlways || numbersOnCover(settings, fit.canvas.height * fit.lane.bottom) ? null : { white: effectiveWhite, greenStore, range: speedGreens }}
+                  side={laneSide}
+                  offset={fit.canvas.left + fit.canvas.width - (fit.tall ? HS_LIST_W * hsScale : 0)}
+                  top={fit.canvas.top + (fit.canvas.height * fit.lane.bottom) - HS_LIST_UP * hsScale}
+                  scale={hsScale}
+                />
+              )}
+            </Live>
             {settings.judgeEnabled && !fit.tall && (
               <div className="gauge-below" style={{ [laneSide]: fit.canvas.left + fit.canvas.width * fit.lane.outer, top: fit.canvas.height, width: fit.canvas.width * (1 - fit.lane.outer - fit.lane.inner) }}>
                 <GaugeBox judgeStore={judgeStore} gaugeType={settings.gaugeType} />

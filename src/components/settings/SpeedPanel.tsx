@@ -59,6 +59,10 @@ export function SpeedPanel({
           />
           再生中だけ自動で集中モード
         </label>
+        <label className="toggle-chip" style={{ marginLeft: 8 }} title="切ると、E1（START）を押している間だけ出ます">
+          <input type="checkbox" checked={settings.numbersAlways} onChange={(e) => setSettings((s) => ({ ...s, numbersAlways: e.target.checked }))} />
+          白数字・緑数字をいつも出す
+        </label>
       </div>
 
       <div className="controls-grid">

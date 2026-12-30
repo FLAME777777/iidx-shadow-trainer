@@ -48,7 +48,7 @@ export function playFit(width: number, height: number, shape: LaneShape, tall: b
     const canvas = { left: round(margin - outer), top, width: round(laneW + outer + inner), height: round(laneH * (1 + BASE)) };
     return {
       tall, side: 0, canvas, rest: 0,
-      lane: { outer: outer / canvas.width, inner: inner / canvas.width, bottom: laneH / canvas.height, keys: shape.keys },
+      lane: { outer: outer / canvas.width, inner: inner / canvas.width, bottom: laneH / canvas.height, px: laneH / (1080 * shape.bottom) / canvas.height, keys: shape.keys },
       show: { info: false, graph: false, counts: height >= 900 },
     };
   }
@@ -67,7 +67,7 @@ export function playFit(width: number, height: number, shape: LaneShape, tall: b
   const rest = frame - canvas.width;
   return {
     tall, side: canvas.left, canvas, rest,
-    lane: { outer: outer / canvas.width, inner: inner / canvas.width, bottom: laneH / canvas.height, keys: shape.keys },
+    lane: { outer: outer / canvas.width, inner: inner / canvas.width, bottom: laneH / canvas.height, px: height / 1080 / canvas.height, keys: shape.keys },
     show: { info: rest >= HUD_W + INFO_W, graph: rest >= HUD_W + GRAPH_W, counts: height >= 600 },
   };
 }

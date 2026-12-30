@@ -1,6 +1,8 @@
 import { RAIL_W, drawFrame, drawFramePressed } from './frameSkin';
 import { drawFullCombo, showingFullCombo } from './fullCombo';
-import { drawNoteCap, thicknessScale } from './noteDesign';
+import { drawNoteCap } from './noteDesign';
+import { drawStartGuide } from './startGuide';
+import type { StartGuide } from './startGuide';
 import { timeMsToBeatAndBpm } from './generator';
 import {
   BOMB_MS,
@@ -57,8 +59,8 @@ export function computeGreenFromHiSpeed(
 }
 
 const speedRanges = new WeakMap<ChartData['bpmTimeline'], { length: number; min: number; max: number }>();
-/** 今のハイスピードのままで、いちばん遅い所（min）と、いちばん速い所（max）の緑数字。速さの変わらない譜面では null */
-export function greenRange(chart: Pick<ChartData, 'bpmTimeline'>, playbackRate: number, hiSpeed: number, effectiveWhite: number): { min: number; max: number } | null {
+/** 今のハイスピードのままで、いちばん遅い所（slow）と、いちばん速い所（fast）の緑数字。速さの変わらない譜面では null */
+export function greenRange(chart: Pick<ChartData, 'bpmTimeline'>, playbackRate: number, hiSpeed: number, effectiveWhite: number): { slow: number; fast: number } | null {
   const line = chart.bpmTimeline;
   let range = speedRanges.get(line);
   if (!range || range.length !== line.length) {
@@ -68,15 +70,15 @@ export function greenRange(chart: Pick<ChartData, 'bpmTimeline'>, playbackRate: 
   }
   const [slow, fast] = [Math.round(range.min * playbackRate), Math.round(range.max * playbackRate)];
   if (!(fast > slow)) return null;
-  return { min: computeGreenFromHiSpeed(Math.max(1, slow), hiSpeed, effectiveWhite), max: computeGreenFromHiSpeed(fast, hiSpeed, effectiveWhite) };
+  return { slow: computeGreenFromHiSpeed(Math.max(1, slow), hiSpeed, effectiveWhite), fast: computeGreenFromHiSpeed(fast, hiSpeed, effectiveWhite) };
 }
 
 /** 緑数字の上に小さく添える「いちばん遅い所-いちばん速い所」 */
-function drawGreenRange(ctx: CanvasRenderingContext2D, { min, max }: { min: number; max: number }, x: number, y: number): void {
+function drawGreenRange(ctx: CanvasRenderingContext2D, { slow, fast }: { slow: number; fast: number }, x: number, y: number): void {
   ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
   ctx.textAlign = 'left';
   ctx.fillStyle = '#4ade80';
-  ctx.fillText(`${min}-${max}`, x, y);
+  ctx.fillText(`${slow}-${fast}`, x, y);
 }
 
 function drawCoverMedia(
@@ -126,6 +128,12 @@ const JUDGE_TEXT_HOLD_MS = 320;
 const FAST_COLOR = '#30b8ff';
 const SLOW_COLOR = '#ff3030';
 
+/** レーンカバーに数字を書ける高さ（px） */
+const NUMBER_ROOM = 26;
+/** 白数字と緑数字を、レーンカバーの上に書けるか */
+export const numbersOnCover = (settings: PlaySettings, laneHeight: number): boolean =>
+  Math.max(settings.suddenEnabled ? settings.suddenPlus : 0, settings.lift) * (laneHeight / 1000) >= NUMBER_ROOM;
+
 export function renderPlayfield(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -143,7 +151,8 @@ export function renderPlayfield(
   judgeSkins: Partial<Record<JudgeKind, JudgeSkinAsset>> | null,
   nowPerfMs: number,
   fullComboAtPerfMs: number | null,
-  geometry: LaneGeometry
+  geometry: LaneGeometry,
+  aid: { numbers: boolean; guide: StartGuide | null } = { numbers: settings.numbersAlways, guide: null }
 ): { currentBeat: number; currentBpm: number; effectiveGreen: number } {
   const colors = settings.colors;
 
@@ -321,7 +330,8 @@ export function renderPlayfield(
 
   /** 判定ラインと判定文字は、ノーツの太さの設定によらない */
   const baseNoteH = noteThickness(fullHeight, unitW * geometry.keys.white);
-  const noteH = Math.max(3, Math.round(baseNoteH * thicknessScale(settings.noteThickness)));
+  const dpr = globalThis.devicePixelRatio || 1;
+  const noteH = Math.max(2, Math.round(settings.noteHeightPx * geometry.px * fullHeight * dpr)) / dpr;
   drawJudgeLine(ctx, colors.judgeLine, gutterLeft, judgeY, playWidth, baseNoteH);
   const padX = 0.5;
   /** 長押し中のレーンと、その光の色 */
@@ -489,7 +499,7 @@ export function renderPlayfield(
     ctx.fillStyle = '#38bdf8';
     ctx.fillRect(gutterLeft, suddenPx - 3, playWidth, 3);
 
-    if (suddenPx >= 26) {
+    if (aid.numbers && suddenPx >= NUMBER_ROOM) {
       const textY = suddenPx - 14;
       const centerX = gutterLeft + playWidth / 2;
       ctx.fillStyle = 'rgba(9, 11, 16, 0.58)';
@@ -522,7 +532,7 @@ export function renderPlayfield(
       ctx.fillRect(gutterLeft, judgeY + 1, playWidth, liftPx);
     }
 
-    if (liftPx >= 26) {
+    if (aid.numbers && liftPx >= NUMBER_ROOM) {
       const textY = judgeY + 18;
       const below = liftPx >= 42 ? range : null;
       const centerX = gutterLeft + playWidth / 2;
@@ -542,6 +552,8 @@ export function renderPlayfield(
       if (below) drawGreenRange(ctx, below, centerX + 10, textY + 14);
     }
   }
+
+  if (aid.guide) drawStartGuide(ctx, aid.guide, laneRects, settings, { top: suddenPx, bottom: judgeY, laneHeight: height, noteH });
 
   if (settings.judgeEnabled && judgeState && countdownMs <= 0 && settings.bombLevel !== 'off') {
     const bombY = judgeY - noteH / 2;

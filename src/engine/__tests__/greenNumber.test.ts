@@ -9,7 +9,7 @@ describe('緑数字', () => {
     const hiSpeed = (174.75 * (1000 - 609)) / (170 * 780.4);
     expect(Math.floor(hiSpeed * 100) / 100).toBe(0.51);
     expect(computeGreenFromHiSpeed(170, hiSpeed, 609)).toBe(781);
-    expect(greenRange(chartOf(170, 85, 170, 255), 1, hiSpeed, 609)).toEqual({ min: 1561, max: 521 });
+    expect(greenRange(chartOf(170, 85, 170, 255), 1, hiSpeed, 609)).toEqual({ slow: 1561, fast: 521 });
   });
   it('決めた緑数字から求めたハイスピードを戻しても、1つも増えない', () => {
     for (const bpm of [85, 133, 170, 200, 256]) for (let green = 100; green <= 800; green += 7) for (const white of [0, 250, 609]) {

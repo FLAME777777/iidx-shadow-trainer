@@ -32,6 +32,8 @@ interface PlayKeysInput {
   setMatchNotice: Dispatch<SetStateAction<string | null>>;
   keyboardMappingRef: RefObject<KeyboardMapping>;
   menu: HoldMenu;
+  /** Enter（E1 に当たる）を押している間 */
+  enterHeldRef: RefObject<boolean>;
   setSettings: Dispatch<SetStateAction<PlaySettings>>;
 }
 
@@ -54,6 +56,7 @@ export function usePlayKeys({
   setMatchNotice,
   keyboardMappingRef,
   menu,
+  enterHeldRef,
   setSettings,
 }: PlayKeysInput) {
   useEffect(() => {
@@ -91,6 +94,7 @@ export function usePlayKeys({
     const releaseAllKeyboardLanes = () => {
       perfMs = performance.now();
       keyboard.releaseAll(actions);
+      enterHeldRef.current = false;
     };
     /** 止まっているプレイ画面で、設定を開けるか */
     const canOpenMenu = () => viewRef.current === 'play' && !overlayRef.current && !showCalibrationModalRef.current && !showControllerModalRef.current && !audioRef.current?.isPlaying();
@@ -168,11 +172,13 @@ export function usePlayKeys({
       const playing = audioRef.current?.isPlaying();
       if ((e.ctrlKey || e.metaKey) && !playing) return;
       if (keyboard.down(e.code, e.repeat, perfMs, mapping.sides[settingsRef.current.side], actions)) e.preventDefault();
+      enterHeldRef.current = keyboard.modified();
     };
     const onKeyUp = (e: KeyPress) => {
       if (e.code === 'Tab') menu.release(performance.now());
       perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
       keyboard.up(e.code, actions);
+      enterHeldRef.current = keyboard.modified();
     };
     const stopKeys = input.listenKeys({ down: onKeyDown, up: onKeyUp });
     window.addEventListener('blur', releaseAllKeyboardLanes);
@@ -182,5 +188,5 @@ export function usePlayKeys({
       window.removeEventListener('blur', releaseAllKeyboardLanes);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [menu]);
+  }, [menu, enterHeldRef]);
 }

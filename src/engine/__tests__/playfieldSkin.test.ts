@@ -77,9 +77,9 @@ describe('ノーツのデザイン設定', () => {
     vi.stubGlobal('window', {
       localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) },
     });
-    savePlaySettings({ ...DEFAULT_PLAY_SETTINGS, noteDesign: 'x' as never, cnDesign: 'photon', noteThickness: 'thick', frameEnabled: false });
+    savePlaySettings({ ...DEFAULT_PLAY_SETTINGS, noteDesign: 'x' as never, cnDesign: 'photon', noteHeightPx: 14, frameEnabled: false });
     expect(loadPlaySettings()).toMatchObject({
-      noteDesign: 'default', cnDesign: 'photon', noteThickness: 'thick', frameEnabled: false, fullComboEffect: true,
+      noteDesign: 'default', cnDesign: 'photon', noteHeightPx: 14, frameEnabled: false, fullComboEffect: true,
     });
     vi.unstubAllGlobals();
   });

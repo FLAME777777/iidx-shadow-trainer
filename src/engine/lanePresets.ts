@@ -17,6 +17,8 @@ export interface LaneGeometry {
   inner: number;
   /** レーンの下端 */
   bottom: number;
+  /** 1080p の画面での 1px。ノーツの厚さに使う */
+  px: number;
   keys: LaneShape['keys'];
 }
 
