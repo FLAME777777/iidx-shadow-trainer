@@ -30,11 +30,11 @@ export interface InputPort {
 const webInput: InputPort = {
   pads: () => (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function' ? [] : navigator.getGamepads()),
   listenKeys: ({ down, up, first = false }) => {
-    window.addEventListener('keydown', down, first);
-    if (up) window.addEventListener('keyup', up, first);
+    window.addEventListener('keydown', down, { capture: first });
+    if (up) window.addEventListener('keyup', up, { capture: first });
     return () => {
-      window.removeEventListener('keydown', down, first);
-      if (up) window.removeEventListener('keyup', up, first);
+      window.removeEventListener('keydown', down, { capture: first });
+      if (up) window.removeEventListener('keyup', up, { capture: first });
     };
   },
 };
