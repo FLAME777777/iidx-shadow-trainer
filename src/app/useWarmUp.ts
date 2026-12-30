@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import type { HandclapEngine } from '../engine/audio';
 import type { JudgeKind, JudgeSkinAsset, PlaySettings } from '../engine/types';
 import { createWarmUpSteps } from '../engine/warmUp';
-import { fitFrame } from '../frameFit';
+import { currentFit } from '../frameFit';
 
 interface WarmUpInput {
   settings: PlaySettings;
@@ -24,9 +24,11 @@ export function useWarmUp({
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(async () => {
+      const fit = currentFit(settingsRef.current);
       const steps = createWarmUpSteps(
-        settingsRef.current.laneAuto ? fitFrame(window.innerWidth, window.innerHeight).laneWidth : settingsRef.current.laneWidth,
-        window.innerHeight,
+        fit.canvas.width,
+        fit.canvas.height,
+        fit.lane,
         window.devicePixelRatio || 1,
         // ボムを切っていても、入れた直後のプレイに備えて描いておく
         { ...settingsRef.current, bombLevel: 'strong' },

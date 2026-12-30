@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PLAY_SETTINGS } from '../share';
 import { createWarmUpSteps } from '../warmUp';
+import { playFit } from '../../frameFit';
+import { LANE_SHAPES } from '../lanePresets';
 
 describe('描画の下準備', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -25,7 +27,7 @@ describe('描画の下準備', () => {
     vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) });
     vi.stubGlobal('createImageBitmap', flush);
 
-    const steps = createWarmUpSteps(360, 900, 1, DEFAULT_PLAY_SETTINGS, {});
+    const steps = createWarmUpSteps(360, 900, playFit(1920, 1080, LANE_SHAPES.ac, false).lane, 1, DEFAULT_PLAY_SETTINGS, {});
     for (const step of steps) await step();
     expect(flush).toHaveBeenCalledTimes(steps.length);
     expect(calls).toContain('createRadialGradient');

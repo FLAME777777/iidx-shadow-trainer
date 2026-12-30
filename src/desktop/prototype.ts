@@ -3,7 +3,7 @@ import { generateChart } from '../engine/generator';
 import { JudgeEngine } from '../engine/judge';
 import { computeEffectiveWhite, renderPlayfield, startHiSpeed } from '../engine/renderer';
 import { DEFAULT_GENERATOR_CONFIG, DEFAULT_PLAY_SETTINGS } from '../engine/share';
-import { baseHeightAt, fitFrame, playContext } from '../frameFit';
+import { currentFit, playContext } from '../frameFit';
 import { createBrowserHost } from './browserHost';
 import type { Host, SoundMode } from './host';
 import { createNativeHost, saveReport } from './nativeHost';
@@ -94,9 +94,8 @@ function frame(nowMs: number): void {
   requestAnimationFrame(frame);
   const began = performance.now();
   // レーンの幅と判定ラインの高さは、窓の大きさから Web 版と同じ割合で決める
-  const fit = fitFrame(window.innerWidth, window.innerHeight);
-  canvas.style.width = `${fit.laneWidth}px`;
-  canvas.style.marginLeft = `${fit.edge}px`;
+  const { canvas: place, lane } = currentFit(settings);
+  canvas.style.cssText = `position:fixed;left:${place.left}px;top:${place.top}px;width:${place.width}px;height:${place.height}px`;
   const box = canvas.getBoundingClientRect();
   const [w, h] = [Math.floor(box.width * devicePixelRatio), Math.floor(box.height * devicePixelRatio)];
   if (canvas.width !== w || canvas.height !== h) [canvas.width, canvas.height] = [w, h];
@@ -109,7 +108,7 @@ function frame(nowMs: number): void {
     for (; nextBeat * beatMs < Math.min(chartMs + SCHEDULE_AHEAD_MS, chart.totalDurationMs); nextBeat++) if (!query.has('quiet')) host.playAt(BGM, 1, startHeardMs! + nextBeat * beatMs);
     judge.update(chartMs, nowMs);
   }
-  renderPlayfield(ctx, box.width, box.height, chart, settings, startHiSpeed(chart, 1, settings.greenNumber, computeEffectiveWhite(settings)), chartMs ?? 0, 1, 0, held, null, null, judge.getSnapshot(), null, nowMs, null, baseHeightAt(box.bottom, box.height, window.innerHeight));
+  renderPlayfield(ctx, box.width, box.height, chart, settings, startHiSpeed(chart, 1, settings.greenNumber, computeEffectiveWhite(settings)), chartMs ?? 0, 1, 0, held, null, null, judge.getSnapshot(), null, nowMs, null, lane);
   ctx.fillStyle = held.some(Boolean) ? '#ffffff' : '#000000';
   ctx.fillRect(FLASH.x, FLASH.y, FLASH.size, FLASH.size);
   if (chartMs !== null) {

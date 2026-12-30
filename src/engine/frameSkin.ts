@@ -8,10 +8,6 @@ export interface LaneRect {
 export const RAIL_W = 7;
 const KEY_ROW = 0.6;
 
-/** 台座の高さ。この分だけ、レーンが短くなる */
-export const frameBaseHeight = (height: number): number =>
-  Math.round(Math.max(48, Math.min(116, height * 0.12)));
-
 interface FrameSpec {
   width: number;
   height: number;

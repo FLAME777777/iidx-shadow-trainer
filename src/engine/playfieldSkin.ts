@@ -29,9 +29,6 @@ export function hexToRgba(hex: string, alpha: number): string {
 export const noteThickness = (height: number, whiteWidth: number): number =>
   Math.round(Math.max(8, whiteWidth * 0.26, Math.min(whiteWidth * 0.4, height * 0.015)));
 
-/** レーンの幅の比（白鍵 : 黒鍵 : 皿）。beatoraja のプレイ画面で測った 42 : 34 : 74 */
-export const LANE_WEIGHTS = { white: 1, blue: 34 / 42, scratch: 74 / 42 } as const;
-
 export type NoteKind = 'white' | 'blue' | 'scratch';
 
 const pick = <T,>(kind: NoteKind, white: T, blue: T, scratch: T): T =>

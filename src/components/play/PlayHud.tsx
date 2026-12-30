@@ -1,23 +1,15 @@
 import type { ReactNode } from 'react';
 import type { ChartTraits } from '../../engine/chartTraits';
 import type { DifficultyLevelMeta } from '../../engine/levels';
-import type { ChartData, GaugeType, JudgeLiveSnapshot, PlaySettings } from '../../engine/types';
+import type { ChartData, JudgeLiveSnapshot, PlaySettings } from '../../engine/types';
 import { Live } from '../../liveStore';
 import type { LiveStore } from '../../liveStore';
 import { TraitTagList } from '../ChartTraits';
+import type { PlayFit } from '../../frameFit';
 import type { PlacementChoice } from '../placementOptions';
 
-const gaugeFillClass = (gaugeType: GaugeType, gauge: number, dead: boolean): string => dead
-  ? 'dead'
-  : gaugeType === 'ex-hard'
-    ? 'ex-hard'
-    : gaugeType === 'hard'
-      ? 'hard'
-      : gauge >= 80
-        ? 'normal-clear'
-        : 'normal-low';
-
 interface PlayHudProps {
+  show: PlayFit['show'];
   bpmStore: LiveStore<number>;
   liveRate: number;
   settings: PlaySettings;
@@ -37,8 +29,9 @@ interface PlayHudProps {
   loopEndMeasure: number | null;
 }
 
-/** レーンの横に出す、速さ・ゲージ・スコア */
+/** レーンの横に出す、速さと判定の内訳 */
 export function PlayHud({
+  show,
   bpmStore,
   liveRate,
   settings,
@@ -84,29 +77,9 @@ export function PlayHud({
         </div>
       </div>
 
-      {settings.judgeEnabled && (
+      {settings.judgeEnabled && show.counts && (
         <Live store={judgeStore}>{(liveJudge) => (
-        <div className="hud-box">
-          <div className="hud-label">
-            {settings.gaugeType.toUpperCase()} {liveJudge.gaugeDead ? '(DEAD)' : ''}
-          </div>
-          <div
-            className="hud-value small"
-            style={{ color: liveJudge.gaugeDead ? '#f87171' : '#f8fafc' }}
-          >
-            {liveJudge.gauge.toFixed(0)}%{' '}
-            <span style={{ color: '#38bdf8', fontSize: 12 }}>[{liveJudge.djLevel}]</span>
-          </div>
-          <div className="gauge-track">
-            <div
-              className={`gauge-fill ${gaugeFillClass(settings.gaugeType, liveJudge.gauge, liveJudge.gaugeDead)}`}
-              style={{ width: `${liveJudge.gauge}%` }}
-            />
-          </div>
-          <div className="hud-label" style={{ marginTop: 6 }}>
-            EX {liveJudge.exScore} ({(liveJudge.scoreRate * 100).toFixed(1)}%)
-          </div>
-          <div className="judge-mini-grid">
+          <div className="hud-box judge-mini-grid">
             <span style={{ color: '#e3eceb' }}>PG:{liveJudge.counts.PGREAT}</span>
             <span style={{ color: '#e0bd5a' }}>GR:{liveJudge.counts.GREAT}</span>
             <span style={{ color: '#d8a04c' }}>GD:{liveJudge.counts.GOOD}</span>
@@ -116,10 +89,10 @@ export function PlayHud({
             <span className="fs-fast">F:{liveJudge.fastCount}</span>
             <span className="fs-slow">S:{liveJudge.slowCount}</span>
           </div>
-        </div>
         )}</Live>
       )}
 
+      {show.info && (
       <div className="hud-box">
         <div className="hud-label">
           {chart.source ? `BMS ${chart.source.level}` : `${currentLevelMeta.shortLabel} (${currentBand})`}
@@ -144,6 +117,7 @@ export function PlayHud({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

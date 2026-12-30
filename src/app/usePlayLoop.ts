@@ -12,7 +12,7 @@ import { STEP_UP_MAX } from '../engine/limits';
 import { renderPlayfield } from '../engine/renderer';
 import type { StartPause } from '../engine/startPause';
 import type { ChartData, CoverMediaAsset, JudgeKind, JudgeLiveSnapshot, JudgeSkinAsset, TimingDiagnosticsSnapshot } from '../engine/types';
-import { baseHeightAt, playContext } from '../frameFit';
+import { currentFit, playContext } from '../frameFit';
 import type { LiveStore } from '../liveStore';
 import { padActions } from './padActions';
 import type { PadContext } from './padActions';
@@ -220,7 +220,7 @@ export function usePlayLoop({
             judgeSkinsRef.current,
             perfNow,
             judgeSnapshot?.fullComboAtPerfMs ?? null,
-            baseHeightAt(rect.bottom, rect.height, window.innerHeight)
+            currentFit(settingsRef.current).lane
           );
           if (engine.isPlaying() && countdownMs <= 0) {
             frameLog.frame(perfNow, nowPlayMs, liveRateRef.current, performance.now() - perfNow);
