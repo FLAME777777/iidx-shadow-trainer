@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { STORAGE_NAMESPACE, storageKey } from '../engine/identity';
 import type { RunHistory } from '../useRunHistory';
+import { storage } from '../platform/storage';
 
 const LAST_KEY = storageKey('last-backup');
 /** これだけ増えたら、書き出しを勧める */
@@ -13,7 +14,7 @@ interface LastBackup {
 }
 function loadLast(): LastBackup | null {
   try {
-    const raw = JSON.parse(localStorage.getItem(LAST_KEY) ?? 'null') as LastBackup | null;
+    const raw = JSON.parse(storage.getItem(LAST_KEY) ?? 'null') as LastBackup | null;
     return raw && typeof raw.count === 'number' && !Number.isNaN(Date.parse(raw.at)) ? raw : null;
   } catch {
     return null;
@@ -50,7 +51,7 @@ export function BackupPanel({ runHistory }: { runHistory: RunHistory }) {
       a.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
       const done = { at: new Date().toISOString(), count: runHistory.storedCount };
-      localStorage.setItem(LAST_KEY, JSON.stringify(done));
+      storage.setItem(LAST_KEY, JSON.stringify(done));
       setLast(done);
       // 空き容量が減ったときに、ブラウザが記録を消さないように頼む。断られても、これまでどおり使える
       await navigator.storage?.persist?.().catch(() => false);

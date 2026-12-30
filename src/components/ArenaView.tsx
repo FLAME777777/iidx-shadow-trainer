@@ -11,6 +11,7 @@ import { StandingsTable } from './ArenaStandings';
 import { BmsPicker } from './BmsPicker';
 import { PLACEMENT_LABELS } from './placementOptions';
 import { GAUGE_LABELS, TIMING_LABELS } from './ruleLabels';
+import { storage } from '../platform/storage';
 
 const SERVER_KEY = storageKey('arena-server');
 const DEFAULT_SERVER = (import.meta.env.VITE_ARENA_URL as string | undefined) ?? 'localhost:8787';
@@ -26,14 +27,14 @@ interface ArenaViewProps {
 }
 
 function Entrance({ arena: { client, state } }: { arena: Arena }) {
-  const [server, setServer] = useState(() => localStorage.getItem(SERVER_KEY) ?? DEFAULT_SERVER);
+  const [server, setServer] = useState(() => storage.getItem(SERVER_KEY) ?? DEFAULT_SERVER);
   const [player, setPlayer] = useState(loadProfile);
   const [code, setCode] = useState('');
   const name = cleanName(player.name);
   const enter = (room: string) => {
     saveProfile({ ...player, name });
     try {
-      localStorage.setItem(SERVER_KEY, server);
+      storage.setItem(SERVER_KEY, server);
     } catch {
       // 覚えられなくても、つなぐことはできる
     }

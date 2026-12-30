@@ -1,3 +1,4 @@
+import { openDatabase } from '../platform/database';
 import { isReduced } from './arrange';
 import { isBmsCn } from './cnBms';
 import { STORAGE_NAMESPACE } from './identity';
@@ -22,30 +23,24 @@ interface InputRow {
 let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openRunDb(): Promise<IDBDatabase> {
-  dbPromise ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(RUNS)) {
-        db.createObjectStore(RUNS, { keyPath: 'id' }).createIndex('chartHash', 'chartHash');
-      }
-      if (!db.objectStoreNames.contains(INPUTS)) db.createObjectStore(INPUTS, { keyPath: 'runId' });
-      if (!db.objectStoreNames.contains(CHARTS)) db.createObjectStore(CHARTS, { keyPath: 'hash' });
-      if (!db.objectStoreNames.contains(META)) db.createObjectStore(META);
+  const addMissing = (db: IDBDatabase): void => {
+    if (!db.objectStoreNames.contains(RUNS)) {
+      db.createObjectStore(RUNS, { keyPath: 'id' }).createIndex('chartHash', 'chartHash');
+    }
+    if (!db.objectStoreNames.contains(INPUTS)) db.createObjectStore(INPUTS, { keyPath: 'runId' });
+    if (!db.objectStoreNames.contains(CHARTS)) db.createObjectStore(CHARTS, { keyPath: 'hash' });
+    if (!db.objectStoreNames.contains(META)) db.createObjectStore(META);
+  };
+  dbPromise ??= openDatabase(DB_NAME, DB_VERSION, addMissing, 'IndexedDB を開けませんでした。').then((db) => {
+    const forget = () => {
+      dbPromise = null;
     };
-    req.onsuccess = () => {
-      const db = req.result;
-      const forget = () => {
-        dbPromise = null;
-      };
-      db.onclose = forget;
-      db.onversionchange = () => {
-        db.close();
-        forget();
-      };
-      resolve(db);
+    db.onclose = forget;
+    db.onversionchange = () => {
+      db.close();
+      forget();
     };
-    req.onerror = () => reject(req.error ?? new Error('IndexedDB を開けませんでした。'));
+    return db;
   }).catch((err: unknown) => {
     dbPromise = null;
     throw err;

@@ -1,5 +1,6 @@
 import { storageKey } from './identity';
 import type { CaptureTarget, ControllerMapping, InputEdgeKind } from './types';
+import { storage } from '../platform/storage';
 
 const STORAGE_KEY = storageKey('controller-mapping-v1');
 
@@ -16,7 +17,7 @@ export const DEFAULT_CONTROLLER_MAPPING: ControllerMapping = {
 
 export function loadControllerMapping(): ControllerMapping {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = storage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_CONTROLLER_MAPPING, keys: [...DEFAULT_CONTROLLER_MAPPING.keys] };
     const parsed = JSON.parse(raw) as Partial<ControllerMapping>;
     if (
@@ -51,7 +52,7 @@ export function loadControllerMapping(): ControllerMapping {
 
 export function saveControllerMapping(mapping: ControllerMapping): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(mapping));
+    storage.setItem(STORAGE_KEY, JSON.stringify(mapping));
   } catch {
     // プライベートモード等で保存不可の場合は無視
   }

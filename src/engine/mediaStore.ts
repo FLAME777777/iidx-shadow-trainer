@@ -1,3 +1,4 @@
+import { openDatabase } from '../platform/database';
 import { STORAGE_NAMESPACE } from './identity';
 import { MAX_AUDIO_FILE_BYTES, MAX_MEDIA_BYTES } from './limits';
 import type { CoverMediaAsset, JudgeKind, JudgeSkinAsset } from './types';
@@ -30,23 +31,12 @@ interface StoredJudgeSkinRecord {
 }
 
 function openMediaDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = window.indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(COVER_STORE)) {
-        db.createObjectStore(COVER_STORE, { keyPath: 'slot' });
-      }
-      if (!db.objectStoreNames.contains(SOUND_STORE)) {
-        db.createObjectStore(SOUND_STORE, { keyPath: 'slot' });
-      }
-      if (!db.objectStoreNames.contains(JUDGE_SKIN_STORE)) {
-        db.createObjectStore(JUDGE_SKIN_STORE, { keyPath: 'kind' });
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('IndexedDB を開けませんでした。'));
-  });
+  const addMissing = (db: IDBDatabase): void => {
+    for (const [name, keyPath] of [[COVER_STORE, 'slot'], [SOUND_STORE, 'slot'], [JUDGE_SKIN_STORE, 'kind']]) {
+      if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath });
+    }
+  };
+  return openDatabase(DB_NAME, DB_VERSION, addMissing, 'IndexedDB を開けませんでした。');
 }
 
 function createMediaElement(

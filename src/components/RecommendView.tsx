@@ -17,6 +17,7 @@ import { BmsFolderButton } from './BmsFolderButton';
 import { BmsPlayImport } from './BmsPlayImport';
 import { IidxImport } from './IidxImport';
 import { WeakPractice } from './WeakPractice';
+import { storage } from '../platform/storage';
 
 const FOLDERS = [
   { id: 'fifty', label: 'リコメンド50選', note: '今遊んだら、ランプを更新できる見込みが 45〜85% の譜面' },
@@ -157,7 +158,7 @@ const DOMAINS: { id: Domain; label: string }[] = [{ id: 'bms', label: 'BMS' }, {
 
 /** BMS と IIDX は、記録も難しさのものさしも別々に扱う */
 export function RecommendView({ runs, onLaunchSpec }: { runs: readonly RunRecord[]; onLaunchSpec: OnLaunchSpec }) {
-  const [domain, setDomain] = useState<Domain>(() => (localStorage.getItem(DOMAIN_KEY) === 'iidx' ? 'iidx' : 'bms'));
+  const [domain, setDomain] = useState<Domain>(() => (storage.getItem(DOMAIN_KEY) === 'iidx' ? 'iidx' : 'bms'));
   return (
     <DomainContext value={domain}>
       <div className="mode-pills" role="group" aria-label="どちらの記録で見るか">
@@ -169,7 +170,7 @@ export function RecommendView({ runs, onLaunchSpec }: { runs: readonly RunRecord
             onClick={() => {
               setDomain(d.id);
               try {
-                localStorage.setItem(DOMAIN_KEY, d.id);
+                storage.setItem(DOMAIN_KEY, d.id);
               } catch {
                 // 保存できなくても、開いている間は使える
               }

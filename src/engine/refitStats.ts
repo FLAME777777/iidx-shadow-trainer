@@ -2,6 +2,7 @@ import type { TraitTag } from './chartTraits';
 import { storageKey } from './identity';
 import { GENERATOR_VERSION } from './limits';
 import type { TraitGenerationResult } from './traitGenerator';
+import { storage } from '../platform/storage';
 
 /**
  * 傾向を選んで作った譜面が、想定の範囲へ直されるまでに何回かかったか、直しきれなかったかの集計。
@@ -28,7 +29,7 @@ let last = '';
 
 export function loadRefits(): RefitTally[] {
   try {
-    const raw: unknown = JSON.parse(localStorage.getItem(KEY) ?? '[]');
+    const raw: unknown = JSON.parse(storage.getItem(KEY) ?? '[]');
     return Array.isArray(raw) ? (raw as RefitTally[]) : [];
   } catch {
     return [];
@@ -56,7 +57,7 @@ export function tallied(result: TraitGenerationResult, targets: readonly TraitTa
   if (id === last) return result;
   last = id;
   try {
-    localStorage.setItem(KEY, JSON.stringify(addRefit(loadRefits(), result, targets)));
+    storage.setItem(KEY, JSON.stringify(addRefit(loadRefits(), result, targets)));
   } catch {
     // 集計が残らなくても、譜面はそのまま使える
   }

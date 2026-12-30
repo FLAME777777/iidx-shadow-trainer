@@ -20,6 +20,7 @@ import { BmsTablePanel, useBmsTables } from './BmsTablePanel';
 import { LAMP_COLORS, LampBar } from './LampBar';
 import { SongPractice } from './SongPractice';
 import { TraitTagList } from './ChartTraits';
+import { storage } from '../platform/storage';
 
 const MAX_ROWS = 300;
 const FOLDER_GROUPS = [...new Set(FOLDERS.map((f) => f.group))];
@@ -27,7 +28,7 @@ const FAVORITES_KEY = storageKey('bms-favorites');
 
 function loadFavorites(): ReadonlySet<string> {
   try {
-    const raw: unknown = JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? '[]');
+    const raw: unknown = JSON.parse(storage.getItem(FAVORITES_KEY) ?? '[]');
     return new Set(Array.isArray(raw) ? raw.filter((v) => typeof v === 'string') : []);
   } catch {
     return new Set();
@@ -35,7 +36,7 @@ function loadFavorites(): ReadonlySet<string> {
 }
 function saveFavorites(keys: ReadonlySet<string>): void {
   try {
-    localStorage.setItem(FAVORITES_KEY, JSON.stringify([...keys]));
+    storage.setItem(FAVORITES_KEY, JSON.stringify([...keys]));
   } catch {
     // 保存できなくても、開いている間は使える
   }

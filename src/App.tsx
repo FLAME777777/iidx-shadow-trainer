@@ -169,6 +169,7 @@ import type {
   StairsDivision,
   TimingDiagnosticsSnapshot,
 } from './engine/types';
+import { storage } from './platform/storage';
 
 /** 同時に狙える傾向の数。増やすほど1つあたりが薄まり、狙いが外れやすくなる。 */
 const MAX_TARGET_TAGS = 3;
@@ -231,7 +232,7 @@ function todayKey(): string {
 function loadDailyPractice(): { date: string; playSec: number; presses: number } {
   const today = todayKey();
   try {
-    const raw = window.localStorage.getItem(DAILY_PRACTICE_KEY);
+    const raw = storage.getItem(DAILY_PRACTICE_KEY);
     if (!raw) return { date: today, playSec: 0, presses: 0 };
     const parsed = JSON.parse(raw) as { date?: string; playSec?: number; presses?: number };
     if (parsed.date !== today) return { date: today, playSec: 0, presses: 0 };
@@ -506,7 +507,7 @@ export default function App() {
     const save = () => {
       timer = null;
       try {
-        window.localStorage.setItem(DAILY_PRACTICE_KEY, JSON.stringify(dailyStore.get()));
+        storage.setItem(DAILY_PRACTICE_KEY, JSON.stringify(dailyStore.get()));
       } catch {
         // 無視
       }

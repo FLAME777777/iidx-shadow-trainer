@@ -1,3 +1,4 @@
+import { openDatabase } from '../../platform/database';
 import { STORAGE_NAMESPACE } from '../identity';
 
 const DB_NAME = `${STORAGE_NAMESPACE}-bms-v1`;
@@ -16,16 +17,12 @@ const KEY_PATHS: Record<BmsStoreName, string | null> = {
 };
 
 export function openBmsDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
-      for (const [name, keyPath] of Object.entries(KEY_PATHS)) {
-        if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name, { keyPath });
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('保存領域を開けませんでした'));
-  });
+  const addMissing = (db: IDBDatabase): void => {
+    for (const [name, keyPath] of Object.entries(KEY_PATHS)) {
+      if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath });
+    }
+  };
+  return openDatabase(DB_NAME, DB_VERSION, addMissing, '保存領域を開けませんでした');
 }
 
 /** 毎回閉じるので、別のタブで版が上がっても待たせない */
