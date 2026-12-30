@@ -1,9 +1,11 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { setStore } from '../../platform/storage';
 import { generateChart } from '../generator';
 import { PlaySession } from '../playSession';
 import { verifyReplay } from '../replay';
-import { exportRuns, importRuns, parseBundle, serializeBundle } from '../runArchive';
+import { exportBackup, importBackup } from '../backup';
+import { parseBundle, serializeBundle } from '../runArchive';
 import {
   clearRuns,
   deleteRun,
@@ -46,6 +48,7 @@ async function countCharts(): Promise<number> {
 }
 
 beforeEach(clearRuns);
+beforeEach(() => setStore({ getItem: () => null, setItem: () => undefined, removeItem: () => undefined }));
 
 describe('プレイ記録の保存', () => {
   it('保存 → 読み込み → 再生で成績が一致する', async () => {
@@ -118,11 +121,11 @@ describe('書き出しと読み込み', () => {
   it('書き出したファイルから完全に復元でき、二重に読み込んでも増えない', async () => {
     const b = makeBundle(3);
     await saveRun(b);
-    const text = await (await exportRuns()).text();
+    const text = await (await exportBackup()).text();
     await clearRuns();
-    expect(await importRuns(text)).toEqual({ added: 1, skipped: 0, rejected: 0 });
+    expect(await importBackup(text)).toMatchObject({ added: 1, skipped: 0, rejected: 0 });
     expect(verifyReplay((await loadRunBundle(b.record))!).matches).toBe(true);
-    expect(await importRuns(text)).toEqual({ added: 0, skipped: 1, rejected: 0 });
+    expect(await importBackup(text)).toMatchObject({ added: 0, skipped: 1, rejected: 0 });
   });
 
   it('壊れた記録・書き換えた成績を拒否し、無関係なファイルはエラーにする', async () => {
@@ -137,6 +140,6 @@ describe('書き出しと読み込み', () => {
     const note = structuredClone(line);
     note.chart.notes[3].l = 7 - note.chart.notes[3].l;
     expect(() => parseBundle(note)).toThrow(/破損/);
-    await expect(importRuns('{"a":1}\n')).rejects.toThrow(/バックアップ/);
+    await expect(importBackup('{"a":1}\n')).rejects.toThrow(/書き出したファイル/);
   });
 });

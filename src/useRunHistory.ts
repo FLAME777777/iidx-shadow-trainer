@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { clearPlayHistory, loadPlayHistory, savePlayHistory } from './engine/analytics';
-import { exportRuns, importRuns } from './engine/runArchive';
-import type { ImportReport } from './engine/runArchive';
+import { exportBackup, importBackup } from './engine/backup';
+import type { BackupReport } from './engine/backup';
 import {
   bmsRuns,
   clearRuns,
@@ -29,7 +29,7 @@ export interface RunHistory {
   remove: (id: string) => void;
   clear: () => void;
   exportAll: () => Promise<Blob>;
-  importAll: (text: string) => Promise<ImportReport>;
+  importAll: (text: string) => Promise<BackupReport>;
 }
 
 const SAVE_ERROR =
@@ -87,7 +87,7 @@ export function useRunHistory(): RunHistory {
   const importAll = useCallback(
     async (text: string) => {
       try {
-        return await importRuns(text);
+        return await importBackup(text);
       } finally {
         await reload();
       }
@@ -107,7 +107,7 @@ export function useRunHistory(): RunHistory {
     record,
     remove,
     clear,
-    exportAll: exportRuns,
+    exportAll: exportBackup,
     importAll,
   };
 }

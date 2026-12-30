@@ -3,6 +3,8 @@ export interface KeyValueStore {
   getItem: (key: string) => string | null;
   setItem: (key: string, value: string) => void;
   removeItem: (key: string) => void;
+  /** 書き終わるのを待つ。その場で書く置き場所にはない */
+  settled?: () => Promise<void>;
 }
 
 let current: KeyValueStore | null = null;
@@ -19,4 +21,5 @@ export const storage: KeyValueStore = {
   getItem: (key) => store().getItem(key),
   setItem: (key, value) => store().setItem(key, value),
   removeItem: (key) => store().removeItem(key),
+  settled: async () => current?.settled?.(),
 };

@@ -65,7 +65,8 @@ function result<T>(req: IDBRequest<T>): Promise<T> {
 /** 同じ id の記録は上書きする（一時停止時の途中保存 → 完走時の確定）。 */
 export async function saveRun({ record, chart, inputs }: RunBundle): Promise<void> {
   const db = await openRunDb();
-  const tx = db.transaction([RUNS, INPUTS, CHARTS], 'readwrite');
+  // 電源が落ちても残るように、機器に届いてから終わったことにする
+  const tx = db.transaction([RUNS, INPUTS, CHARTS], 'readwrite', { durability: 'strict' });
   const finished = done(tx);
   const runs = tx.objectStore(RUNS);
   const prevReq = runs.get(record.id) as IDBRequest<StoredRun | undefined>;

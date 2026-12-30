@@ -2,6 +2,7 @@
 
 mod key_sounds;
 mod pads;
+mod settings;
 mod songs;
 
 use std::collections::HashMap;
@@ -15,6 +16,7 @@ use shadow_core::clock::now_sec;
 use shadow_core::input::{Change, Input, InputEvent, is_in_front};
 use shadow_core::mixer::{Clip, Command, Play};
 use shadow_core::sound::{Mode, Player, Sound, default_device_id};
+use settings::Settings;
 use songs::Songs;
 use tauri::ipc::{Channel, InvokeBody, Request};
 use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
@@ -237,6 +239,15 @@ fn key_clock(app: State<App>, clock: Option<PlanClock>) -> Done {
     Ok(())
 }
 
+/// 画面が開くたびに、前の画面が残した音と割り当てを捨てる
+#[tauri::command]
+fn begin(app: State<App>) -> Done {
+    *app.live.write().map_err(text)? = Live::default();
+    *app.sound.lock().map_err(text)? = None;
+    app.clips.lock().map_err(text)?.clear();
+    Ok(())
+}
+
 #[tauri::command]
 fn listen(app: State<App>, channel: Channel<Message>) -> Done {
     // 先につないであった機器は、ここで伝える
@@ -280,7 +291,7 @@ fn sound_moved(app: State<App>) -> Done<bool> {
 
 /// 記録などの置き場所。自動の検証では、本物と混ざらない場所に替える
 fn data_folder(app: &tauri::App) -> tauri::Result<PathBuf> {
-    std::env::var_os("SHADOW_TRAINER_DATA").map_or_else(|| app.path().app_data_dir(), |v| Ok(v.into()))
+    std::env::var_os("SHADOW_TRAINER_DATA").map_or_else(|| app.path().app_local_data_dir(), |v| Ok(v.into()))
 }
 
 fn main() {
@@ -290,10 +301,12 @@ fn main() {
     tauri::Builder::default()
         .manage(app)
         .setup(move |app| {
-            app.manage(Songs::open(&data_folder(app)?));
+            let data = data_folder(app)?;
+            app.manage(Settings::open(&data));
+            app.manage(Songs::open(&data));
             // 窓の部品もキーボードの Raw Input を登録する。1つのアプリに登録先は1つだけで、後から登録したほうが残る
             app.manage(Input::start(handler(live, pads))?);
-            let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("desktop.html".into())).title("Shadow Trainer").inner_size(1280.0, 720.0);
+            let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("desktop.html".into())).title("Shadow Trainer").inner_size(1280.0, 720.0).data_directory(data);
             if std::env::var_os("SHADOW_TRAINER_ASIDE").is_some() {
                 // 自動の検証が、PC を使っている人の邪魔をしないように、画面の外で開く
                 window = window.focused(false).skip_taskbar(true).position(-20_000.0, 0.0);
@@ -306,6 +319,9 @@ fn main() {
             tauri::async_runtime::spawn_blocking(move || responder.respond(app.state::<Songs>().serve(request.uri().path())));
         })
         .invoke_handler(tauri::generate_handler![
+            begin,
+            settings::settings_load,
+            settings::settings_save,
             sound_open,
             sound_close,
             sound_load,
