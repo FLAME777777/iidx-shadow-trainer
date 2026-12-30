@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { openApp } from './app.mjs';
+import { openApp, sleep } from './app.mjs';
 
 /** 本物の打鍵は、画面と Rust の両方から届くので、両方から送る */
 const LIB = `const all=q=>[...document.querySelectorAll(q)];const click=t=>all('button').find(b=>b.innerText.trim().startsWith(t))?.click();const SCANS={Space:0x39,Escape:1,Tab:15};const key=c=>{for(const t of ['keydown','keyup']){NATIVE({kind:'key',scan:SCANS[c],down:t==='keydown',atSec:performance.now()/1000});window.dispatchEvent(new KeyboardEvent(t,{code:c,bubbles:true,cancelable:true}))}};
@@ -44,6 +44,12 @@ await one(async (run, app) => {
   await one(async (again, second) => {
     const next = await again(`return green()`);
     check('再起動した後の始まり', next === c, next);
+    // Web版で書き出したファイルを読み込み、「置き換えて開き直す」
+    await again(`click('系統別分析');await until(()=>document.querySelector('input[type=file][accept=".jsonl"]'));const input=document.querySelector('input[type=file][accept=".jsonl"]');const saved=await invoke('settings_load');const name=Object.keys(saved).find(k=>k.endsWith('play-settings-v1'));const lines=[{format:'iidx-shadow-trainer/backup',version:1},{type:'setting',name:'play-settings-v1',value:JSON.stringify({...JSON.parse(saved[name]),greenNumber:333})}];const files=new DataTransfer();files.items.add(new File([lines.map(l=>JSON.stringify(l)).join('\\n')],'web.jsonl'));input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}));await until(()=>all('button').some(b=>b.innerText.startsWith('置き換えて')));setTimeout(()=>click('置き換えて'),50)`);
+    await sleep(2500);
+    await second.ready();
+    const moved = await again(`click('トレーニング画面へ');await until(()=>document.querySelector('.hud-value.green'));return green()`);
+    check('Web版から引き継いで開き直した後の始まり', moved === 333, moved);
     await quit(again, second);
   });
 });
