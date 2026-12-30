@@ -176,7 +176,7 @@ F の確認は、手ごたえの最終確認だけにする。
 | PLAY-OPT-001 | `node tools/verify/green.mjs` |
 | PLAY-OPT-002 | `npx vitest run sameActions` |
 | INPUT-001 | `cargo run --release --example keys`、`npx vitest run native` |
-| SOUND-001 | `measure --heard`（聞こえない大きさで鳴らして録音する）、`cargo run --release --example delay -- shared "" 0 600`（10分）、`npx vitest run sameAsPage` と `cargo test` |
+| SOUND-001 | `measure --heard`（聞こえない大きさで鳴らして録音する）、`cargo run --release --example delay -- shared "機器の名前" 0 600`（10分）、`npx vitest run sameAsPage` と `cargo test` |
 | LIB-001 | `npx vitest run songFolders`、`cargo test` |
 | DATA-001・002 | `node tools/verify/crash.mjs`、`npx vitest run backup` |
 | WIN-001 | `node tools/verify/closing.mjs`、`node tools/verify/window.mjs`（前面に窓を出す） |
