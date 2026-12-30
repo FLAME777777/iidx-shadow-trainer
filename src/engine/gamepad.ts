@@ -335,7 +335,8 @@ export class ControllerManager {
       }
     }
 
-    if (modifierDown && !e2Down && scratchDelta !== 0) {
+    // 皿が止まっている間も、1目盛りに満たない分を残す。細かく読むほど、動く量が減らないように
+    if (modifierDown && !e2Down) {
       this.scratchAccum += scratchDelta * this.mapping.scratchSensitivity;
       const steps = Math.trunc(this.scratchAccum);
       if (steps !== 0) {
