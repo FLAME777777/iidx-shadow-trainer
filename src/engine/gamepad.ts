@@ -168,7 +168,7 @@ export class ControllerManager {
     return {
       name: gp.id,
       pressedButtons,
-      axes: Array.from(gp.axes).map((a) => Number(a.toFixed(2))),
+      axes: Array.from(gp.axes).map((a) => Number((a || 0).toFixed(2))),
     };
   }
 
@@ -197,15 +197,17 @@ export class ControllerManager {
     return Boolean(gp.buttons[btnIndex]?.pressed);
   }
 
-  public poll(nowMs: number, actions: ControllerActions): void {
-    const pollPerfMs = performance.now();
+  /** atMs は、変化した時刻が分かっているときの、その時刻。なければ、今の時刻から1コマ前までのどこか */
+  public poll(nowMs: number, actions: ControllerActions, atMs: number | null = null): void {
+    const pollPerfMs = atMs ?? performance.now();
     const frameDeltaMs =
-      this.prevPollPerfMs !== null ? Math.max(0.5, pollPerfMs - this.prevPollPerfMs) : 16.67;
+      atMs !== null ? 0 : this.prevPollPerfMs !== null ? Math.max(0.5, pollPerfMs - this.prevPollPerfMs) : 16.67;
     this.prevPollPerfMs = pollPerfMs;
 
     const gp = this.findPreferredGamepad();
     const nextName = gp ? gp.id : null;
     if (nextName !== this.connectedName) {
+      if (this.connectedName !== null) this.releaseHeld(actions, pollPerfMs);
       this.connectedName = nextName;
       this.prevScratchValue = null;
       this.scratchAccum = 0;
@@ -388,12 +390,23 @@ export class ControllerManager {
     }
   }
 
+  /** 押したまま抜けた鍵を、離したことにする */
+  private releaseHeld(actions: ControllerActions, perfMs: number): void {
+    this.mapping.keys.forEach((btn, k) => {
+      if (this.prevButtons.get(btn)) actions.onLaneInput?.(k + 1, 'release', perfMs, 0, perfMs);
+    });
+    if (this.scratchWasActive && actions.isPlaying()) actions.onLaneInput?.(0, 'release', this.lastScratchMovePerfMs, 0, perfMs);
+    this.scratchActiveUntil = 0;
+  }
+
   private handleCapture(gp: PadState, actions: ControllerActions): void {
     const target = this.captureTarget;
     if (!target) return;
 
     if (target === 'scratchAxis') {
       for (let i = 0; i < gp.axes.length; i++) {
+        // まだ一度も知らせのない軸は NaN。最初の値を、動く前の位置とみなす
+        if (Number.isNaN(this.captureBaselineAxes[i])) this.captureBaselineAxes[i] = gp.axes[i];
         const base = this.captureBaselineAxes[i] ?? 0;
         let diff = gp.axes[i] - base;
         if (diff > 1.0) diff -= 2.0;

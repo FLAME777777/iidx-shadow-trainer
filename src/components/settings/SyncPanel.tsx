@@ -3,6 +3,7 @@ import { JUDGE_OFFSET_MAX, JUDGE_OFFSET_MIN } from '../../engine/limits';
 import type { PlaySettings, TimingDiagnosticsSnapshot } from '../../engine/types';
 import { Live } from '../../liveStore';
 import type { LiveStore } from '../../liveStore';
+import { input } from '../../platform/input';
 import { InlineNumberInput } from '../InlineNumberInput';
 
 interface SyncPanelProps {
@@ -86,7 +87,7 @@ export function SyncPanel({
             約 {timingDiagnostics.estimatedHz} Hz（{timingDiagnostics.medianFrameMs.toFixed(1)} ms/frame） ／ 記録打鍵 {timingDiagnostics.recordedPressCount} 回
           </span>
         </div>
-        {timingDiagnostics.isLowRefreshWarning && (
+        {timingDiagnostics.isLowRefreshWarning && !input.exact && (
           <div className="status-wait">
             ※ 60Hz帯環境では Gamepad API の入力取得間隔が約 16.7ms（PGREAT判定幅と同程度）に量子化されます。可能であれば 120Hz 以上のモニター表示を推奨します。
           </div>

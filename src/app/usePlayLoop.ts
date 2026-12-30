@@ -12,6 +12,7 @@ import { STEP_UP_MAX } from '../engine/limits';
 import { renderPlayfield } from '../engine/renderer';
 import type { StartPause } from '../engine/startPause';
 import type { ChartData, CoverMediaAsset, JudgeKind, JudgeLiveSnapshot, JudgeSkinAsset, TimingDiagnosticsSnapshot } from '../engine/types';
+import { input } from '../platform/input';
 import { currentFit, playContext } from '../frameFit';
 import type { LiveStore } from '../liveStore';
 import { padActions } from './padActions';
@@ -126,7 +127,8 @@ export function usePlayLoop({
         });
       }
 
-      if (controller && engine) controller.poll(nowMs, padActions(pad, engine, controller, nowMs));
+      input.setPlaying(viewRef.current === 'play' && Boolean(engine?.isPlaying()));
+      if (controller && engine) input.eachChange((atMs) => controller.poll(atMs ?? nowMs, padActions(pad, engine, controller, atMs ?? nowMs), atMs));
 
       const canvas = canvasRef.current;
       if (viewRef.current === 'play' && canvas && engine) {

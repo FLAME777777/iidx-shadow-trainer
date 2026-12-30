@@ -23,6 +23,8 @@ import { beatToTimeMs, computeActualDensityStats, generateChart } from './engine
 import type { PlacementProcessor } from './engine/generator';
 import { ArenaStandings } from './components/ArenaStandings';
 import { useArena } from './useArena';
+import { input } from './platform/input';
+import { soundDevice } from './platform/sound';
 import { FrameLog } from './engine/frameLog';
 import { HoldMenu } from './engine/holdMenu';
 import { loadKeyboard, saveKeyboard } from './engine/keyboard';
@@ -233,6 +235,16 @@ export default function App() {
   const [keyboardMapping, setKeyboardMapping] = useState(loadKeyboard);
   const keyboardMappingRef = useRef(keyboardMapping);
   keyboardMappingRef.current = keyboardMapping;
+  useEffect(() => {
+    const { keys, scratch } = keyboardMapping.sides[settings.side];
+    const resting = connectedGamepad !== null && !keyboardMapping.always;
+    input.setLanes({
+      codes: resting ? [] : [...keys.map((code, i) => [code, i + 1] as const), ...scratch.map((code) => [code, 0] as const)],
+      buttons: mapping.keys.map((button, i) => [button, i + 1] as const).filter(([button]) => button >= 0),
+      axis: mapping.scratchAxis >= 0 ? mapping.scratchAxis : null,
+      muteButtons: [mapping.e1, mapping.e2, mapping.e4].filter((button) => button >= 0),
+    });
+  }, [keyboardMapping, settings.side, connectedGamepad, mapping]);
   const updateKeyboard = useCallback((next: KeyboardMapping) => {
     setKeyboardMapping(next);
     saveKeyboard(next);
@@ -487,7 +499,10 @@ export default function App() {
   const actionsRef = useRef(actions);
   actionsRef.current = actions;
 
-  const pad: PadContext = { viewRef, overlayRef, showCalibrationModalRef, showControllerModalRef, settingsRef, actionsRef, menu, session, toJudgeMs, getAudibleChartMs, calibrationTapRef, menuRef, controlSectionRef, setConnectedGamepad };
+  // 音の出力先が変わるときは、時計が途切れる
+  useEffect(() => soundDevice()?.onInterrupt(() => actionsRef.current.pausePlayback()), []);
+
+  const pad: PadContext = { viewRef, overlayRef, showCalibrationModalRef, showControllerModalRef, settingsRef, actionsRef, menu, session, toJudgeMs, getAudibleChartMs, calibrationTapRef, menuRef, controlSectionRef, setConnectedGamepad, matchRef };
   usePlayLoop({ pad, audioRef, controllerRef, frameMonitorRef, clockMapRef, diagnosticsStore, canvasRef, chartRef, loopRangeRef, liveRateRef, frameLog, setLiveJudge, setIsPlaying, startPauseRef, pendingChangesRef, bmsSoundPendingRef, liveHiSpeedRef, suddenMediaRef, liftMediaRef, judgeSkinsRef, liveBpmRef, playedGreenRef, processorRef, setInfiniteTick, lastStepUpBlockRef, setLiveRate, setCurrentMeasure, setLiveBpm, setLiveGreen });
 
   usePlayKeys({ audioRef, controllerRef, showCalibrationModalRef, showControllerModalRef, overlayRef, actionsRef, viewRef, session, toJudgeMs, getAudibleChartMs, settingsRef, matchRef, frameLog, titleRef, setMatchNotice, keyboardMappingRef, menu, setSettings });

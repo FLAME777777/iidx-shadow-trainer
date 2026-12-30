@@ -5,39 +5,52 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 
 use windows::Win32::Devices::HumanInterfaceDevice::{
-    HIDP_CAPS, HIDP_STATUS_SUCCESS, HIDP_VALUE_CAPS, HidP_GetCaps, HidP_GetUsageValue, HidP_GetUsages, HidP_GetValueCaps, HidP_Input,
-    PHIDP_PREPARSED_DATA,
+    HIDP_BUTTON_CAPS, HIDP_CAPS, HIDP_STATUS_SUCCESS, HIDP_VALUE_CAPS, HidD_GetProductString, HidP_GetButtonCaps, HidP_GetCaps,
+    HidP_GetUsageValue, HidP_GetUsages, HidP_GetValueCaps, HidP_Input, PHIDP_PREPARSED_DATA,
 };
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
 use windows::Win32::UI::Input::{
-    GetRawInputData, GetRawInputDeviceInfoW, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT, RIDEV_INPUTSINK, RIDI_PREPARSEDDATA,
-    RIM_TYPEHID, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
+    GetRawInputData, GetRawInputDeviceInfoW, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_DEVICE_INFO, RID_INPUT, RIDEV_DEVNOTIFY,
+    RIDEV_INPUTSINK, RIDI_DEVICEINFO, RIDI_DEVICENAME, RIDI_PREPARSEDDATA, RIM_TYPEHID, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE, MSG,
-    PostThreadMessageW, RI_KEY_BREAK, RegisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_INPUT, WM_QUIT, WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GIDC_ARRIVAL, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE,
+    MSG, PostThreadMessageW, RI_KEY_BREAK, RI_KEY_E0, RegisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_INPUT, WM_INPUT_DEVICE_CHANGE,
+    WM_QUIT, WNDCLASSW,
 };
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 
 use crate::clock::now_sec;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Control {
-    /// Windows の仮想キー番号
-    Key(u16),
-    /// コントローラーのボタン。ブラウザの番号と同じく、0 から
-    Button(u16),
-    /// 皿。0（X軸）か 1（Y軸）と、-1〜1 の位置
-    Axis(u8, f32),
+/// `pad` は、つないでいる間だけ変わらない機器の番号
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    /// 鍵の位置の番号。拡張キーは 0x100 を足す。左右の Shift や Ctrl も区別できる
+    Key { scan: u16, down: bool },
+    /// ブラウザの番号と同じく、0 から
+    Button { pad: u32, button: u16, down: bool },
+    /// 0 が X 軸、1 が Y 軸。-1〜1 の位置
+    Axis { pad: u32, axis: u8, value: f32 },
+    PadOn { pad: u32, name: String, buttons: u16, axes: u8 },
+    PadOff { pad: u32 },
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct InputEvent {
-    pub control: Control,
-    pub down: bool,
+    pub change: Change,
     pub at_sec: f64,
+}
+
+/// 皿がこれより大きく動いたら伝える。小さい揺れは、たまるまで伝えない
+const AXIS_STEP: f32 = 0.004;
+
+/// 端から端へ回り込むのを考えた、皿の動いた量
+pub fn turned(from: f32, to: f32) -> f32 {
+    let delta = to - from;
+    if delta.abs() > 1.0 { delta - 2.0 * delta.signum() } else { delta }
 }
 
 /// 入力を待つ専用のスレッド。機器が送ってきた瞬間に呼ぶので、画面の更新を待たない
@@ -80,8 +93,16 @@ impl Drop for Input {
     }
 }
 
+/// 抜き差しの知らせは窓に直に届くので、ほかの入力と同じ列に並べ直す
+const DEVICE_CHANGED: u32 = WM_APP + 1;
+
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    unsafe { DefWindowProcW(hwnd, message, w, l) }
+    unsafe {
+        if message == WM_INPUT_DEVICE_CHANGE {
+            let _ = PostThreadMessageW(GetCurrentThreadId(), DEVICE_CHANGED, w, l);
+        }
+        DefWindowProcW(hwnd, message, w, l)
+    }
 }
 
 const PAGE_DESKTOP: u16 = 1;
@@ -115,7 +136,7 @@ fn open_window() -> windows::core::Result<()> {
         let devices = [USAGE_KEYBOARD, USAGE_JOYSTICK, USAGE_GAMEPAD].map(|usage| RAWINPUTDEVICE {
             usUsagePage: PAGE_DESKTOP,
             usUsage: usage,
-            dwFlags: RIDEV_INPUTSINK,
+            dwFlags: RIDEV_INPUTSINK | RIDEV_DEVNOTIFY,
             hwndTarget: window,
         });
         RegisterRawInputDevices(&devices, size_of::<RAWINPUTDEVICE>() as u32)
@@ -128,6 +149,37 @@ struct Pad {
     preparsed: Vec<u64>,
     axes: Vec<(u8, i32, i32, f32)>,
     buttons: u128,
+    id: u32,
+    name: String,
+    button_count: u16,
+}
+
+/// ブラウザと同じ書き方の、機器の名前
+fn device_name(device: HANDLE) -> Option<String> {
+    let mut info = RID_DEVICE_INFO { cbSize: size_of::<RID_DEVICE_INFO>() as u32, ..Default::default() };
+    let mut size = info.cbSize;
+    unsafe { GetRawInputDeviceInfoW(Some(device), RIDI_DEVICEINFO, Some((&raw mut info).cast()), &mut size) };
+    if info.dwType != RIM_TYPEHID {
+        return None;
+    }
+    let hid = unsafe { info.Anonymous.hid };
+    // つないだ知らせは、窓の部品が登録した種類の分まで届く
+    if hid.usUsagePage != PAGE_DESKTOP || ![USAGE_JOYSTICK, USAGE_GAMEPAD].contains(&hid.usUsage) {
+        return None;
+    }
+    let mut path = [0u16; 512];
+    let mut length = path.len() as u32;
+    unsafe { GetRawInputDeviceInfoW(Some(device), RIDI_DEVICENAME, Some(path.as_mut_ptr().cast()), &mut length) };
+    let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    let file = unsafe { CreateFileW(PCWSTR(path.as_ptr()), 0, share, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) };
+    let mut product = [0u16; 127];
+    if let Ok(file) = file {
+        let _ = unsafe { HidD_GetProductString(file, product.as_mut_ptr().cast(), size_of_val(&product) as u32) };
+        let _ = unsafe { CloseHandle(file) };
+    }
+    let end = product.iter().position(|c| *c == 0).unwrap_or(product.len());
+    let text = String::from_utf16_lossy(&product[..end]);
+    Some(format!("{} (Vendor: {:04x} Product: {:04x})", text.trim(), hid.dwVendorId, hid.dwProductId))
 }
 
 impl Pad {
@@ -135,13 +187,14 @@ impl Pad {
         PHIDP_PREPARSED_DATA(self.preparsed.as_ptr() as isize)
     }
 
-    fn open(device: HANDLE) -> Option<Self> {
+    fn open(device: HANDLE, id: u32) -> Option<Self> {
+        let name = device_name(device)?;
         let mut size = 0;
         unsafe { GetRawInputDeviceInfoW(Some(device), RIDI_PREPARSEDDATA, None, &mut size) };
         if size == 0 {
             return None;
         }
-        let mut pad = Self { preparsed: vec![0; (size as usize).div_ceil(8)], axes: Vec::new(), buttons: 0 };
+        let mut pad = Self { preparsed: vec![0; (size as usize).div_ceil(8)], axes: Vec::new(), buttons: 0, id, name, button_count: 0 };
         let got = unsafe { GetRawInputDeviceInfoW(Some(device), RIDI_PREPARSEDDATA, Some(pad.preparsed.as_mut_ptr().cast()), &mut size) };
         if got == u32::MAX {
             return None;
@@ -156,14 +209,28 @@ impl Pad {
             for v in values.iter().take(count as usize).filter(|v| v.UsagePage == PAGE_DESKTOP) {
                 let first = unsafe { v.Anonymous.Range.UsageMin };
                 let last = if v.IsRange { unsafe { v.Anonymous.Range.UsageMax } } else { first };
-                for axis in 0..2u8 {
+                for axis in 0..8u8 {
                     if (first..=last).contains(&(USAGE_X + axis as u16)) {
                         pad.axes.push((axis, v.LogicalMin, v.LogicalMax, f32::NAN));
                     }
                 }
             }
         }
+        // 同じ軸が、読み方の違う2つの欄に出てくる機器がある
+        pad.axes.sort_by_key(|a| a.0);
+        pad.axes.dedup_by_key(|a| a.0);
+        let mut count = caps.NumberInputButtonCaps;
+        let mut all = vec![HIDP_BUTTON_CAPS::default(); count as usize];
+        if count > 0 && unsafe { HidP_GetButtonCaps(HidP_Input, all.as_mut_ptr(), &mut count, pad.data()) } == HIDP_STATUS_SUCCESS {
+            let last = |b: &HIDP_BUTTON_CAPS| unsafe { if b.IsRange { b.Anonymous.Range.UsageMax } else { b.Anonymous.NotRange.Usage } };
+            pad.button_count = all.iter().take(count as usize).filter(|b| b.UsagePage == PAGE_BUTTON).map(last).max().unwrap_or(0).min(128);
+        }
         Some(pad)
+    }
+
+    fn on(&self) -> Change {
+        let axes = self.axes.last().map_or(0, |a| a.0 + 1);
+        Change::PadOn { pad: self.id, name: self.name.clone(), buttons: self.button_count, axes }
     }
 
     fn read(&mut self, report: &mut [u8], at_sec: f64, on_event: &mut impl FnMut(InputEvent)) {
@@ -178,7 +245,7 @@ impl Pad {
             while changed != 0 {
                 let button = changed.trailing_zeros();
                 changed &= changed - 1;
-                on_event(InputEvent { control: Control::Button(button as u16), down: now >> button & 1 == 1, at_sec });
+                on_event(InputEvent { change: Change::Button { pad: self.id, button: button as u16, down: now >> button & 1 == 1 }, at_sec });
             }
         }
         for (axis, min, max, last) in &mut self.axes {
@@ -187,9 +254,9 @@ impl Pad {
                 continue;
             }
             let value = to_unit(raw as i32, *min, *max);
-            if value != *last {
+            if last.is_nan() || turned(*last, value).abs() > AXIS_STEP {
                 *last = value;
-                on_event(InputEvent { control: Control::Axis(*axis, value), down: true, at_sec });
+                on_event(InputEvent { change: Change::Axis { pad: self.id, axis: *axis, value }, at_sec });
             }
         }
     }
@@ -204,13 +271,31 @@ fn to_unit(raw: i32, min: i32, max: i32) -> f32 {
 
 fn listen(mut on_event: impl FnMut(InputEvent)) {
     let mut pads: HashMap<isize, Option<Pad>> = HashMap::new();
-    let mut held = [false; 256];
+    let mut last_id = 0;
+    let mut open = |device: HANDLE| {
+        last_id += 1;
+        Pad::open(device, last_id)
+    };
+    let mut held = [false; 0x200];
     // RAWINPUT の並びの境界に合わせるため、u64 で持つ
     let mut buffer = vec![0u64; 512];
     let mut message = MSG::default();
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.as_bool() {
-        if message.message == WM_INPUT {
-            let at_sec = now_sec();
+        let at_sec = now_sec();
+        if message.message == DEVICE_CHANGED {
+            let device = message.lParam.0;
+            // 抜けた機器の番号は、別の機器に使い回されることがある
+            if let Some(Some(old)) = pads.remove(&device) {
+                on_event(InputEvent { change: Change::PadOff { pad: old.id }, at_sec });
+            }
+            if message.wParam.0 as u32 == GIDC_ARRIVAL {
+                let pad = open(HANDLE(device as *mut c_void));
+                if let Some(pad) = &pad {
+                    on_event(InputEvent { change: pad.on(), at_sec });
+                }
+                pads.insert(device, pad);
+            }
+        } else if message.message == WM_INPUT {
             let mut size = (buffer.len() * 8) as u32;
             let handle = HRAWINPUT(message.lParam.0 as *mut c_void);
             let got = unsafe { GetRawInputData(handle, RID_INPUT, Some(buffer.as_mut_ptr().cast()), &mut size, size_of::<RAWINPUTHEADER>() as u32) };
@@ -219,15 +304,21 @@ fn listen(mut on_event: impl FnMut(InputEvent)) {
                 if raw.header.dwType == RIM_TYPEKEYBOARD.0 {
                     let key = unsafe { raw.data.keyboard };
                     let down = key.Flags as u32 & RI_KEY_BREAK == 0;
-                    // 押し続けている間の繰り返しは捨てる
-                    if let Some(h) = held.get_mut(key.VKey as usize)
-                        && *h != down
-                    {
-                        *h = down;
-                        on_event(InputEvent { control: Control::Key(key.VKey), down, at_sec });
+                    let extended = key.Flags as u32 & RI_KEY_E0 != 0;
+                    let scan = key.MakeCode & 0xff | if extended { 0x100 } else { 0 };
+                    // 0x12a は、矢印などの前に機器が付け足す見せかけの Shift。押し続けている間の繰り返しも捨てる
+                    if scan != 0 && scan != 0xff && scan != 0x12a && held[scan as usize] != down {
+                        held[scan as usize] = down;
+                        on_event(InputEvent { change: Change::Key { scan, down }, at_sec });
                     }
                 } else if raw.header.dwType == RIM_TYPEHID.0 {
-                    let pad = pads.entry(raw.header.hDevice.0 as isize).or_insert_with(|| Pad::open(raw.header.hDevice));
+                    let pad = pads.entry(raw.header.hDevice.0 as isize).or_insert_with(|| {
+                        let pad = open(raw.header.hDevice);
+                        if let Some(pad) = &pad {
+                            on_event(InputEvent { change: pad.on(), at_sec });
+                        }
+                        pad
+                    });
                     let (each, count) = unsafe { (raw.data.hid.dwSizeHid as usize, raw.data.hid.dwCount as usize) };
                     let start = unsafe { raw.data.hid.bRawData.as_ptr() as usize } - buffer.as_ptr() as usize;
                     if let Some(pad) = pad
@@ -248,7 +339,14 @@ fn listen(mut on_event: impl FnMut(InputEvent)) {
 
 #[cfg(test)]
 mod tests {
-    use super::to_unit;
+    use super::{to_unit, turned};
+
+    #[test]
+    fn turning_past_the_end_counts_the_short_way() {
+        assert!((turned(0.99, -0.97) - 0.04).abs() < 1e-6);
+        assert!((turned(-0.97, 0.99) + 0.04).abs() < 1e-6);
+        assert!((turned(0.1, 0.2) - 0.1).abs() < 1e-6);
+    }
 
     #[test]
     fn axis_values_match_what_the_browser_reports() {

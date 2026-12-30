@@ -32,7 +32,7 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
   const { record } = bundle;
   const chart = useMemo(() => chartFromNotes({ config: record.config, source: record.source, ...bundle.chart }), [bundle, record]);
   const [player] = useState(() => new ReplayPlayer(bundle));
-  const [engine] = useState(() => new HandclapEngine());
+  const [engine] = useState(() => new HandclapEngine(true));
   const startMs = record.start.kind === 'start' ? 0 : record.start.chartMs;
   const endMs = record.outcome === 'full' || record.outcome === 'partial' ? chart.totalDurationMs : Math.min(chart.totalDurationMs, (record.finalWatermarkMs ?? 0) + 1000);
   const engineRef = useRef<HandclapEngine | null>(engine);

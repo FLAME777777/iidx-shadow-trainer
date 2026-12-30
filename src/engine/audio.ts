@@ -10,6 +10,7 @@ type MetronomeToneKind = 'accent' | 'quarter' | 'eighth' | 'offbeat';
 
 export class HandclapEngine {
   private out: SoundOutput | null = null;
+  private readonly forReplay: boolean;
   private keyPresets = new Map<KeySoundPreset, SoundClip>();
   private scratchPresets = new Map<ScratchSoundPreset, SoundClip>();
   private metroBuffers = new Map<MetronomeToneKind, SoundClip>();
@@ -42,7 +43,7 @@ export class HandclapEngine {
 
   /** BMS の音。あるときは、手拍子の代わりに鳴らす */
   private bmsSound: BmsSound | null = null;
-  private bmsOptions: BmsSoundOptions = { keyMode: 'press', bgmVolume: 0.5, keyVolume: 0.5 };
+  private bmsOptions: BmsSoundOptions = { keyMode: 'press', bgmVolume: 0.5, keyVolume: 0.5, pressOffsetMs: 0 };
   private mixer: BmsMixer | null = null;
 
   // 拍ガイド音（メトロノーム）
@@ -51,6 +52,10 @@ export class HandclapEngine {
   private metronomeEighthVolume = 0.0;
   private metronomeOffbeatVolume = 0.0;
 
+  constructor(forReplay = false) {
+    this.forReplay = forReplay;
+  }
+
   /** 音の出口を用意し、止められていたら起こす。ブラウザでは、操作の中から呼ぶ必要がある */
   public ensureOutput(): SoundOutput {
     if (this.out?.closed) {
@@ -58,7 +63,7 @@ export class HandclapEngine {
       this.recording = false;
     }
     if (!this.out) {
-      const out = openSound();
+      const out = openSound(this.forReplay);
       this.out = out;
       this.keyPresets.set('light-click', this.buildLightClick(out));
       this.keyPresets.set('crisp-clap', this.buildCrispClap(out));
@@ -320,7 +325,9 @@ export class HandclapEngine {
     const modeChanged = options.keyMode !== this.bmsOptions.keyMode;
     this.bmsOptions = options;
     this.mixer?.setOptions(options);
-    if (modeChanged && this.playing) this.mixer?.rewind(Math.max(this.targetStartMs, this.getCurrentTimeMs()), this.mixerClock());
+    if (!this.playing) return;
+    if (modeChanged) this.mixer?.rewind(Math.max(this.targetStartMs, this.getCurrentTimeMs()), this.mixerClock());
+    else this.mixer?.syncKeys(this.mixerClock());
   }
 
   /** 鍵盤を叩いた瞬間に呼ぶ。判定には関わらない */
@@ -331,6 +338,8 @@ export class HandclapEngine {
   private mixerClock(): MixerClock {
     return {
       rate: this.playbackRate,
+      zeroSec: this.anchorCtxTime - this.anchorChartTimeMs / 1000 / this.playbackRate,
+      fromSec: this.anchorCtxTime,
       secAt: (chartMs) => this.anchorCtxTime + (chartMs + this.offsetMs - this.anchorChartTimeMs) / 1000 / this.playbackRate,
     };
   }

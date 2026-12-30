@@ -1,5 +1,7 @@
 import type { SoundBus, SoundClip, SoundOutput, SoundVoice } from './sound';
 
+const BANK = {};
+
 /** Web Audio での音の出口 */
 export function openWebSound(): SoundOutput {
   const ctx = new AudioContext();
@@ -7,6 +9,7 @@ export function openWebSound(): SoundOutput {
   let recorder: MediaStreamAudioDestinationNode | null = null;
   const openRecorder = () => (recorder ??= ctx.createMediaStreamDestination());
   return {
+    bank: BANK,
     clock: ctx,
     sampleRate: ctx.sampleRate,
     get closed() {

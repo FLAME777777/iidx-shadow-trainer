@@ -1,7 +1,7 @@
 //! Rust で直接描いたら、打鍵から画面が変わるまでがどれだけ縮むかを見るための、いちばん小さい画面。
 //! screen <native|free> <秒>   native は画面の更新に合わせる。free は合わせずに毎秒240回描く
 use shadow_core::clock::now_sec;
-use shadow_core::input::{Control, Input, is_in_front};
+use shadow_core::input::{Change, Input, is_in_front};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::*;
@@ -29,8 +29,10 @@ fn main() -> Result<()> {
     let held = Arc::new(AtomicBool::new(false));
     let seen = held.clone();
     let _input = Input::start(move |e| {
-        if matches!(e.control, Control::Key(0x53)) && (!e.down || is_in_front()) {
-            seen.store(e.down, Ordering::Relaxed);
+        if let Change::Key { scan: 0x1f, down } = e.change
+            && (!down || is_in_front())
+        {
+            seen.store(down, Ordering::Relaxed);
         }
     })
     .expect("入力を開けない");
