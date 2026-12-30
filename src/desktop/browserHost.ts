@@ -5,7 +5,7 @@ import type { Host } from './host';
 /** 比べるための、今の Web 版と同じ鳴らし方 */
 export function createBrowserHost(): Host {
   let ctx: AudioContext;
-  let clock: ClockMap;
+  let clock: ClockMap | undefined;
   let laneIds: readonly number[] = [];
   let laneGain = 1;
   const bank = new Map<number, AudioBuffer>();
@@ -27,8 +27,9 @@ export function createBrowserHost(): Host {
     open: async (_mode, onInput) => {
       ctx = new AudioContext();
       await ctx.resume();
-      clock = new ClockMap(ctx, 9);
-      window.setInterval(() => clock.sample(performance.now()), 500);
+      const opened = new ClockMap(ctx, 9);
+      clock = opened;
+      window.setInterval(() => opened.sample(performance.now()), 500);
       const on = (down: boolean) => (e: KeyboardEvent) => {
         const lane = KEYS[e.code];
         if (lane === undefined || e.repeat) return;
@@ -51,7 +52,7 @@ export function createBrowserHost(): Host {
     },
     playAt: (id, gain, atMs) => play(id, gain, Math.max(0, atMs / 1000)),
     stop: () => live.forEach((s) => s.stop()),
-    heardMs: (nowMs) => (clock.isReady() ? clock.perfToChartMs(nowMs, (sec) => sec * 1000) : ctx.currentTime * 1000),
+    heardMs: (nowMs) => (!clock ? null : clock.isReady() ? clock.perfToChartMs(nowMs, (sec) => sec * 1000) : ctx.currentTime * 1000),
     stats: () => ({ pressToSoundMs: [], glitches: 0 }),
   };
 }

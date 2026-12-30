@@ -3,16 +3,18 @@ import { BmsMixer } from './bms/bmsMixer';
 import type { BmsSound, BmsSoundOptions, MixerClock } from './bms/bmsMixer';
 import { MAX_AUDIO_FILE_BYTES, RATE_MAX, RATE_MIN } from './limits';
 import type { BpmSegment, ChartNote, KeySoundPreset, ScratchSoundPreset } from './types';
+import { openSound } from '../platform/sound';
+import type { SoundClip, SoundOutput, SoundVoice } from '../platform/sound';
 
 type MetronomeToneKind = 'accent' | 'quarter' | 'eighth' | 'offbeat';
 
 export class HandclapEngine {
-  private ctx: AudioContext | null = null;
-  private keyPresets = new Map<KeySoundPreset, AudioBuffer>();
-  private scratchPresets = new Map<ScratchSoundPreset, AudioBuffer>();
-  private metroBuffers = new Map<MetronomeToneKind, AudioBuffer>();
+  private out: SoundOutput | null = null;
+  private keyPresets = new Map<KeySoundPreset, SoundClip>();
+  private scratchPresets = new Map<ScratchSoundPreset, SoundClip>();
+  private metroBuffers = new Map<MetronomeToneKind, SoundClip>();
   private timerId: number | null = null;
-  private scheduledNodes = new Set<AudioBufferSourceNode>();
+  private scheduledNodes = new Set<SoundVoice>();
 
   private notes: ChartNote[] = [];
   private bpmTimeline: BpmSegment[] = [];
@@ -24,7 +26,8 @@ export class HandclapEngine {
   private pausedTimeMs = 0;
   private playbackRate = 1.0;
   private playing = false;
-  private capture: MediaStreamAudioDestinationNode | null = null;
+  /** 録画にも流しているか */
+  private recording = false;
 
   // 先読み窓の境界を跨いでも 2ms 以内の同種発音を正しく統合するための継続状態
   private lastKeyTriggerSec = -1;
@@ -48,56 +51,55 @@ export class HandclapEngine {
   private metronomeEighthVolume = 0.0;
   private metronomeOffbeatVolume = 0.0;
 
-  public ensureAudioContext(): AudioContext {
-    if (this.ctx?.state === 'closed') {
-      this.ctx = null;
-      this.capture = null;
+  /** 音の出口を用意し、止められていたら起こす。ブラウザでは、操作の中から呼ぶ必要がある */
+  public ensureOutput(): SoundOutput {
+    if (this.out?.closed) {
+      this.out = null;
+      this.recording = false;
     }
-    if (!this.ctx) {
-      this.ctx = new AudioContext();
-      this.keyPresets.set('light-click', this.buildLightClick(this.ctx));
-      this.keyPresets.set('crisp-clap', this.buildCrispClap(this.ctx));
-      this.keyPresets.set('wood-tick', this.buildWoodTick(this.ctx));
+    if (!this.out) {
+      const out = openSound();
+      this.out = out;
+      this.keyPresets.set('light-click', this.buildLightClick(out));
+      this.keyPresets.set('crisp-clap', this.buildCrispClap(out));
+      this.keyPresets.set('wood-tick', this.buildWoodTick(out));
 
-      this.scratchPresets.set('deep-perc', this.buildDeepPerc(this.ctx));
-      this.scratchPresets.set('vinyl-zip', this.buildVinylZip(this.ctx));
-      this.scratchPresets.set('low-thud', this.buildLowThud(this.ctx));
+      this.scratchPresets.set('deep-perc', this.buildDeepPerc(out));
+      this.scratchPresets.set('vinyl-zip', this.buildVinylZip(out));
+      this.scratchPresets.set('low-thud', this.buildLowThud(out));
 
-      this.metroBuffers.set('accent', this.buildMetroTone(this.ctx, 1620, 0.036, 150, 0.78));
-      this.metroBuffers.set('quarter', this.buildMetroTone(this.ctx, 1080, 0.032, 165, 0.65));
-      this.metroBuffers.set('eighth', this.buildMetroTone(this.ctx, 780, 0.028, 185, 0.55));
-      this.metroBuffers.set('offbeat', this.buildMetroTone(this.ctx, 1980, 0.02, 240, 0.42));
+      this.metroBuffers.set('accent', this.buildMetroTone(out, 1620, 0.036, 150, 0.78));
+      this.metroBuffers.set('quarter', this.buildMetroTone(out, 1080, 0.032, 165, 0.65));
+      this.metroBuffers.set('eighth', this.buildMetroTone(out, 780, 0.028, 185, 0.55));
+      this.metroBuffers.set('offbeat', this.buildMetroTone(out, 1980, 0.02, 240, 0.42));
     }
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
-    }
-    return this.ctx;
+    this.out.wake();
+    return this.out;
   }
 
   /** 鳴らす音を、録画用にも流す */
   public captureAudio(): MediaStream {
-    if (!this.capture) {
-      this.capture = this.ensureAudioContext().createMediaStreamDestination();
-      this.mixer?.connect(this.capture);
-    }
-    return this.capture.stream;
+    const stream = this.ensureOutput().recording();
+    if (!this.recording) this.mixer?.record();
+    this.recording = true;
+    return stream;
   }
 
-  public getAudioContext(): AudioContext | null {
-    return this.ctx;
+  /** 用意した音の出口。まだ鳴らしていなければ null */
+  public getOutput(): SoundOutput | null {
+    return this.out;
   }
 
   private buildMetroTone(
-    ctx: AudioContext,
+    out: SoundOutput,
     freqHz: number,
     durationSec: number,
     decay: number,
     gainScale: number
-  ): AudioBuffer {
-    const sr = ctx.sampleRate;
+  ): SoundClip {
+    const sr = out.sampleRate;
     const length = Math.floor(sr * durationSec);
-    const buffer = ctx.createBuffer(1, length, sr);
-    const data = buffer.getChannelData(0);
+    const data = new Float32Array(length);
     for (let i = 0; i < length; i++) {
       const t = i / sr;
       const sig =
@@ -106,14 +108,13 @@ export class HandclapEngine {
       const attack = Math.min(1, t / 0.0015);
       data[i] = Math.max(-0.95, Math.min(0.95, sig * attack * Math.exp(-t * decay) * gainScale));
     }
-    return buffer;
+    return out.clip(data);
   }
 
-  private buildLightClick(ctx: AudioContext): AudioBuffer {
-    const sr = ctx.sampleRate;
+  private buildLightClick(out: SoundOutput): SoundClip {
+    const sr = out.sampleRate;
     const length = Math.floor(sr * 0.032);
-    const buffer = ctx.createBuffer(1, length, sr);
-    const data = buffer.getChannelData(0);
+    const data = new Float32Array(length);
     let prevNoise = 0;
     for (let i = 0; i < length; i++) {
       const t = i / sr;
@@ -128,14 +129,13 @@ export class HandclapEngine {
         Math.min(0.9, tone * Math.exp(-t * 175) + hiNoise * Math.exp(-t * 230) * 0.32)
       );
     }
-    return buffer;
+    return out.clip(data);
   }
 
-  private buildCrispClap(ctx: AudioContext): AudioBuffer {
-    const sr = ctx.sampleRate;
+  private buildCrispClap(out: SoundOutput): SoundClip {
+    const sr = out.sampleRate;
     const length = Math.floor(sr * 0.048);
-    const buffer = ctx.createBuffer(1, length, sr);
-    const data = buffer.getChannelData(0);
+    const data = new Float32Array(length);
     let prev = 0;
     for (let i = 0; i < length; i++) {
       const t = i / sr;
@@ -145,14 +145,13 @@ export class HandclapEngine {
       const burst = 1 + 0.45 * Math.exp(-Math.pow((t - 0.008) / 0.003, 2));
       data[i] = Math.max(-0.9, Math.min(0.9, hp * Math.exp(-t * 95) * burst * 0.8));
     }
-    return buffer;
+    return out.clip(data);
   }
 
-  private buildWoodTick(ctx: AudioContext): AudioBuffer {
-    const sr = ctx.sampleRate;
+  private buildWoodTick(out: SoundOutput): SoundClip {
+    const sr = out.sampleRate;
     const length = Math.floor(sr * 0.04);
-    const buffer = ctx.createBuffer(1, length, sr);
-    const data = buffer.getChannelData(0);
+    const data = new Float32Array(length);
     for (let i = 0; i < length; i++) {
       const t = i / sr;
       const body =
@@ -160,14 +159,13 @@ export class HandclapEngine {
         Math.sin(2 * Math.PI * 1680 * t) * 0.35;
       data[i] = Math.max(-0.9, Math.min(0.9, body * Math.exp(-t * 135)));
     }
-    return buffer;
+    return out.clip(data);
   }
 
-  private buildDeepPerc(ctx: AudioContext): AudioBuffer {
-    const sr = ctx.sampleRate;
+  private buildDeepPerc(out: SoundOutput): SoundClip {
+    const sr = out.sampleRate;
     const length = Math.floor(sr * 0.085);
-    const buffer = ctx.createBuffer(1, length, sr);
-    const data = buffer.getChannelData(0);
+    const data = new Float32Array(length);
     let phase = 0;
     let lpFast = 0;
     let lpSlow = 0;
@@ -182,14 +180,13 @@ export class HandclapEngine {
       const bandNoise = (lpFast - lpSlow) * Math.exp(-t * 42) * 1.15;
       data[i] = Math.max(-0.95, Math.min(0.95, body + bandNoise));
     }
-    return buffer;
+    return out.clip(data);
   }
 
-  private buildVinylZip(ctx: AudioContext): AudioBuffer {
-    const sr = ctx.sampleRate;
+  private buildVinylZip(out: SoundOutput): SoundClip {
+    const sr = out.sampleRate;
     const length = Math.floor(sr * 0.075);
-    const buffer = ctx.createBuffer(1, length, sr);
-    const data = buffer.getChannelData(0);
+    const data = new Float32Array(length);
     let phase = 0;
     for (let i = 0; i < length; i++) {
       const t = i / sr;
@@ -199,14 +196,13 @@ export class HandclapEngine {
       const env = Math.sin(Math.min(1, t / 0.075) * Math.PI) * Math.exp(-t * 18);
       data[i] = Math.max(-0.9, Math.min(0.9, saw * env * 0.55));
     }
-    return buffer;
+    return out.clip(data);
   }
 
-  private buildLowThud(ctx: AudioContext): AudioBuffer {
-    const sr = ctx.sampleRate;
+  private buildLowThud(out: SoundOutput): SoundClip {
+    const sr = out.sampleRate;
     const length = Math.floor(sr * 0.09);
-    const buffer = ctx.createBuffer(1, length, sr);
-    const data = buffer.getChannelData(0);
+    const data = new Float32Array(length);
     let phase = 0;
     for (let i = 0; i < length; i++) {
       const t = i / sr;
@@ -214,7 +210,7 @@ export class HandclapEngine {
       phase += (2 * Math.PI * freq) / sr;
       data[i] = Math.max(-0.95, Math.min(0.95, Math.sin(phase) * Math.exp(-t * 36) * 0.92));
     }
-    return buffer;
+    return out.clip(data);
   }
 
   public async loadCustomAudioBuffer(
@@ -224,8 +220,7 @@ export class HandclapEngine {
     if (arrayBuffer.byteLength > MAX_AUDIO_FILE_BYTES) {
       throw new Error('音声ファイルは5MB以下にしてください。');
     }
-    const ctx = this.ensureAudioContext();
-    const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    const decoded = await this.ensureOutput().decode(arrayBuffer.slice(0));
     if (kind === 'key') {
       this.keyPresets.set('custom', decoded);
     } else {
@@ -256,7 +251,7 @@ export class HandclapEngine {
     }
   }
 
-  private resolveBuffer(kind: 'key' | 'scratch'): AudioBuffer | null {
+  private resolveBuffer(kind: 'key' | 'scratch'): SoundClip | null {
     if (kind === 'key') {
       return this.keyPresets.get(this.keyPreset) ?? this.keyPresets.get('light-click') ?? null;
     }
@@ -264,30 +259,16 @@ export class HandclapEngine {
   }
 
   public playPreview(kind: 'key' | 'scratch'): void {
-    const ctx = this.ensureAudioContext();
+    const out = this.ensureOutput();
     const buf = this.resolveBuffer(kind);
-    if (!buf) return;
-    const src = ctx.createBufferSource();
-    const gain = ctx.createGain();
-    src.buffer = buf;
-    gain.gain.value = Math.max(0.1, this.volume);
-    src.connect(gain);
-    gain.connect(ctx.destination);
-    src.start(ctx.currentTime);
+    if (buf) out.play(buf, out.bus(Math.max(0.1, this.volume)), { atSec: out.clock.currentTime });
   }
 
-  public scheduleCalibrationClick(atCtxSec: number, accent: boolean): AudioBufferSourceNode | null {
-    const ctx = this.ensureAudioContext();
+  public scheduleCalibrationClick(atCtxSec: number, accent: boolean): SoundVoice | null {
+    const out = this.ensureOutput();
     const buf = this.metroBuffers.get(accent ? 'accent' : 'quarter');
     if (!buf) return null;
-    const src = ctx.createBufferSource();
-    const gain = ctx.createGain();
-    src.buffer = buf;
-    gain.gain.value = Math.max(0.35, this.volume * 0.9);
-    src.connect(gain);
-    gain.connect(ctx.destination);
-    src.start(Math.max(ctx.currentTime, atCtxSec));
-    return src;
+    return out.play(buf, out.bus(Math.max(0.35, this.volume * 0.9)), { atSec: Math.max(out.clock.currentTime, atCtxSec) });
   }
 
   public updateAudioConfig(
@@ -318,7 +299,7 @@ export class HandclapEngine {
     this.metronomeEighthVolume = Math.max(0, Math.min(1, eighthVolume));
     this.metronomeOffbeatVolume = Math.max(0, Math.min(1, offbeatVolume));
 
-    if (!wasEnabled && enabled && this.playing && this.ctx) {
+    if (!wasEnabled && enabled && this.playing && this.out) {
       this.rewindGuideTo(this.getCurrentTimeMs());
     }
   }
@@ -356,8 +337,8 @@ export class HandclapEngine {
 
   private buildMixer(fromMs: number): void {
     this.mixer?.dispose();
-    this.mixer = this.bmsSound && new BmsMixer(this.ensureAudioContext(), this.bmsSound, this.notes, this.bmsOptions);
-    if (this.capture) this.mixer?.connect(this.capture);
+    this.mixer = this.bmsSound && new BmsMixer(this.ensureOutput(), this.bmsSound, this.notes, this.bmsOptions);
+    if (this.recording) this.mixer?.record();
     this.mixer?.rewind(fromMs, this.mixerClock());
   }
 
@@ -369,10 +350,10 @@ export class HandclapEngine {
     const safeRate = Math.max(RATE_MIN, Math.min(RATE_MAX, Number(rate.toFixed(2))));
     if (Math.abs(safeRate - this.playbackRate) < 0.001) return;
 
-    if (this.playing && this.ctx) {
+    if (this.playing && this.out) {
       const nowChartMs = this.getCurrentTimeMs();
       this.anchorChartTimeMs = nowChartMs;
-      this.anchorCtxTime = this.ctx.currentTime;
+      this.anchorCtxTime = this.out.clock.currentTime;
       this.playbackRate = safeRate;
       this.cancelScheduledNodes();
       this.lastKeyTriggerSec = -1;
@@ -395,7 +376,7 @@ export class HandclapEngine {
   }
 
   public start(notes: ChartNote[], startFromMs: number, preRollMs = 0, rate?: number): void {
-    const ctx = this.ensureAudioContext();
+    const out = this.ensureOutput();
     this.stopSchedulerAndNodes();
 
     if (rate !== undefined) {
@@ -406,7 +387,7 @@ export class HandclapEngine {
     this.targetStartMs = Math.max(0, startFromMs);
     this.pausedTimeMs = this.targetStartMs;
     this.anchorChartTimeMs = this.targetStartMs;
-    this.anchorCtxTime = ctx.currentTime + preRollMs / 1000;
+    this.anchorCtxTime = out.clock.currentTime + preRollMs / 1000;
     this.lastKeyTriggerSec = -1;
     this.lastScratchTriggerSec = -1;
     this.playing = true;
@@ -468,19 +449,19 @@ export class HandclapEngine {
   }
 
   public chartMsAtCtxSec(ctxSec: number): number {
-    if (!this.playing || !this.ctx) return this.pausedTimeMs;
+    if (!this.playing || !this.out) return this.pausedTimeMs;
     const elapsedSec = ctxSec - this.anchorCtxTime;
     return this.anchorChartTimeMs + elapsedSec * 1000 * this.playbackRate;
   }
 
   public getCurrentTimeMs(): number {
-    if (!this.playing || !this.ctx) return this.pausedTimeMs;
-    return this.chartMsAtCtxSec(this.ctx.currentTime);
+    if (!this.playing || !this.out) return this.pausedTimeMs;
+    return this.chartMsAtCtxSec(this.out.clock.currentTime);
   }
 
   public getCountdownMs(): number {
-    if (!this.playing || !this.ctx) return 0;
-    const remainSec = this.anchorCtxTime - this.ctx.currentTime;
+    if (!this.playing || !this.out) return 0;
+    const remainSec = this.anchorCtxTime - this.out.clock.currentTime;
     return remainSec > 0 && this.anchorChartTimeMs <= this.targetStartMs + 1
       ? remainSec * 1000
       : 0;
@@ -523,26 +504,22 @@ export class HandclapEngine {
     this.mixer?.stopAll();
   }
 
-  private scheduleBuffer(buf: AudioBuffer, targetSec: number, gainValue: number): void {
-    if (!this.ctx || gainValue <= 0.001) return;
-    const src = this.ctx.createBufferSource();
-    const gain = this.ctx.createGain();
-    src.buffer = buf;
-    gain.gain.value = gainValue;
-    src.connect(gain);
-    gain.connect(this.ctx.destination);
-    if (this.capture) gain.connect(this.capture);
-    this.scheduledNodes.add(src);
-    src.onended = () => {
-      this.scheduledNodes.delete(src);
+  private scheduleBuffer(buf: SoundClip, targetSec: number, gainValue: number): void {
+    const out = this.out;
+    if (!out || gainValue <= 0.001) return;
+    const bus = out.bus(gainValue);
+    if (this.recording) bus.record();
+    const voice = out.play(buf, bus, { atSec: Math.max(out.clock.currentTime, targetSec) });
+    this.scheduledNodes.add(voice);
+    voice.onended = () => {
+      this.scheduledNodes.delete(voice);
     };
-    src.start(Math.max(this.ctx.currentTime, targetSec));
   }
 
   private scheduleAhead(): void {
-    if (!this.playing || !this.ctx) return;
+    if (!this.playing || !this.out) return;
     const lookaheadSec = 0.1;
-    const horizonTimeSec = this.ctx.currentTime + lookaheadSec;
+    const horizonTimeSec = this.out.clock.currentTime + lookaheadSec;
 
     this.mixer?.schedule(horizonTimeSec, this.mixerClock());
 
@@ -556,7 +533,7 @@ export class HandclapEngine {
       this.nextIndex++;
 
       if (this.volume <= 0.001) continue;
-      if (targetSec < this.ctx.currentTime - 0.015) continue;
+      if (targetSec < this.out.clock.currentTime - 0.015) continue;
 
       const isScratch = note.l === 0;
       if (isScratch && !this.scratchEnabled) continue;
@@ -591,7 +568,7 @@ export class HandclapEngine {
         if (targetSec > horizonTimeSec) break;
         const sub = this.nextGuideSubBeat++;
 
-        if (targetSec < this.ctx.currentTime - 0.015) continue;
+        if (targetSec < this.out.clock.currentTime - 0.015) continue;
 
         const posInBar = ((sub % 16) + 16) % 16;
         let toneKind: MetronomeToneKind;

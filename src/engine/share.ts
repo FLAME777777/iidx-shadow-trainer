@@ -44,6 +44,7 @@ import type {
   SoflanType,
   StairsDivision,
 } from './types';
+import { storage } from '../platform/storage';
 
 const SETTINGS_KEY = storageKey('play-settings-v1');
 const SAVED_CHARTS_KEY = storageKey('saved-charts-v1');
@@ -474,7 +475,7 @@ function sanitizeColors(raw: Partial<NoteColors>): NoteColors {
 
 export function loadPlaySettings(): PlaySettings {
   try {
-    const raw = window.localStorage.getItem(SETTINGS_KEY);
+    const raw = storage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_PLAY_SETTINGS, colors: { ...DEFAULT_NOTE_COLORS } };
     const obj = JSON.parse(raw) as Partial<PlaySettings>;
     const d = DEFAULT_PLAY_SETTINGS;
@@ -602,7 +603,7 @@ export function loadPlaySettings(): PlaySettings {
 
 export function savePlaySettings(settings: PlaySettings): void {
   try {
-    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    storage.setItem(SETTINGS_KEY, JSON.stringify(settings));
   } catch {
     // 無視
   }
@@ -610,7 +611,7 @@ export function savePlaySettings(settings: PlaySettings): void {
 
 export function loadSavedCharts(): SavedChartItem[] {
   try {
-    const raw = window.localStorage.getItem(SAVED_CHARTS_KEY);
+    const raw = storage.getItem(SAVED_CHARTS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -647,7 +648,7 @@ export function loadSavedCharts(): SavedChartItem[] {
 
 export function saveSavedCharts(items: SavedChartItem[]): void {
   try {
-    window.localStorage.setItem(SAVED_CHARTS_KEY, JSON.stringify(items.slice(0, 100)));
+    storage.setItem(SAVED_CHARTS_KEY, JSON.stringify(items.slice(0, 100)));
   } catch {
     // 無視
   }

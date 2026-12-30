@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { TRAIT_LABELS } from '../engine/chartTraits';
 import type { TraitTag } from '../engine/chartTraits';
-import { downloadBlob } from '../engine/resultImage';
+import { saveFile } from '../platform/files';
 import { loadRefits, refitsCsv } from '../engine/refitStats';
 
 /** 自動の作り直しの集計。ふだんは見る必要がないので畳んでおく */
@@ -28,7 +28,7 @@ export function RefitStatsPanel() {
           </tbody>
         </table>
       )}
-      <button className="btn btn-sm" onClick={() => downloadBlob(new Blob([`\uFEFF${refitsCsv(rows)}`], { type: 'text/csv' }), 'refit-stats.csv')}>集計を書き出す（CSV）</button>
+      <button className="btn btn-sm" onClick={() => saveFile(new Blob([`\uFEFF${refitsCsv(rows)}`], { type: 'text/csv' }), 'refit-stats.csv')}>集計を書き出す（CSV）</button>
     </details>
   );
 }

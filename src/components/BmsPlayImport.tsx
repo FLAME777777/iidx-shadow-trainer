@@ -1,6 +1,7 @@
 import { libraryChanged, requestLibrary } from '../engine/bms/library';
 import { clearPlays } from '../engine/bms/playStore';
 import { useLibraryStatus } from '../useBmsLibrary';
+import { FilePick } from './FilePick';
 
 /** beatoraja・LR2 のプレイ記録を取り込む。ファイルは端末の中だけで読む */
 export function BmsPlayImport({ playCount }: { playCount?: number }) {
@@ -13,19 +14,7 @@ export function BmsPlayImport({ playCount }: { playCount?: number }) {
         まとめて選べます。ファイルは端末の外に送りません。何度取り込んでも、同じ記録は増えません。
       </p>
       <div className="bms-tools">
-        <label className="btn btn-sm btn-primary">
-          記録ファイルを選ぶ
-          <input
-            type="file"
-            accept=".db"
-            multiple
-            hidden
-            onChange={(e) => {
-              requestLibrary('import', [...(e.target.files ?? [])]);
-              e.target.value = '';
-            }}
-          />
-        </label>
+        <FilePick look="btn-sm btn-primary" label="記録ファイルを選ぶ" accept=".db" multiple onPick={(files) => requestLibrary('import', files)} />
         {(playCount ?? 0) > 0 && (
           <button
             className="btn btn-sm btn-danger"

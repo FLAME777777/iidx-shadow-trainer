@@ -41,7 +41,7 @@ export function useBmsSound(
       last = null;
       if (pending) pending.current = true;
       status.set('音を読み込み中…');
-      loadBmsSound(md5, engine.ensureAudioContext(), () => canceled, (text) => !canceled && status.set(text))
+      loadBmsSound(md5, engine.ensureOutput(), () => canceled, (text) => !canceled && status.set(text))
         .catch(() => null)
         .then((loaded) => {
           if (canceled) return;

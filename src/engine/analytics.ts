@@ -16,6 +16,7 @@ import type {
   PlayHistoryEntry,
   WeaknessMenuItem,
 } from './types';
+import { storage } from '../platform/storage';
 
 const PLAY_HISTORY_KEY = storageKey('play-history-v1');
 const MAX_HISTORY_ENTRIES = 300;
@@ -312,7 +313,7 @@ export function sanitizeHistoryEntry(item: Record<string, unknown>): PlayHistory
 export function loadPlayHistory(): PlayHistoryEntry[] {
   if (typeof window === 'undefined') return [];
   try {
-    const raw = window.localStorage.getItem(PLAY_HISTORY_KEY);
+    const raw = storage.getItem(PLAY_HISTORY_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -329,7 +330,7 @@ export function loadPlayHistory(): PlayHistoryEntry[] {
 export function savePlayHistory(entries: readonly PlayHistoryEntry[]): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(
+    storage.setItem(
       PLAY_HISTORY_KEY,
       JSON.stringify(entries.slice(0, MAX_HISTORY_ENTRIES))
     );
@@ -341,7 +342,7 @@ export function savePlayHistory(entries: readonly PlayHistoryEntry[]): void {
 export function clearPlayHistory(): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.removeItem(PLAY_HISTORY_KEY);
+    storage.removeItem(PLAY_HISTORY_KEY);
   } catch {
     // 無視
   }

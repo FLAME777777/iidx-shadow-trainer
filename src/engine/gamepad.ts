@@ -1,5 +1,8 @@
 import { storageKey } from './identity';
 import type { CaptureTarget, ControllerMapping, InputEdgeKind } from './types';
+import { storage } from '../platform/storage';
+import { input } from '../platform/input';
+import type { PadState } from '../platform/input';
 
 const STORAGE_KEY = storageKey('controller-mapping-v1');
 
@@ -16,7 +19,7 @@ export const DEFAULT_CONTROLLER_MAPPING: ControllerMapping = {
 
 export function loadControllerMapping(): ControllerMapping {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = storage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_CONTROLLER_MAPPING, keys: [...DEFAULT_CONTROLLER_MAPPING.keys] };
     const parsed = JSON.parse(raw) as Partial<ControllerMapping>;
     if (
@@ -51,7 +54,7 @@ export function loadControllerMapping(): ControllerMapping {
 
 export function saveControllerMapping(mapping: ControllerMapping): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(mapping));
+    storage.setItem(STORAGE_KEY, JSON.stringify(mapping));
   } catch {
     // プライベートモード等で保存不可の場合は無視
   }
@@ -169,12 +172,9 @@ export class ControllerManager {
     };
   }
 
-  private findPreferredGamepad(): Gamepad | null {
-    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
-      return null;
-    }
-    const pads = navigator.getGamepads();
-    let fallback: Gamepad | null = null;
+  private findPreferredGamepad(): PadState | null {
+    const pads = input.pads();
+    let fallback: PadState | null = null;
     for (const pad of pads) {
       if (!pad) continue;
       if (!fallback) fallback = pad;
@@ -192,7 +192,7 @@ export class ControllerManager {
     return fallback;
   }
 
-  private isPressed(gp: Gamepad, btnIndex: number): boolean {
+  private isPressed(gp: PadState, btnIndex: number): boolean {
     if (btnIndex < 0 || btnIndex >= gp.buttons.length) return false;
     return Boolean(gp.buttons[btnIndex]?.pressed);
   }
@@ -388,7 +388,7 @@ export class ControllerManager {
     }
   }
 
-  private handleCapture(gp: Gamepad, actions: ControllerActions): void {
+  private handleCapture(gp: PadState, actions: ControllerActions): void {
     const target = this.captureTarget;
     if (!target) return;
 

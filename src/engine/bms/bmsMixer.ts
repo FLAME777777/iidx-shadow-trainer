@@ -1,3 +1,5 @@
+import type { SoundBus, SoundClip, SoundOutput, SoundVoice } from '../../platform/sound';
+
 /** BMS の音。ファイルの中身は端末の中だけで読み、どこにも送らない */
 export interface BmsSound {
   /** BGM として勝手に鳴る音 */
@@ -5,7 +7,7 @@ export interface BmsSound {
   /** ノーツの番号から、その音へ */
   keys: ReadonlyMap<number, string>;
   /** 番号から音へ。鳴らせるものだけ。読み込めなかったものは入らない */
-  buffers: ReadonlyMap<string, AudioBuffer>;
+  buffers: ReadonlyMap<string, SoundClip>;
 }
 
 export interface BmsSoundOptions {
@@ -35,26 +37,24 @@ const TAIL_SEC = 20;
  * 同じ番号の音は1つしか鳴らない（鳴っている途中でもう一度鳴らすと、前の音を止めて頭から）という BMS の決まりに合わせる。
  */
 export class BmsMixer {
-  private readonly ctx: BaseAudioContext;
-  private readonly bgmGain: GainNode;
-  private readonly keyGain: GainNode;
+  private readonly out: SoundOutput;
+  private readonly bgm: SoundBus;
+  private readonly keys: SoundBus;
   private readonly sound: BmsSound;
   private readonly events: TimedSound[];
-  private readonly live = new Map<string, AudioBufferSourceNode>();
-  private readonly nodes = new Set<AudioBufferSourceNode>();
+  private readonly live = new Map<string, SoundVoice>();
+  private readonly nodes = new Set<SoundVoice>();
   private options: BmsSoundOptions;
   /** レーンごとの、音のあるノーツ */
   private readonly lanes: { timeMs: number; id: string }[][] = Array.from({ length: 8 }, () => []);
   private next = 0;
 
-  constructor(ctx: BaseAudioContext, sound: BmsSound, notes: readonly { id: number; timeMs: number; l: number }[], options: BmsSoundOptions) {
-    this.ctx = ctx;
+  constructor(out: SoundOutput, sound: BmsSound, notes: readonly { id: number; timeMs: number; l: number }[], options: BmsSoundOptions) {
+    this.out = out;
     this.sound = sound;
     this.options = options;
-    this.bgmGain = ctx.createGain();
-    this.keyGain = ctx.createGain();
-    this.connect(ctx.destination);
-    this.setOptions(options);
+    this.bgm = out.bus(options.bgmVolume);
+    this.keys = out.bus(options.keyVolume);
     const keys = notes.flatMap((n): TimedSound[] => {
       const id = sound.keys.get(n.id);
       return id === undefined ? [] : [{ timeMs: n.timeMs, id, key: true }];
@@ -66,15 +66,16 @@ export class BmsMixer {
     this.events = [...sound.bgm.map((b): TimedSound => ({ ...b, key: false })), ...keys].sort((a, b) => a.timeMs - b.timeMs);
   }
 
-  connect(target: AudioNode): void {
-    this.bgmGain.connect(target);
-    this.keyGain.connect(target);
+  /** 録画にも流す */
+  record(): void {
+    this.bgm.record();
+    this.keys.record();
   }
 
   setOptions(options: BmsSoundOptions): void {
     this.options = options;
-    this.bgmGain.gain.value = options.bgmVolume;
-    this.keyGain.gain.value = options.keyVolume;
+    this.bgm.setVolume(options.bgmVolume);
+    this.keys.setVolume(options.keyVolume);
   }
 
   /** 途中から始める。前に鳴り始めて、まだ続いているはずの音も、続きから鳴らす */
@@ -97,7 +98,7 @@ export class BmsMixer {
       if (at > horizonSec) return;
       if (!this.plays(e)) continue;
       // 予約が間に合わなかった音は、遅れた分だけ先から鳴らして、ほかの音とそろえる
-      const late = Math.max(0, this.ctx.currentTime - at) * clock.rate;
+      const late = Math.max(0, this.out.clock.currentTime - at) * clock.rate;
       if (late < (this.sound.buffers.get(e.id)?.duration ?? 0)) this.play(e.id, at, clock.rate, e.key, late);
     }
   }
@@ -109,13 +110,13 @@ export class BmsMixer {
       (best, n) => (best && Math.abs(best.timeMs - chartMs) <= Math.abs(n.timeMs - chartMs) ? best : n),
       null
     );
-    if (near) this.play(near.id, this.ctx.currentTime, rate, true, 0);
+    if (near) this.play(near.id, this.out.clock.currentTime, rate, true, 0);
   }
 
   /** 譜面が終わったあと、残りの BGM を余韻として流す */
   playTail(clock: MixerClock): void {
-    this.schedule(this.ctx.currentTime + TAIL_SEC, clock);
-    for (const node of this.live.values()) node.stop(this.ctx.currentTime + TAIL_SEC);
+    this.schedule(this.out.clock.currentTime + TAIL_SEC, clock);
+    for (const node of this.live.values()) node.stop(this.out.clock.currentTime + TAIL_SEC);
   }
 
   stopAll(): void {
@@ -126,8 +127,8 @@ export class BmsMixer {
 
   dispose(): void {
     this.stopAll();
-    this.bgmGain.disconnect();
-    this.keyGain.disconnect();
+    this.bgm.close();
+    this.keys.close();
   }
 
   private plays(e: TimedSound): boolean {
@@ -137,19 +138,15 @@ export class BmsMixer {
   private play(id: string, atSec: number, rate: number, key: boolean, offsetSec: number): void {
     const buffer = this.sound.buffers.get(id);
     if (!buffer) return;
-    const at = Math.max(this.ctx.currentTime, atSec);
+    const at = Math.max(this.out.clock.currentTime, atSec);
     this.live.get(id)?.stop(at);
-    const node = this.ctx.createBufferSource();
-    node.buffer = buffer;
     // 速さを変えると高さも変わる。譜面の時刻とは、ずれない
-    node.playbackRate.value = rate;
-    node.connect(key ? this.keyGain : this.bgmGain);
+    const node = this.out.play(buffer, key ? this.keys : this.bgm, { atSec: at, rate, offsetSec });
     this.nodes.add(node);
     this.live.set(id, node);
     node.onended = () => {
       this.nodes.delete(node);
       if (this.live.get(id) === node) this.live.delete(id);
     };
-    node.start(at, offsetSec);
   }
 }

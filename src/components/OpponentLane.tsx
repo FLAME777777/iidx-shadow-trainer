@@ -8,6 +8,7 @@ import type { Arena } from '../useArena';
 import { GhostCanvas } from './GhostCanvas';
 import type { LanePlayer } from './GhostCanvas';
 import { PLACEMENT_LABELS } from './placementOptions';
+import { storage } from '../platform/storage';
 
 const SHOW_KEY = storageKey('arena-opponent-lane');
 
@@ -21,7 +22,7 @@ interface OpponentLaneProps {
 /** 対戦相手1人のレーンを、少し遅らせて見せる */
 export function OpponentLane({ arena: { client, state }, settings, nowMs }: OpponentLaneProps) {
   const { room, myId } = state;
-  const [show, setShow] = useState(() => localStorage.getItem(SHOW_KEY) !== 'off');
+  const [show, setShow] = useState(() => storage.getItem(SHOW_KEY) !== 'off');
   const [picked, setPicked] = useState<string | null>(null);
 
   const others = room?.players.filter((p) => p.id !== myId && p.placement !== null) ?? [];
@@ -45,7 +46,7 @@ export function OpponentLane({ arena: { client, state }, settings, nowMs }: Oppo
   const toggle = (): void => {
     setShow(!show);
     try {
-      localStorage.setItem(SHOW_KEY, show ? 'off' : 'on');
+      storage.setItem(SHOW_KEY, show ? 'off' : 'on');
     } catch {
       // 覚えられなくても、切り替えはできる
     }

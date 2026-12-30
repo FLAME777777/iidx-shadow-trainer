@@ -1,5 +1,6 @@
 import { storageKey } from './identity';
 import type { InputEdgeKind, PlaySide } from './types';
+import { storage } from '../platform/storage';
 
 /** 皿は2つのキー。交互に押せば、皿を往復させるのと同じになる */
 export interface SideKeys {
@@ -41,14 +42,14 @@ export function parseKeyboard(raw: unknown): KeyboardMapping {
 
 export function loadKeyboard(): KeyboardMapping {
   try {
-    return parseKeyboard(JSON.parse(localStorage.getItem(KEY) ?? 'null'));
+    return parseKeyboard(JSON.parse(storage.getItem(KEY) ?? 'null'));
   } catch {
     return DEFAULT_KEYBOARD;
   }
 }
 export function saveKeyboard(mapping: KeyboardMapping): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(mapping));
+    storage.setItem(KEY, JSON.stringify(mapping));
   } catch {
     // 保存できなくても、開いている間は使える
   }

@@ -15,18 +15,10 @@ import type { RivalReport, Tally } from '../engine/versus/rivalCard';
 import { loadChallenges, removeChallenge, removeRival, saveChallenge, saveRival } from '../engine/versus/rivalStore';
 import { useAbility } from '../useAbility';
 import { useLibraryStatus } from '../useBmsLibrary';
-import { FileButton } from './FileButton';
+import { FilePick } from './FilePick';
+import { saveJson } from '../platform/files';
 
 const RECENT_RUNS = 20;
-
-function download(text: string, name: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const date = (v: number | string): string => new Date(v).toLocaleDateString('ja-JP');
@@ -132,7 +124,7 @@ export function RivalView({ runs, onLoadSavedChart, onUpdateSettings }: RivalVie
 
   const exportCard = () => run(async () => {
     requireName();
-    download(await askAbility('card', player, revision), `rival-card-${player.name}.json`);
+    saveJson(await askAbility('card', player, revision), `rival-card-${player.name}.json`);
     return 'ライバルカードを書き出しました。相手に渡してください。';
   });
   const importCard = (file: File) => run(async () => {
@@ -146,7 +138,7 @@ export function RivalView({ runs, onLoadSavedChart, onUpdateSettings }: RivalVie
     requireName();
     const bundle = await loadRunBundle(record);
     if (!bundle) throw new Error('打鍵の記録が残っていません');
-    download(serializeChallenge(bundle, player), `challenge-${player.name}-${record.id.slice(0, 8)}.json`);
+    saveJson(serializeChallenge(bundle, player), `challenge-${player.name}-${record.id.slice(0, 8)}.json`);
     return '挑戦状を書き出しました。相手が読み込むと、同じ譜面で挑めます。';
   });
   const receive = (file: File) => run(async () => {
@@ -192,7 +184,7 @@ export function RivalView({ runs, onLoadSavedChart, onUpdateSettings }: RivalVie
       </p>
       <div className="bms-tools">
         <button className="btn btn-sm btn-primary" onClick={() => void exportCard()}>自分のカードを書き出す</button>
-        <FileButton label="相手のカードを読み込む" onFile={(f) => void importCard(f)} />
+        <FilePick label="相手のカードを読み込む" accept=".json,application/json" onPick={([f]) => void importCard(f)} />
       </div>
       {rivals.error && <div className="error-text" role="alert">{rivals.error}</div>}
       {rivals.data?.map((r) => (
@@ -204,7 +196,7 @@ export function RivalView({ runs, onLoadSavedChart, onUpdateSettings }: RivalVie
         自分が通したプレイを、打鍵ごと相手に送ります。相手はまったく同じ譜面・配置・速度・判定幅で挑めます。受け取った成績は、打鍵から採点し直して確かめます。勝敗は EX スコアで決まります。
       </p>
       <div className="bms-tools">
-        <FileButton primary label="挑戦状を読み込む" onFile={(f) => void receive(f)} />
+        <FilePick look="btn-sm btn-primary" label="挑戦状を読み込む" accept=".json,application/json" onPick={([f]) => void receive(f)} />
       </div>
       {challenges.map((c) => {
         const result = challengeResult(c, runs);

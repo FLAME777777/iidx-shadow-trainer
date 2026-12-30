@@ -13,10 +13,12 @@ import type { CountermeasureLaunchSpec } from '../engine/types';
 import { DomainContext, useAbility } from '../useAbility';
 import { useLibraryStatus } from '../useBmsLibrary';
 import { AbilityPanel } from './AbilityPanel';
-import { BmsFolderButton } from './BmsFolderButton';
+import { FilePick } from './FilePick';
+import { requestLibrary } from '../engine/bms/library';
 import { BmsPlayImport } from './BmsPlayImport';
 import { IidxImport } from './IidxImport';
 import { WeakPractice } from './WeakPractice';
+import { storage } from '../platform/storage';
 
 const FOLDERS = [
   { id: 'fifty', label: 'リコメンド50選', note: '今遊んだら、ランプを更新できる見込みが 45〜85% の譜面' },
@@ -157,7 +159,7 @@ const DOMAINS: { id: Domain; label: string }[] = [{ id: 'bms', label: 'BMS' }, {
 
 /** BMS と IIDX は、記録も難しさのものさしも別々に扱う */
 export function RecommendView({ runs, onLaunchSpec }: { runs: readonly RunRecord[]; onLaunchSpec: OnLaunchSpec }) {
-  const [domain, setDomain] = useState<Domain>(() => (localStorage.getItem(DOMAIN_KEY) === 'iidx' ? 'iidx' : 'bms'));
+  const [domain, setDomain] = useState<Domain>(() => (storage.getItem(DOMAIN_KEY) === 'iidx' ? 'iidx' : 'bms'));
   return (
     <DomainContext value={domain}>
       <div className="mode-pills" role="group" aria-label="どちらの記録で見るか">
@@ -169,7 +171,7 @@ export function RecommendView({ runs, onLaunchSpec }: { runs: readonly RunRecord
             onClick={() => {
               setDomain(d.id);
               try {
-                localStorage.setItem(DOMAIN_KEY, d.id);
+                storage.setItem(DOMAIN_KEY, d.id);
               } catch {
                 // 保存できなくても、開いている間は使える
               }
@@ -211,7 +213,7 @@ function Recommend({ domain, onLaunchSpec, runs }: { runs: readonly RunRecord[];
       )}
       {isBms ? <BmsPlayImport /> : <IidxImport analyzed={counts?.analyzed ?? 0} />}
       {isBms && <div className="bms-tools">
-        <BmsFolderButton />
+        <FilePick look="btn-sm btn-primary" label="BMS フォルダを解析する" folder onPick={(files) => requestLibrary('scan', files)} />
         <label className="panel-sub">
           <input type="checkbox" checked={includeMissing} onChange={(e) => setIncludeMissing(e.target.checked)} /> 手元にない譜面も出す
         </label>

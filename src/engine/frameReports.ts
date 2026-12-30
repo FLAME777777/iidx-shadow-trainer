@@ -1,6 +1,7 @@
 import type { FrameReport } from './frameLog';
 import { storageKey } from './identity';
 import type { ChartData } from './types';
+import { storage } from '../platform/storage';
 
 /**
  * プレイごとのコマの乱れの記録。再生が止まるたびに自動で残り、ボタンは取り出すだけ。
@@ -18,7 +19,7 @@ export const REPORTS_KEPT = 20;
 
 export function loadFrameReports(): SavedFrameReport[] {
   try {
-    const raw: unknown = JSON.parse(localStorage.getItem(KEY) ?? '[]');
+    const raw: unknown = JSON.parse(storage.getItem(KEY) ?? '[]');
     return Array.isArray(raw) ? raw.filter((r): r is SavedFrameReport => typeof r === 'object' && r !== null && typeof r.frames === 'number') : [];
   } catch {
     return [];
@@ -39,7 +40,7 @@ export function saveFrameReport(report: FrameReport, chart: ChartData): SavedFra
   };
   const next = [entry, ...loadFrameReports()].slice(0, REPORTS_KEPT);
   try {
-    localStorage.setItem(KEY, JSON.stringify(next));
+    storage.setItem(KEY, JSON.stringify(next));
   } catch {
     // 保存できなくても、開いている間は取り出せる
   }

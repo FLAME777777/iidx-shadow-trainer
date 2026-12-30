@@ -6,6 +6,7 @@ import { ABILITY_VERSION } from './settings';
 import type { ClearLamp, GaugeType, GeneratorConfig } from '../types';
 import type { Domain } from './domains';
 import type { Practice, PracticeStage } from './practice';
+import { storage } from '../../platform/storage';
 
 /**
  * 練習譜面を出したときの見込みを残しておき、あとで実際の結果と比べる。
@@ -41,7 +42,7 @@ export const entryOf = (practice: Practice, axis: string, domain: Domain, now: n
 
 export function loadPractices(): PracticeEntry[] {
   try {
-    const raw: unknown = JSON.parse(localStorage.getItem(KEY) ?? '[]');
+    const raw: unknown = JSON.parse(storage.getItem(KEY) ?? '[]');
     return Array.isArray(raw) ? (raw as PracticeEntry[]) : [];
   } catch {
     return [];
@@ -50,7 +51,7 @@ export function loadPractices(): PracticeEntry[] {
 
 export function logPractice(entry: PracticeEntry): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify([...loadPractices(), entry].slice(-MAX)));
+    storage.setItem(KEY, JSON.stringify([...loadPractices(), entry].slice(-MAX)));
   } catch {
     // 残せなくても、練習はできる
   }

@@ -7,7 +7,6 @@ import type { ArenaSource } from '../engine/arena/protocol';
 import { bmsToChart } from '../engine/bms/bmsChart';
 import type { BmsSong } from '../engine/bms/bmsFile';
 import { GENERATOR_VERSION } from '../engine/limits';
-import { downloadBlob } from '../engine/resultImage';
 import { loadRunBundle } from '../engine/runStore';
 import type { RunRecord } from '../engine/runTypes';
 import type { ChartData, ChartSource, GaugeType, GeneratorConfig, JudgeTiming, PlacementOption, PlaySettings, SavedChartItem } from '../engine/types';
@@ -18,11 +17,11 @@ import type { StoredTournament } from '../engine/versus/rivalStore';
 import { DEFAULT_DAYS, MAX_SONGS, PERIOD_DAYS, bestRuns, createTournament, mergeEntry, needsDraw, ownEntry, parseEntry, parseTournament, serializeEntry, serializeTournament, songBase, songOf, standings } from '../engine/versus/tournament';
 import type { TournamentSong } from '../engine/versus/tournament';
 import { BmsPicker } from './BmsPicker';
-import { FileButton } from './FileButton';
+import { FilePick } from './FilePick';
 import { PLACEMENT_LABELS } from './placementOptions';
 import { GAUGE_LABELS, TIMING_LABELS } from './ruleLabels';
+import { saveJson } from '../platform/files';
 
-const save = (text: string, name: string): void => downloadBlob(new Blob([text], { type: 'application/json' }), name);
 const when = (ms: number): string => new Date(ms).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 const findOwn = async (source: ChartSource): Promise<ChartData | null> => {
@@ -99,7 +98,7 @@ function CreateForm({ current, settings, run, onCreated }: { current: ArenaSourc
     if (host.name === '') throw new Error('先に、名前を決めてください');
     const tournament = createTournament({ title, host, startsAt: Date.now(), days, rules: { gaugeType, judgeTiming, placements, freeOrder }, songs });
     await onCreated({ id: tournament.id, tournament, entries: [] });
-    save(serializeTournament(tournament), `tournament-${tournament.id}.json`);
+    saveJson(serializeTournament(tournament), `tournament-${tournament.id}.json`);
     setTitle('');
     setSongs([]);
     return `大会ID ${tournament.id} を発行し、大会ファイルを書き出しました。参加する人に渡してください。`;
@@ -168,7 +167,7 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
   });
   const exportEntry = () => run(async () => {
     if (me.name === '') throw new Error('先に、名前を決めてください');
-    save(await serializeEntry(t, me, best, loadRunBundle, baseOf), `entry-${t.id}-${me.name}.json`);
+    saveJson(await serializeEntry(t, me, best, loadRunBundle, baseOf), `entry-${t.id}-${me.name}.json`);
     return '参加ファイルを書き出しました。開催者に渡してください。';
   });
   const receive = (file: File) => run(async () => {
@@ -224,8 +223,8 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
       )}
       <div className="bms-tools">
         <button className="btn btn-sm btn-primary" disabled={best.every((r) => r === null)} onClick={() => void exportEntry()}>参加ファイルを書き出す</button>
-        <FileButton label="参加ファイルを読み込む" onFile={(f) => void receive(f)} />
-        <button className="btn btn-sm" onClick={() => save(serializeTournament(t), `tournament-${t.id}.json`)}>大会ファイルを書き出す</button>
+        <FilePick label="参加ファイルを読み込む" accept=".json,application/json" onPick={([f]) => void receive(f)} />
+        <button className="btn btn-sm" onClick={() => saveJson(serializeTournament(t), `tournament-${t.id}.json`)}>大会ファイルを書き出す</button>
         <button className="btn btn-sm" onClick={onRemove}>一覧から外す</button>
       </div>
     </section>
@@ -289,7 +288,7 @@ export function TournamentView(props: TournamentViewProps) {
             }}
           />
         </label>
-        <FileButton primary label="大会ファイルを読み込んで参加する" onFile={(f) => void join(f)} />
+        <FilePick look="btn-sm btn-primary" label="大会ファイルを読み込んで参加する" accept=".json,application/json" onPick={([f]) => void join(f)} />
       </div>
       {error && <div className="error-text" role="alert">{error}</div>}
       {message && <div className="panel-sub" role="status">{message}</div>}

@@ -2,6 +2,7 @@ import { analyzeBms } from './bmsRadar';
 import type { BmsAnalysis } from './bmsRadar';
 import { md5 } from './md5';
 import { decodeBms, parseBms } from './parseBms';
+import type { SongFile } from '../../platform/files';
 
 /** 選曲画面の1行。譜面の中身は、選ばれたときに読み直す */
 export interface BmsSong {
@@ -9,7 +10,7 @@ export interface BmsSong {
   title: string;
   artist: string;
   level: string;
-  file: File;
+  file: SongFile;
 }
 
 export const isBmsFileName = (name: string): boolean => /\.(bms|bme|bml)$/i.test(name);
@@ -17,7 +18,7 @@ export const isBmsFileName = (name: string): boolean => /\.(bms|bme|bml)$/i.test
 export const headerOf = (source: string, name: string): string =>
   new RegExp(`^\\s*#${name}\\s+(.*)$`, 'im').exec(source)?.[1].trim() ?? '';
 
-export async function readBmsSong(file: File): Promise<BmsSong> {
+export async function readBmsSong(file: SongFile): Promise<BmsSong> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const source = decodeBms(bytes);
   const title = [headerOf(source, 'TITLE'), headerOf(source, 'SUBTITLE')].filter(Boolean).join(' ');

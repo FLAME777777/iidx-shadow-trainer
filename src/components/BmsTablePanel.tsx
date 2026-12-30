@@ -6,6 +6,7 @@ import { libraryChanged } from '../engine/bms/library';
 import { TABLE_PRESETS, resolveTableUrl } from '../engine/bms/tablePresets';
 import { listTables, loadAutoUpdate, removeTable, saveAutoUpdate, saveTable } from '../engine/bms/tableStore';
 import { TableChooser } from './TableChooser';
+import { FilePick } from './FilePick';
 
 const ORDER = new Map(TABLE_PRESETS.map((t, i) => [t.url, i]));
 
@@ -86,19 +87,7 @@ export function BmsTablePanel({ tables, progress, refresh }: ReturnType<typeof u
           onChange={(e) => setUrl(e.target.value)}
         />
         <button className="btn btn-sm btn-primary" type="submit">URL から追加</button>
-        <label className="btn btn-sm">
-          JSON ファイルから追加
-          <input
-            type="file"
-            accept=".json,application/json"
-            multiple
-            hidden
-            onChange={(e) => {
-              void addFiles([...(e.target.files ?? [])]);
-              e.target.value = '';
-            }}
-          />
-        </label>
+        <FilePick label="JSON ファイルから追加" accept=".json,application/json" multiple onPick={(files) => void addFiles(files)} />
       </form>
       {error && <div className="error-text" role="alert">{error}</div>}
       {loading.length > 0 && <div className="panel-sub" role="status">読み込み中: {loading.map((p) => nameOf(p.url)).join('、')}</div>}

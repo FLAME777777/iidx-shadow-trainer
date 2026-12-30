@@ -1,6 +1,7 @@
 import { hash64Hex } from '../chartHash';
 import { storageKey } from '../identity';
 import type { PlacementOption } from '../types';
+import { storage } from '../../platform/storage';
 
 /**
  * 大会の配置の引き方。n 回目の挑戦の Seed を、大会・課題曲・参加者から決める。
@@ -27,7 +28,7 @@ type Counts = Record<string, number>;
 
 function loadCounts(): Counts {
   try {
-    const raw: unknown = JSON.parse(localStorage.getItem(KEY) ?? '{}');
+    const raw: unknown = JSON.parse(storage.getItem(KEY) ?? '{}');
     return typeof raw === 'object' && raw !== null ? (raw as Counts) : {};
   } catch {
     return {};
@@ -41,7 +42,7 @@ export function nextDraw(tournamentId: string, chartHash: string, playerId: stri
   const n = (Number.isInteger(counts[key]) ? counts[key] : 0) + 1;
   if (n > MAX_DRAWS) throw new Error(`配置を引けるのは、1曲につき ${MAX_DRAWS} 回までです`);
   try {
-    localStorage.setItem(KEY, JSON.stringify({ ...counts, [key]: n }));
+    storage.setItem(KEY, JSON.stringify({ ...counts, [key]: n }));
   } catch {
     // 保存できなくても、この回は遊べる
   }
