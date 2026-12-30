@@ -46,7 +46,7 @@ function makeCase(seed: number) {
   setInput({ exact: true, eachChange: nothing, setPlaying: nothing, setLanes: nothing, listenKeys: () => nothing, pads: () => [pad] });
   const controller = new ControllerManager(DEFAULT_CONTROLLER_MAPPING);
   const padActions: ControllerActions = {
-    isPlaying: () => true, onTogglePlay: nothing, onToggleSudden: nothing, onToggleFhs: nothing, onAdjustCoverByScratch: nothing, onAdjustHiSpeed: nothing, onRerollChart: nothing, onConnectionChange: nothing, onCaptureComplete: nothing,
+    isPlaying: () => true, onStopSong: () => undefined, onTogglePlay: nothing, onToggleSudden: nothing, onToggleFhs: nothing, onAdjustCoverByScratch: nothing, onAdjustHiSpeed: nothing, onRerollChart: nothing, onConnectionChange: nothing, onCaptureComplete: nothing,
     onLaneInput: (lane, kind) => kind === 'press' && press(lane),
   };
   const poll = (ms: number) => controller.poll(ms, padActions, ms);

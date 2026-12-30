@@ -34,8 +34,8 @@ const E_ITEMS: {
   desc: string;
 }[] = [
   { target: 'e1', label: 'E1 (START相当)', desc: '停止中: 設定を出す（短押しで固定、長押しは押している間だけ） / プレイ中 連打: SUD+・+皿: 高さ・+E2: FHS' },
-  { target: 'e2', label: 'E2 (EFFECT相当)', desc: '停止中: 設定のカテゴリを送る / プレイ中: E1またはE4と同時押しで FHS 切替、E3と同時押しで中断' },
-  { target: 'e3', label: 'E3 (VEFX相当)', desc: '停止中: 譜面のスタート / プレイ中: E2と同時押しで中断' },
+  { target: 'e2', label: 'E2 (EFFECT相当)', desc: '停止中: 設定のカテゴリを送る / プレイ中: E1またはE4と同時押しで FHS 切替、E3と同時押しで曲を終わらせる（FAILED の画面で押し続けると、同じ譜面をもう一度）' },
+  { target: 'e3', label: 'E3 (VEFX相当)', desc: '停止中: 譜面のスタート / プレイ中: E2と同時押しで曲を終わらせる' },
   { target: 'e4', label: 'E4 (プレイ中E1)', desc: 'プレイ中: E1と同等 / 停止中: 新譜面生成' },
 ];
 

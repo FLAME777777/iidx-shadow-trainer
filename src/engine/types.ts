@@ -514,6 +514,8 @@ export interface ResultSummary {
 export interface PlayResultPayload {
   source?: ChartSource;
   outcome: 'full' | 'partial' | 'loop' | 'interrupted';
+  /** 途中で終わらせた */
+  stopped?: boolean;
   traitLabel: string;
   levelLabel: string;
   tableTag: string;

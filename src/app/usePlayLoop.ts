@@ -10,6 +10,7 @@ import { appendInfiniteMeasures, beatToTimeMs } from '../engine/generator';
 import type { PlacementProcessor } from '../engine/generator';
 import { STEP_UP_MAX } from '../engine/limits';
 import { renderPlayfield } from '../engine/renderer';
+import { QuickRetry } from '../engine/quickRetry';
 import { startGuide } from '../engine/startGuide';
 import type { StartPause } from '../engine/startPause';
 import type { ChartData, CoverMediaAsset, JudgeKind, JudgeLiveSnapshot, JudgeSkinAsset, TimingDiagnosticsSnapshot } from '../engine/types';
@@ -52,6 +53,8 @@ interface PlayLoopInput {
   setLiveGreen: (next: number | ((prev: number) => number)) => void;
   enterHeldRef: RefObject<boolean>;
   setStartHeld: (held: boolean) => void;
+  /** FAILED の画面かリザルトが出ている */
+  failedShownRef: RefObject<boolean>;
 }
 
 /** 画面の更新ごとに、コントローラーを読み、譜面を描き、見逃しを判定する */
@@ -87,6 +90,7 @@ export function usePlayLoop({
   setLiveGreen,
   enterHeldRef,
   setStartHeld,
+  failedShownRef,
 }: PlayLoopInput) {
   const { viewRef, showCalibrationModalRef, showControllerModalRef, settingsRef, actionsRef, menu, session, toJudgeMs, getAudibleChartMs } = pad;
   useEffect(() => {
@@ -97,6 +101,7 @@ export function usePlayLoop({
     let lastClockSampleMs = 0;
     let lastDiagUpdateMs = 0;
     let lastJudgeHudMs = 0;
+    const quickRetry = new QuickRetry();
 
     const frame = (nowMs: number) => {
       const engine = audioRef.current;
@@ -134,6 +139,8 @@ export function usePlayLoop({
 
       input.setPlaying(viewRef.current === 'play' && Boolean(engine?.isPlaying()));
       if (controller && engine) input.eachChange((atMs) => controller.poll(atMs ?? nowMs, padActions(pad, engine, controller, atMs ?? nowMs), atMs));
+      const stopHeld = controller?.isHeld('e2') === true && controller.isHeld('e3');
+      if (quickRetry.tick(viewRef.current === 'play' && failedShownRef.current, stopHeld, perfNow)) actionsRef.current.quickRetry();
 
       const canvas = canvasRef.current;
       if (viewRef.current === 'play' && canvas && engine) {
@@ -302,5 +309,5 @@ export function usePlayLoop({
 
     rafId = window.requestAnimationFrame(frame);
     return () => window.cancelAnimationFrame(rafId);
-  }, [menu, enterHeldRef, setStartHeld]);
+  }, [menu, enterHeldRef, setStartHeld, failedShownRef]);
 }

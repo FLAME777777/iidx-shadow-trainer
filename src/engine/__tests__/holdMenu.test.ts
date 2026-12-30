@@ -53,7 +53,7 @@ describe('コントローラーの E1・E2', () => {
     let pressed: number[] = [];
     vi.stubGlobal('navigator', { getGamepads: () => [{ id: 'IIDX', axes: [0, 0], timestamp: 0, buttons: Array.from({ length: 12 }, (_, i) => ({ pressed: pressed.includes(i) })) }] });
     const actions: ControllerActions = {
-      isPlaying: () => playing, onTogglePlay: () => {}, onToggleSudden: () => log.push('SUD+'), onToggleFhs: () => log.push('FHS'), onAdjustCoverByScratch: () => {},
+      isPlaying: () => playing, onStopSong: () => undefined, onTogglePlay: () => {}, onToggleSudden: () => log.push('SUD+'), onToggleFhs: () => log.push('FHS'), onAdjustCoverByScratch: () => {},
       onAdjustHiSpeed: () => log.push('HS'), onRerollChart: () => {}, onConnectionChange: () => {}, onCaptureComplete: () => {}, onLaneInput: (lane, kind) => log.push(`${lane} ${kind}`),
       menu: () => (playing ? null : { press: () => log.push('出す'), release: () => log.push('離す'), next: () => log.push('次'), key: (lane) => (log.push(`設定${lane}`), true), scratch: () => {} }),
     };

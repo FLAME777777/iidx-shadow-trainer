@@ -78,6 +78,8 @@ export interface ControllerActions {
   /** 始まる前の空白時間 */
   isStarting?: () => boolean;
   onTogglePlay: () => void;
+  /** 曲を終わらせる。続きからは始められない */
+  onStopSong: () => void;
   onToggleSudden: () => void;
   onToggleFhs: () => void;
   onAdjustCoverByScratch: (deltaSteps: number) => void;
@@ -137,7 +139,7 @@ export class ControllerManager {
   }
 
   /** 今そのボタンを押しているか */
-  public isHeld(button: 'e1' | 'e2' | 'e4'): boolean {
+  public isHeld(button: 'e1' | 'e2' | 'e3' | 'e4'): boolean {
     const gp = this.findPreferredGamepad();
     return gp !== null && this.isPressed(gp, this.mapping[button]);
   }
@@ -367,10 +369,12 @@ export class ControllerManager {
       }
     }
 
-    // 始めるのは E3、曲の中断は E2＋E3（INFINITAS と同じ）。始まる前の空白は、どちらでも取りやめる。
-    // 中断した指を離すまでに、また始まらないようにする
+    // 始めるのは E3、曲を終わらせるのは E2＋E3（INFINITAS と同じ）。始まる前の空白は、どちらでも取りやめる。
+    // 押したままやり直しても、もう一度は終わらせない
     const stopChord = e2Down && this.isPressed(gp, this.mapping.e3);
-    if (playing ? stopChord && !this.prevStopChord : rising(this.mapping.e3) && (!e2Down || actions.isStarting?.())) actions.onTogglePlay();
+    if (playing) {
+      if (stopChord && !this.prevStopChord) actions.onStopSong();
+    } else if (rising(this.mapping.e3) && (!e2Down || actions.isStarting?.())) actions.onTogglePlay();
     this.prevStopChord = stopChord;
 
     if (!playing) {

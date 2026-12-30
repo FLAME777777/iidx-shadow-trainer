@@ -54,6 +54,9 @@ export function padActions(c: PadContext, engine: HandclapEngine, controller: Co
       if (onPlay()) actions.togglePlay();
       else if (playView()) actions.retryFromResult('same');
     },
+    onStopSong: () => {
+      if (onPlay()) actions.stopSong();
+    },
     onToggleSudden: () => {
       if (onPlay()) actions.updateWhiteCover({ suddenEnabled: !c.settingsRef.current.suddenEnabled });
     },
