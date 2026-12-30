@@ -1,14 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent } from 'react';
 import './App.css';
 import { CalibrationModal } from './components/CalibrationModal';
 import type { CalibrationTapHandler } from './components/CalibrationModal';
 import { ControllerModal } from './components/ControllerModal';
-import { formatTags } from './components/ChartTraits';
 import { PLACEMENT_OPTIONS } from './components/placementOptions';
 import { QuickOptions } from './components/QuickOptions';
 import type { QuickItem } from './components/QuickOptions';
-import { keyMenu, pressMenu, turnMenu } from './menuInput';
 import { HomeView } from './components/HomeView';
 import type { HomeTab } from './components/HomeView';
 import { BestLane } from './components/BestLane';
@@ -20,117 +17,45 @@ import { soundOf, useBmsSound } from './useBmsSound';
 import type { ResultTab } from './components/ResultView';
 import { SavedRunResult } from './components/SavedRunResult';
 import { ScorePace } from './components/ScorePace';
-import type { ScratchKeysSetting } from './components/ScratchKeysPicker';
 import { HandclapEngine } from './engine/audio';
-import { showingFullCombo } from './engine/fullCombo';
-import type { TraitTag } from './engine/chartTraits';
-import {
-  ClockMap,
-  FrameRateMonitor,
-  normalizeEventTimestamp,
-} from './engine/clock';
-import {
-  ControllerManager,
-  DEFAULT_CONTROLLER_MAPPING,
-  loadControllerMapping,
-  saveControllerMapping,
-} from './engine/gamepad';
-import type { GamepadDebugSnapshot } from './engine/gamepad';
-import {
-  appendInfiniteMeasures,
-  applyLevelScaling,
-  beatToTimeMs,
-  computeActualDensityStats,
-  generateChart,
-  rescaleLevelKeepingEdits,
-} from './engine/generator';
+import { DEFAULT_CONTROLLER_MAPPING } from './engine/gamepad';
+import { beatToTimeMs, computeActualDensityStats, generateChart } from './engine/generator';
 import type { PlacementProcessor } from './engine/generator';
 import { ArenaStandings } from './components/ArenaStandings';
-import { PROGRESS_MS } from './engine/arena/protocol';
-import { computeChartHash } from './engine/chartHash';
 import { useArena } from './useArena';
 import { FrameLog } from './engine/frameLog';
 import { HoldMenu } from './engine/holdMenu';
-import { StartPause } from './engine/startPause';
-import { KeyboardInput, laneOfCode, loadKeyboard, saveKeyboard } from './engine/keyboard';
-import type { KeyboardActions, KeyboardMapping } from './engine/keyboard';
+import { loadKeyboard, saveKeyboard } from './engine/keyboard';
+import type { KeyboardMapping } from './engine/keyboard';
 import { loadFrameReports, saveFrameReport } from './engine/frameReports';
 import { buildPlayChart } from './engine/playChart';
-import { APP_NAME, SHARE_PREFIX } from './engine/identity';
+import { APP_NAME } from './engine/identity';
 import { startSeedingTables } from './engine/bms/tableLoader';
-import { configBandLabel, configLevelLabel, getLevelMeta } from './engine/levels';
-import { whenSteady } from './engine/steadyFrames';
-import { clampGreen, GENERATOR_VERSION } from './engine/limits';
+import { configBandLabel, getLevelMeta } from './engine/levels';
+import { GENERATOR_VERSION } from './engine/limits';
 import { measureScratchKeys, scratchKeyGroup } from './engine/scratchKeys';
-import { JUDGE_OFFSET_MAX, JUDGE_OFFSET_MIN, STEP_UP_MAX } from './engine/limits';
-import {
-  deleteCoverMedia,
-  deleteCustomSoundFile,
-  deleteJudgeSkinImage,
-  disposeCoverMedia,
-  disposeJudgeSkinAsset,
-  loadAllJudgeSkins,
-  loadCoverMedia,
-  loadCustomSoundFile,
-  saveCoverMedia,
-  saveCustomSoundFile,
-  saveJudgeSkinImage,
-} from './engine/mediaStore';
+import { JUDGE_OFFSET_MAX, JUDGE_OFFSET_MIN } from './engine/limits';
 import { PlaySession } from './engine/playSession';
 import { randomSeed } from './engine/prng';
-import {
-  computeEffectiveWhite,
-  computeGreenFromHiSpeed,
-  computeHiSpeed,
-  greenRange,
-  startHiSpeed,
-  renderPlayfield,
-} from './engine/renderer';
+import { computeEffectiveWhite, computeGreenFromHiSpeed, greenRange, startHiSpeed } from './engine/renderer';
 import type { RunBundle, RunOutcome, RunRecord } from './engine/runTypes';
-import type { BestRun } from './engine/playAnalysis';
-import { pickBorrowed } from './ownSetup';
-import type { OwnSetup } from './ownSetup';
-import { songKeyOfChart } from './engine/runIndex';
-import { buildPlayResult, findBestOfSong, loadBestRun } from './playResult';
-import {
-  DEFAULT_GENERATOR_CONFIG,
-  encodeShareCode,
-  loadPlaySettings,
-  loadSavedCharts,
-  savePlaySettings,
-  saveSavedCharts,
-} from './engine/share';
-import { tallied } from './engine/refitStats';
-import { analyzeGenerated, configForTraits, reseedForTraits } from './engine/traitGenerator';
-import { createWarmUpSteps } from './engine/warmUp';
+import { buildPlayResult } from './playResult';
+import { loadPlaySettings } from './engine/share';
+import { analyzeGenerated } from './engine/traitGenerator';
 import { Live, useLiveStore } from './liveStore';
-import { baseHeightAt, fitFrame, playContext, useFrameFit } from './frameFit';
 import { useRunHistory } from './useRunHistory';
 import type { DecodedShareResult } from './engine/share';
 import type {
-  CaptureTarget,
   ChartData,
-  ControllerMapping,
   CountermeasureLaunchSpec,
-  CoverMediaAsset,
-  DifficultyLevel,
   GaugeType,
-  GeneratorConfig,
-  JudgeKind,
   JudgeLiveSnapshot,
-  JudgeSkinAsset,
-  MixableMode,
   PlayResultPayload,
   PlaySettings,
   SavedChartItem,
-  RensaraStyle,
-  TimingDiagnosticsSnapshot,
 } from './engine/types';
-import { copyText } from './platform/files';
-import { input } from './platform/input';
-import type { KeyPress } from './platform/input';
-import { LONG_CHART_MEASURES, RANDOM_PLACEMENTS } from './components/settings/choices';
-import { todayKey, useDailyPractice } from './useDailyPractice';
+import { RANDOM_PLACEMENTS } from './components/settings/choices';
+import type { ControlTab } from './components/settings/choices';
 import { JudgePanel } from './components/settings/JudgePanel';
 import { NoteLookPanel } from './components/settings/NoteLookPanel';
 import { SpeedPanel } from './components/settings/SpeedPanel';
@@ -145,8 +70,25 @@ import { MeasurePanel } from './components/play/MeasurePanel';
 import { TheaterStrip } from './components/play/TheaterStrip';
 import { ControllerBar } from './components/play/ControllerBar';
 import { BmsNow } from './components/settings/BmsNow';
+import { useSkins } from './app/useSkins';
+import { useSoundSettings } from './app/useSoundSettings';
+import { useShareCode } from './app/useShareCode';
+import { useLaneResize } from './app/useLaneResize';
+import { useGeneratorSettings } from './app/useGeneratorSettings';
+import { useHiSpeed } from './app/useHiSpeed';
+import type { LiveMatch, PlayActions } from './app/playActions';
+import { useWarmUp } from './app/useWarmUp';
+import { usePracticeTime } from './app/usePracticeTime';
+import { useController } from './app/useController';
+import { usePlayClock } from './app/usePlayClock';
+import { usePlayKeys } from './app/usePlayKeys';
+import { usePlayLoop } from './app/usePlayLoop';
+import type { PadContext } from './app/padActions';
+import { useArenaMatch } from './app/useArenaMatch';
+import { useBestRun } from './app/useBestRun';
+import { usePlayback } from './app/usePlayback';
+import { useOwnSetup } from './app/useOwnSetup';
 
-type ControlTab = 'basic' | 'generator' | 'display' | 'sound' | 'share';
 const TAB_NAMES: Record<ControlTab, string> = { basic: '基本', generator: '譜面・16段階Lv', display: '判定・表示・詳細', sound: 'サウンド・校正', share: '保存・共有コード' };
 const GAUGE_ORDER: { id: GaugeType; label: string }[] = [{ id: 'normal', label: 'NORMAL' }, { id: 'hard', label: 'HARD' }, { id: 'ex-hard', label: 'EX-HARD' }];
 
@@ -162,71 +104,28 @@ export default function App() {
   const menuRef = useRef<HTMLElement | null>(null);
   /** 選曲から始めた BMS。null なら、下の設定から生成した譜面を流す */
   const [bmsChart, setBmsChart] = useState<ChartData | null>(null);
+  const { genConfig, changeKeySettings, targetTags, selectedPresetId, setGenConfig, setTargetTags, setSelectedPresetId, pendingChangesRef, rerollChart, isGenerating, wantSlope, changeRensaraStyles, toggleTargetTag, changeSlope, handleSelectCnRange, handleSelectLevel, handleSelectPreset, toggleMixMode } = useGeneratorSettings({ setBmsChart, bmsChart });
   /** 選曲した画面。「選曲に戻る」で開く */
   const [pickedFrom, setPickedFrom] = useState<HomeTab>('bms');
   const [attempt, setAttempt] = useState<TournamentAttempt | null>(null);
-  /** アリーナ・大会の設定に切り替える前の、自分の設定。終わったら戻す */
-  const [ownSetup, setOwnSetup] = useState<OwnSetup | null>(null);
   const [matchNotice, setMatchNotice] = useState<string | null>(null);
-  const [genConfig, setGenConfigOnly] = useState<GeneratorConfig>(() => ({
-    ...DEFAULT_GENERATOR_CONFIG,
-  }));
-  /** 生成の設定を触ったら、生成した譜面に戻る */
-  const setGenConfig = useCallback((next: GeneratorConfig | ((prev: GeneratorConfig) => GeneratorConfig)) => {
-    setBmsChart(null);
-    setGenConfigOnly(next);
-  }, []);
-  const [selectedPresetId, setSelectedPresetId] = useState<string>('');
-  /** 利用者が「鍛えたい」と選んだ傾向。実際に出た傾向は traits.tags */
-  const [targetTags, setTargetTags] = useState<TraitTag[]>([]);
-  const [wantSlope, setWantSlope] = useState(false);
   const [settings, setSettings] = useState<PlaySettings>(() => loadPlaySettings());
-  const [savedCharts, setSavedCharts] = useState<SavedChartItem[]>(() => loadSavedCharts());
   const runHistory = useRunHistory();
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const viewRef = useRef(view);
+  viewRef.current = view;
 
   const [isPlaying, setIsPlaying] = useState(false);
   const measureStore = useLiveStore(() => 0);
   const setCurrentMeasure = measureStore.set;
-  const bpmStore = useLiveStore(() => 180);
-  const setLiveBpm = bpmStore.set;
-  const greenStore = useLiveStore(() => settings.greenNumber);
-  const setLiveGreen = greenStore.set;
   const [liveRate, setLiveRate] = useState(settings.playbackRate);
-  const [liveHiSpeed, setLiveHiSpeed] = useState(() =>
-    computeHiSpeed(
-      DEFAULT_GENERATOR_CONFIG.bpm * settings.playbackRate,
-      settings.greenNumber,
-      computeEffectiveWhite(settings)
-    )
-  );
   const [infiniteTick, setInfiniteTick] = useState(0);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [isPreparing, setIsPreparing] = useState(false);
-  const pendingChangesRef = useRef(0);
-  const cancelStartRef = useRef<(() => void) | null>(null);
-  const startedChartRef = useRef<ChartData | null>(null);
-  const [isResizing, setIsResizing] = useState(false);
 
   const [loopSelectMode, setLoopSelectMode] = useState(false);
   const [loopStartMeasure, setLoopStartMeasure] = useState<number | null>(null);
   const [loopEndMeasure, setLoopEndMeasure] = useState<number | null>(null);
 
-  const [saveTitle, setSaveTitle] = useState('');
-  const [saveComment, setSaveComment] = useState('');
-  const [generatedShareCode, setGeneratedShareCode] = useState('');
-  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
-
-  const [customKeyFileName, setCustomKeyFileName] = useState<string | null>(null);
-  const [customScratchFileName, setCustomScratchFileName] = useState<string | null>(null);
-  const [audioError, setAudioError] = useState<string | null>(null);
-
-  const [suddenMedia, setSuddenMedia] = useState<CoverMediaAsset | null>(null);
-  const [liftMedia, setLiftMedia] = useState<CoverMediaAsset | null>(null);
-  const [judgeSkins, setJudgeSkins] = useState<Partial<Record<JudgeKind, JudgeSkinAsset>>>({});
-  const [mediaError, setMediaError] = useState<string | null>(null);
-
-  const [mapping, setMapping] = useState<ControllerMapping>(() => loadControllerMapping());
-  const [connectedGamepad, setConnectedGamepad] = useState<string | null>(null);
   const [showControllerModal, setShowControllerModal] = useState(false);
   const [showCalibrationModal, setShowCalibrationModal] = useState(false);
   /** リザルトを出した時刻。直後の打鍵で閉じてしまわないように使う */
@@ -239,29 +138,7 @@ export default function App() {
   /** 履歴から開いた、保存済みの記録 */
   const [savedRun, setSavedRun] = useState<RunRecord | null>(null);
   const [savedTab, setSavedTab] = useState<ResultTab>('result');
-  /** 今の譜面の自己ベスト */
-  const [bestRun, setBestRun] = useState<BestRun | null>(null);
-  const bestRunRef = useRef(bestRun);
-  bestRunRef.current = bestRun;
-  const dailyStore = useDailyPractice();
-  const setDailyPractice = dailyStore.set;
-  const continuousStore = useLiveStore(() => 0);
-  const setContinuousPlaySec = continuousStore.set;
-
-  const [captureTarget, setCaptureTarget] = useState<CaptureTarget>(null);
-  const [debugSnapshot, setDebugSnapshot] = useState<GamepadDebugSnapshot>({
-    name: null,
-    pressedButtons: [],
-    axes: [],
-  });
-  const diagnosticsStore = useLiveStore<TimingDiagnosticsSnapshot>(() => ({
-    estimatedHz: 60,
-    medianFrameMs: 16.67,
-    isLowRefreshWarning: true,
-    outputLatencyMs: 0,
-    clockMode: 'uninitialized',
-    recordedPressCount: 0,
-  }));
+  const { bumpDailyPress, dailyStore, continuousStore, setContinuousPlaySec } = usePracticeTime({ isPlaying, view });
 
   /** 直前のプレイのコマの乱れ */
   const [frameLog] = useState(() => new FrameLog());
@@ -271,16 +148,13 @@ export default function App() {
   const audioRef = useRef<HandclapEngine | null>(null);
   if (!audioRef.current) audioRef.current = new HandclapEngine();
 
-  const controllerRef = useRef<ControllerManager | null>(null);
-  if (!controllerRef.current) controllerRef.current = new ControllerManager(mapping);
+  const { controllerRef, handleCaptureComplete, setConnectedGamepad, connectedGamepad, mapping, debugSnapshot, captureTarget, setCaptureTarget, setMapping } = useController({ showControllerModal });
 
-  const clockMapRef = useRef<ClockMap | null>(null);
-  const frameMonitorRef = useRef<FrameRateMonitor>(new FrameRateMonitor(30));
   const calibrationTapRef = useRef<CalibrationTapHandler | null>(null);
   const arena = useArena();
   const { client: arenaClient, state: arenaState } = arena;
   /** 今の対戦。null なら対戦中ではない */
-  const matchRef = useRef<{ chartHash: string; started: boolean; hiddenAt?: number } | null>(null);
+  const matchRef = useRef<LiveMatch | null>(null);
   /** 対戦中に画面が裏へ回っている間だけ、元のタブの題名を持つ */
   const titleRef = useRef<string | null>(null);
   const finishMatchRef = useRef<(bundle: RunBundle) => void>(() => {});
@@ -323,138 +197,10 @@ export default function App() {
   // 選んである難易度表の足りないものを読み、古い表を更新する。選ぶ前は何も読まない
   useEffect(startSeedingTables, []);
 
-  useEffect(() => {
-    let mounted = true;
-    void Promise.all([
-      loadCoverMedia('sudden'),
-      loadCoverMedia('lift'),
-      loadCustomSoundFile('key'),
-      loadCustomSoundFile('scratch'),
-      loadAllJudgeSkins(),
-    ]).then(async ([s, l, keySound, scratchSound, loadedSkins]) => {
-      if (!mounted) {
-        disposeCoverMedia(s);
-        disposeCoverMedia(l);
-        Object.values(loadedSkins).forEach((a) => disposeJudgeSkinAsset(a));
-        return;
-      }
-      setSuddenMedia(s);
-      setLiftMedia(l);
-      setJudgeSkins(loadedSkins);
+  const { judgeSkins, suddenMediaRef, liftMediaRef, judgeSkinsRef, suddenMedia, liftMedia, mediaError, handleUploadCoverMedia, handleClearCoverMedia, handleUploadJudgeSkin, handleClearJudgeSkin, customKeyFileName, handleImportAudio, handleDeleteCustomAudio, customScratchFileName, audioError } = useSkins({ audioRef, setSettings });
 
-      let keyRestored = false;
-      if (keySound && audioRef.current) {
-        try {
-          await audioRef.current.loadCustomAudioBuffer('key', keySound.buffer);
-          if (mounted) {
-            setCustomKeyFileName(keySound.name);
-            keyRestored = true;
-          }
-        } catch {
-          keyRestored = false;
-        }
-      }
-
-      let scratchRestored = false;
-      if (scratchSound && audioRef.current) {
-        try {
-          await audioRef.current.loadCustomAudioBuffer('scratch', scratchSound.buffer);
-          if (mounted) {
-            setCustomScratchFileName(scratchSound.name);
-            scratchRestored = true;
-          }
-        } catch {
-          scratchRestored = false;
-        }
-      }
-
-      if (mounted && (!keyRestored || !scratchRestored)) {
-        setSettings((prev) => {
-          const nextKey =
-            !keyRestored && prev.keySoundPreset === 'custom'
-              ? 'light-click'
-              : prev.keySoundPreset;
-          const nextScratch =
-            !scratchRestored && prev.scratchSoundPreset === 'custom'
-              ? 'deep-perc'
-              : prev.scratchSoundPreset;
-          if (nextKey === prev.keySoundPreset && nextScratch === prev.scratchSoundPreset) {
-            return prev;
-          }
-          return { ...prev, keySoundPreset: nextKey, scratchSoundPreset: nextScratch };
-        });
-      }
-    });
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    // 部屋や大会の設定で遊んでいる間に閉じても、次に開いたときは自分の設定に戻る
-    savePlaySettings(ownSetup ? { ...settings, ...ownSetup.settings } : settings);
-  }, [settings, ownSetup]);
-
-  useEffect(() => {
-    saveSavedCharts(savedCharts);
-  }, [savedCharts]);
-
-  // 音声の初期化は 40ms ほどかかり、直後は時計も安定しない。再生より前の、最初の操作で済ませる
-  useEffect(() => {
-    const prepare = () => {
-      audioRef.current?.ensureOutput();
-      stop();
-    };
-    const stopKeys = input.listenKeys({ down: prepare });
-    const stop = () => {
-      window.removeEventListener('pointerdown', prepare);
-      stopKeys();
-    };
-    window.addEventListener('pointerdown', prepare);
-    return stop;
-  }, []);
-
-  const fit = useFrameFit();
-  const laneWidth = settings.laneAuto ? fit.laneWidth : settings.laneWidth;
-  const usesJudgeImage = settings.judgeStyle === 'custom-image';
-  // 判定文字やボムを、プレイ前の手の空いた時間に一度描いておく。ホームにいるうちから始める
-  useEffect(() => {
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      const steps = createWarmUpSteps(
-        settingsRef.current.laneAuto ? fitFrame(window.innerWidth, window.innerHeight).laneWidth : settingsRef.current.laneWidth,
-        window.innerHeight,
-        window.devicePixelRatio || 1,
-        // ボムを切っていても、入れた直後のプレイに備えて描いておく
-        { ...settingsRef.current, bombLevel: 'strong' },
-        judgeSkins
-      );
-      for (const step of steps) {
-        const engine = audioRef.current;
-        if (cancelled || (engine?.isPlaying() && engine.getCountdownMs() <= 0)) return;
-        await step();
-      }
-    }, 60);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-    // 色や幅が変わっても GPU のプログラムは同じなので、描き方の種類が変わるときだけやり直す
-  }, [judgeSkins, usesJudgeImage]);
-
-  useEffect(() => {
-    if (!isPlaying || view !== 'play') return;
-    const id = window.setInterval(() => {
-      const today = todayKey();
-      setDailyPractice((prev) =>
-        prev.date === today
-          ? { ...prev, playSec: prev.playSec + 1 }
-          : { date: today, playSec: 1, presses: 0 }
-      );
-      setContinuousPlaySec((s) => s + 1);
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [isPlaying, view, setDailyPractice, setContinuousPlaySec]);
+  const { isResizing, fit, laneWidth, handleResizeStart } = useLaneResize({ settings, setSettings });
+  useWarmUp({ settings, settingsRef, judgeSkins, audioRef });
 
   const bmsSoundStatus = useLiveStore(() => '');
   const bmsSoundPendingRef = useRef(false);
@@ -474,51 +220,12 @@ export default function App() {
     setLiveJudge(session.judge.getSnapshot());
   }, [session, settings.judgeTiming, setLiveJudge]);
 
-  useEffect(() => {
-    audioRef.current?.updateAudioConfig(
-      settings.keySoundEnabled,
-      settings.scratchSoundEnabled,
-      settings.keySoundPreset,
-      settings.scratchSoundPreset,
-      settings.handclapVolume,
-      settings.audioOffsetMs
-    );
-  }, [
-    settings.keySoundEnabled,
-    settings.scratchSoundEnabled,
-    settings.keySoundPreset,
-    settings.scratchSoundPreset,
-    settings.handclapVolume,
-    settings.audioOffsetMs,
-  ]);
-
-  useEffect(() => {
-    audioRef.current?.updateMetronomeConfig(
-      settings.metronomeEnabled,
-      settings.metronomeQuarterVolume,
-      settings.metronomeEighthVolume,
-      settings.metronomeOffbeatVolume
-    );
-  }, [
-    settings.metronomeEnabled,
-    settings.metronomeQuarterVolume,
-    settings.metronomeEighthVolume,
-    settings.metronomeOffbeatVolume,
-  ]);
-
-  useEffect(() => {
-    controllerRef.current?.setMapping(mapping);
-    saveControllerMapping(mapping);
-  }, [mapping]);
+  useSoundSettings({ audioRef, settings });
 
   const chartRef = useRef(chart);
   chartRef.current = chart;
   const processorRef = useRef<PlacementProcessor>(placementProcessor);
   processorRef.current = placementProcessor;
-  const settingsRef = useRef(settings);
-  settingsRef.current = settings;
-  const viewRef = useRef(view);
-  viewRef.current = view;
   const [keyboardMapping, setKeyboardMapping] = useState(loadKeyboard);
   const keyboardMappingRef = useRef(keyboardMapping);
   keyboardMappingRef.current = keyboardMapping;
@@ -534,12 +241,6 @@ export default function App() {
   const overlayOpen = playResult !== null || replayBundle !== null || savedRun !== null;
   const overlayRef = useRef(overlayOpen);
   overlayRef.current = overlayOpen;
-  const suddenMediaRef = useRef(suddenMedia);
-  suddenMediaRef.current = suddenMedia;
-  const liftMediaRef = useRef(liftMedia);
-  liftMediaRef.current = liftMedia;
-  const judgeSkinsRef = useRef(judgeSkins);
-  judgeSkinsRef.current = judgeSkins;
   const loopRangeRef = useRef<{ start: number | null; end: number | null }>({
     start: loopStartMeasure,
     end: loopEndMeasure,
@@ -547,33 +248,10 @@ export default function App() {
   const loopSourceRef = useRef('');
   loopRangeRef.current = { start: loopStartMeasure, end: loopEndMeasure };
 
-  const liveHiSpeedRef = useRef(liveHiSpeed);
-  const liveBpmRef = useRef(bpmStore.get());
   const liveRateRef = useRef(liveRate);
   const lastStepUpBlockRef = useRef(0);
-  /** プレイ中の、いちばん新しい緑数字。次の始まりへ引き継いだら null */
-  const playedGreenRef = useRef<number | null>(null);
-  const startPauseRef = useRef(new StartPause());
-  const [isPausing, setIsPausing] = useState(false);
 
-  const getAudibleChartMs = (perfMs = performance.now()): number => {
-    const engine = audioRef.current;
-    if (!engine) return 0;
-    const cm = clockMapRef.current;
-    if (
-      settingsRef.current.autoLatencyCompensation &&
-      engine.isPlaying() &&
-      cm &&
-      cm.isReady()
-    ) {
-      return cm.perfToChartMs(perfMs, (ctxSec) => engine.chartMsAtCtxSec(ctxSec));
-    }
-    return engine.getCurrentTimeMs();
-  };
-
-  /** 判定に使う時刻。打鍵とフレームの両方に同じ補正をかけないと、遅めの打鍵が先に見逃し扱いになる。 */
-  const toJudgeMs = (audibleChartMs: number): number =>
-    audibleChartMs - settingsRef.current.judgeOffsetMs;
+  const { frameMonitorRef, clockMapRef, diagnosticsStore, toJudgeMs, getAudibleChartMs } = usePlayClock({ audioRef, settingsRef });
 
   useEffect(() => {
     liveRateRef.current = settings.playbackRate;
@@ -583,14 +261,7 @@ export default function App() {
     lastStepUpBlockRef.current = 0;
   }, [session, settings.playbackRate]);
 
-  /** 本家と同じく、始まりの緑数字は、前のプレイの終わりの値にする。以後の皿チョンも、この値に戻す */
-  const takeStartGreen = useCallback((): number => {
-    if (playedGreenRef.current === null) return settingsRef.current.greenNumber;
-    const greenNumber = clampGreen(playedGreenRef.current);
-    playedGreenRef.current = null;
-    setSettings((s) => ({ ...s, greenNumber }));
-    return greenNumber;
-  }, []);
+  const { takeStartGreen, liveHiSpeedRef, setLiveHiSpeed, liveBpmRef, setLiveBpm, setLiveGreen, updateWhiteCover, adjustHiSpeedByStep, toggleFhsMode, resetHiSpeed, playedGreenRef, liveHiSpeed, bpmStore, greenStore, setFhsMode, handleTargetGreenChange } = useHiSpeed({ settings, settingsRef, setSettings, chartRef, liveRateRef, audioRef });
 
   useEffect(() => {
     audioRef.current?.reset();
@@ -625,112 +296,7 @@ export default function App() {
     liveBpmRef.current = startEffBpm;
     setLiveBpm(startEffBpm);
     setLiveGreen(computeGreenFromHiSpeed(startEffBpm, initialHs, effW));
-  }, [session, chart, placement, placementSeed, takeStartGreen, setLiveJudge, setCurrentMeasure, setLiveBpm, setLiveGreen]);
-
-  /** 先頭に戻ったときの、始まりのハイスピード */
-  const resetHiSpeed = () => {
-    const hs = startHiSpeed(chartRef.current, liveRateRef.current, takeStartGreen(), computeEffectiveWhite(settingsRef.current));
-    liveHiSpeedRef.current = hs;
-    setLiveHiSpeed(hs);
-  };
-
-  const setFhsMode = (nextFhs: boolean) => {
-    setSettings((prev) => {
-      if (prev.fhs === nextFhs) return prev;
-      if (nextFhs) {
-        const effW = computeEffectiveWhite(prev);
-        const lockedGreen = clampGreen(computeGreenFromHiSpeed(liveBpmRef.current, liveHiSpeedRef.current, effW));
-        setLiveGreen(lockedGreen);
-        return { ...prev, fhs: true, greenNumber: lockedGreen };
-      }
-      return { ...prev, fhs: false };
-    });
-  };
-
-  /** 途中で止めている間に変えた緑数字も、終わりの値として引き継ぐ */
-  const notePausedGreen = (green: number) => {
-    if (playedGreenRef.current !== null) playedGreenRef.current = green;
-  };
-  /** まだ1つも流れていないか。カウントダウン中も含む */
-  const atStart = (): boolean => {
-    const engine = audioRef.current;
-    return playedGreenRef.current === null && (!engine?.isPlaying() || engine.getCountdownMs() > 0);
-  };
-
-  const toggleFhsMode = () => setFhsMode(!settingsRef.current.fhs);
-
-  const handleTargetGreenChange = (nextTargetGreen: number) => {
-    const clamped = clampGreen(nextTargetGreen);
-    const effW = computeEffectiveWhite(settingsRef.current);
-    const nextHs = computeHiSpeed(liveBpmRef.current, clamped, effW);
-    liveHiSpeedRef.current = nextHs;
-    setLiveHiSpeed(nextHs);
-    setLiveGreen(clamped);
-    notePausedGreen(clamped);
-    setSettings((s) => ({ ...s, greenNumber: clamped }));
-  };
-
-  const updateWhiteCover = (
-    patch: Partial<Pick<PlaySettings, 'suddenPlus' | 'suddenEnabled' | 'lift'>>
-  ) => {
-    setSettings((prev) => {
-      const next: PlaySettings = { ...prev, ...patch };
-      next.suddenPlus = Math.max(0, Math.min(850, Math.round(next.suddenPlus)));
-      next.lift = Math.max(0, Math.min(500, Math.round(next.lift)));
-      if (next.suddenPlus + next.lift > 950) {
-        if (patch.suddenPlus !== undefined) next.suddenPlus = Math.max(0, 950 - next.lift);
-        else if (patch.lift !== undefined) next.lift = Math.max(0, 950 - next.suddenPlus);
-      }
-      const newW = computeEffectiveWhite(next);
-      if (next.fhs) {
-        const nextHs = computeHiSpeed(liveBpmRef.current, next.greenNumber, newW);
-        liveHiSpeedRef.current = nextHs;
-        setLiveHiSpeed(nextHs);
-      }
-      const green = computeGreenFromHiSpeed(liveBpmRef.current, liveHiSpeedRef.current, newW);
-      setLiveGreen(green);
-      notePausedGreen(green);
-      return next;
-    });
-  };
-
-  const adjustHiSpeedByStep = (direction: 1 | -1) => {
-    const prev = settingsRef.current;
-    const effW = computeEffectiveWhite(prev);
-    const currentHs = liveHiSpeedRef.current;
-    const step = prev.fhs ? prev.hsStep : 0.25;
-    let nextHs: number;
-    if (!prev.fhs) {
-      const nearest = Math.round(currentHs / step) * step;
-      if (Math.abs(currentHs - nearest) < step * 0.15) nextHs = nearest + direction * step;
-      else
-        nextHs =
-          direction > 0
-            ? Math.ceil(currentHs / step) * step
-            : Math.floor(currentHs / step) * step;
-    } else {
-      nextHs = currentHs + direction * step;
-    }
-    nextHs = Math.max(0.25, Math.min(10.0, Number(nextHs.toFixed(2))));
-    liveHiSpeedRef.current = nextHs;
-    setLiveHiSpeed(nextHs);
-    const newG = computeGreenFromHiSpeed(liveBpmRef.current, nextHs, effW);
-    setLiveGreen(newG);
-    notePausedGreen(newG);
-    // 始める前に変えたら、それが始まりの緑数字になる
-    if ((prev.fhs && chartRef.current.bpmTimeline.length <= 1) || atStart()) {
-      setSettings((s) => ({ ...s, greenNumber: clampGreen(newG) }));
-    }
-  };
-
-  const bumpDailyPress = () => {
-    const today = todayKey();
-    setDailyPractice((prev) =>
-      prev.date === today
-        ? { ...prev, presses: prev.presses + 1 }
-        : { date: today, playSec: 0, presses: 1 }
-    );
-  };
+  }, [session, chart, placement, placementSeed, takeStartGreen, setLiveJudge, setCurrentMeasure, setLiveBpm, setLiveGreen, liveHiSpeedRef, liveBpmRef, setLiveHiSpeed]);
 
   const openResultModal = (outcome: RunOutcome) => {
     const curChart = chartRef.current;
@@ -752,74 +318,6 @@ export default function App() {
     );
   };
 
-  /** 生成に時間がかかる長い譜面では、先に「生成中」を画面に出してから変える */
-  const changeChart = (apply: () => void) => {
-    if (genConfig.infinite || genConfig.measures <= LONG_CHART_MEASURES) return apply();
-    pendingChangesRef.current++;
-    setIsGenerating(true);
-    requestAnimationFrame(() =>
-      setTimeout(() => {
-        pendingChangesRef.current--;
-        apply();
-        if (pendingChangesRef.current === 0) setIsGenerating(false);
-      })
-    );
-  };
-
-  const rerollChart = () => {
-    // BMS を選んでいる間に E4 に触れても、生成した譜面に変えない
-    if (bmsChart) return;
-    const seed = randomSeed();
-    changeChart(() => setGenConfig((c) => tallied(reseedForTraits(c, targetTags, seed, wantSlope), targetTags).config));
-  };
-
-  const toggleTargetTag = (tag: TraitTag) => changeChart(() => applyTargetTag(tag));
-  const applyTargetTag = (tag: TraitTag) => {
-    const next = targetTags.includes(tag)
-      ? targetTags.filter((t) => t !== tag)
-      : [...targetTags, tag];
-    // 階段を選び直したら「おまかせ」に戻す
-    const slope = tag === 'stairs' ? false : wantSlope;
-    setTargetTags(next);
-    setWantSlope(slope);
-    setSelectedPresetId('');
-    // 皿の傾向を外したら、皿絡みの指定も外す
-    const dropsScratch =
-      (tag === 'scratch' || tag === 'rensara') &&
-      !next.includes('scratch') &&
-      !next.includes('rensara');
-    setGenConfig((c) => {
-      const base = dropsScratch ? { ...c, scratchKeys: undefined, scratchOverlap: undefined } : c;
-      return next.length > 0 ? tallied(configForTraits(base, base.level, next, slope), next).config : base;
-    });
-  };
-
-  const changeSlope = (slope: boolean) => {
-    setWantSlope(slope);
-    setSelectedPresetId('');
-    setGenConfig((c) => tallied(configForTraits(c, c.level, targetTags, slope), targetTags).config);
-  };
-
-  /** 鍵盤や皿絡みの指定を変える。傾向を選んでいれば、その傾向が出るように作り直す */
-  const changeKeySettings = (patch: Pick<GeneratorConfig, 'keyLanes'> | ScratchKeysSetting) => {
-    setGenConfig((c) => {
-      const next = { ...c, ...patch };
-      return targetTags.length > 0
-        ? tallied(configForTraits(next, next.level, targetTags, wantSlope), targetTags).config
-        : next;
-    });
-  };
-
-  /** 連皿の型を変える。型によって合う BPM と密度が違うので、設定を決め直す */
-  const changeRensaraStyles = (rensaraStyles: RensaraStyle[] | undefined) => {
-    setGenConfig((c) => {
-      const next = { ...c, rensaraStyles };
-      return targetTags.length > 0
-        ? tallied(configForTraits(next, next.level, targetTags, wantSlope), targetTags).config
-        : applyLevelScaling(next, next.level, selectedPresetId || undefined);
-    });
-  };
-
   const switchSide = () => {
     setSettings((s) => ({ ...s, side: s.side === '1P' ? '2P' : '1P' }));
     // 皿の左右が入れ替わるので、「皿に近い側」が近いままになるように選び直す
@@ -830,18 +328,7 @@ export default function App() {
     }
   };
 
-  /** いまの設定を取っておく。続けて遊ぶときは、最初に取っておいたものを使う */
-  const borrowSetup = () => setOwnSetup((own) => own ?? { settings: pickBorrowed(settings), genConfig, bmsChart, targetTags, presetId: selectedPresetId });
-  const giveBackSetup = () => {
-    if (!ownSetup) return;
-    setOwnSetup(null);
-    setSettings((s) => ({ ...s, ...ownSetup.settings }));
-    setGenConfig(ownSetup.genConfig);
-    setBmsChart(ownSetup.bmsChart);
-    setTargetTags(ownSetup.targetTags);
-    setSelectedPresetId(ownSetup.presetId);
-    setAttempt(null);
-  };
+  const { giveBackSetup, borrowSetup } = useOwnSetup({ settings, genConfig, bmsChart, targetTags, selectedPresetId, setSettings, setGenConfig, setBmsChart, setTargetTags, setSelectedPresetId, setAttempt });
 
   const retireMatch = () => {
     if (!matchRef.current) return;
@@ -850,212 +337,13 @@ export default function App() {
     arenaClient.send({ type: 'retire' });
   };
 
-  /** 再生を止める唯一の経路。音声の停止と記録の途中保存を必ず揃える。 */
-  const cancelWaitingStart = () => {
-    cancelStartRef.current?.();
-    cancelStartRef.current = null;
-    startPauseRef.current.cancel();
-    setIsPausing(false);
-    setIsPreparing(false);
-  };
-
-  const pausePlayback = () => {
-    cancelWaitingStart();
-    // 対戦は途中から再開できないので、止めたら棄権にする
-    retireMatch();
-    const engine = audioRef.current;
-    if (!engine?.isPlaying()) {
-      engine?.pause(); // 曲の余韻だけが残っていることがある
-      return;
-    }
-    session.pause(engine.pause());
-    setIsPlaying(false);
-  };
-
-  /** 空白時間に入る。終わったら、画面の更新の中から startPlayback を呼ぶ */
-  const beginStartPause = () => {
-    cancelWaitingStart();
-    menu.set(false);
-    setActiveTab('basic');
-    startPauseRef.current.begin();
-    cancelStartRef.current = () => {};
-    setIsPausing(true);
-  };
-  /** 先頭から始めるときは、設定を直せるように空白時間をはさむ。止めた所から続けるときは、はさまない */
-  const startOrPause = () => {
-    if (startPoint().fresh) beginStartPause();
-    else startPlayback();
-  };
-  const endStartPause = () => {
-    cancelWaitingStart();
-    startPlayback();
-  };
-  /** カウントダウン中に設定を開いたら、空白時間へ戻す */
-  const holdCountdown = () => {
-    if (matchRef.current) return;
-    pausePlayback();
-    startPauseRef.current.begin();
-    cancelStartRef.current = () => {};
-    setIsPausing(true);
-  };
-
-  const togglePlay = () => {
-    const engine = audioRef.current;
-    if (!engine) return;
-    // 打鍵の途中で触れてしまっても、対戦は止めない。やめるときは「棄権」を押す
-    if (matchRef.current) return;
-    if (engine.isPlaying() || cancelStartRef.current) {
-      pausePlayback();
-    } else if (startedChartRef.current !== chartRef.current || pendingChangesRef.current > 0) {
-      // 譜面を変えた後の最初の1回だけ、生成と描画の後始末が済むのを待つ
-      setIsPreparing(true);
-      cancelStartRef.current = whenSteady(
-        () => pendingChangesRef.current === 0 && !bmsSoundPendingRef.current,
-        () => {
-          cancelWaitingStart();
-          startOrPause();
-        }
-      );
-    } else startOrPause();
-  };
-
-  /** 今始めると、どこからになるか。fresh は、先頭か、選んだ区間の頭から */
-  const startPoint = (): { startMs: number; fresh: boolean } => {
-    const curChart = chartRef.current;
-    const curMs = audioRef.current?.getCurrentTimeMs() ?? 0;
-    const { start, end } = loopRangeRef.current;
-    if (start !== null && end !== null) {
-      const at = (measure: number) => beatToTimeMs(curChart.bpmTimeline, curChart.leadInBeats + measure * 4);
-      const loopStartMs = at(start - 1);
-      const inside = curMs >= loopStartMs && curMs < at(end) - 50;
-      return inside ? { startMs: curMs, fresh: false } : { startMs: loopStartMs, fresh: true };
-    }
-    const ended = !curChart.config.infinite && curMs >= curChart.totalDurationMs;
-    return curMs <= 0 || ended ? { startMs: 0, fresh: true } : { startMs: curMs, fresh: false };
-  };
-
-  /** delayMs を渡すと、先頭から、ちょうどその時間のあとに始める */
-  const startPlayback = (delayMs?: number) => {
-    const engine = audioRef.current;
-    if (!engine) return;
-    menu.set(false);
-    const curChart = chartRef.current;
-    startedChartRef.current = curChart;
-    const lr = loopRangeRef.current;
-    const { startMs, fresh: shouldResetJudge } = delayMs !== undefined ? { startMs: 0, fresh: true } : startPoint();
-    if (shouldResetJudge) {
-      session.restart(lr.start !== null && lr.end !== null ? 'loop' : 'start', startMs);
-      setLiveJudge(session.judge.getSnapshot());
-    }
-    engine.setChartTiming(curChart.bpmTimeline);
-    engine.start(
-      curChart.notes,
-      startMs,
-      delayMs ?? Math.round(settingsRef.current.startDelaySec * 1000),
-      liveRateRef.current
-    );
-    const clock = engine.getOutput()?.clock;
-    if (clock) {
-      if (!clockMapRef.current) {
-        clockMapRef.current = new ClockMap(clock, 9);
-      }
-      clockMapRef.current.sample(performance.now());
-    }
-    session.resume(startMs);
-    lastRunRef.current = null;
-    frameLog.reset();
-    setIsPlaying(true);
-  };
-
-  const finishMatch = (bundle: RunBundle) => {
-    const match = matchRef.current;
-    if (!match?.started) return;
-    if (bundle.record.outcome !== 'full' || bundle.record.chartHash !== match.chartHash) return retireMatch();
-    matchRef.current = null;
-    arenaClient.result(bundle);
-  };
+  const { pausePlayback, startPlayback, cancelStartRef, togglePlay, holdCountdown, endStartPause, startPoint, startPauseRef, cancelWaitingStart, isPreparing, isPausing } = usePlayback({ retireMatch, audioRef, session, setIsPlaying, menu, setActiveTab, matchRef, chartRef, pendingChangesRef, bmsSoundPendingRef, loopRangeRef, setLiveJudge, settingsRef, liveRateRef, clockMapRef, lastRunRef, frameLog });
 
   // 開始の合図が届いたら、部屋の譜面と設定に切り替える。実際に始めるのは、譜面ができてから
   const { room, myId } = arenaState;
-  const startAt = room?.phase === 'playing' ? room.startAt : null;
-  const enterMatch = () => {
-    const spec = room?.chart;
-    const me = room?.players.find((p) => p.id === myId);
-    const base = arenaClient.baseChart();
-    if (!spec || !base || me?.state !== 'playing' || !me.chartHash || !me.placement) return;
-    const { chartHash, placement: myPlacement } = me;
-    matchRef.current = null;
-    pausePlayback();
-    borrowSetup();
-    setAttempt(null);
-    setMatchNotice(null);
-    matchRef.current = { chartHash, started: false };
-    setPlayResult(null);
-    setShowCalibrationModal(false);
-    setLoopStartMeasure(null);
-    setLoopEndMeasure(null);
-    setTargetTags([]);
-    setSelectedPresetId('');
-    if (spec.source.kind === 'generated') setGenConfig(structuredClone(spec.source.config));
-    else setBmsChart(base);
-    setSettings((s) => ({
-      ...s,
-      placement: myPlacement,
-      placementSeed: spec.placementSeed,
-      gaugeType: spec.gaugeType,
-      judgeTiming: spec.judgeTiming,
-      playbackRate: 1,
-      judgeEnabled: true,
-      autoStepUpEnabled: false,
-    }));
-    setView('play');
-  };
-  const enterMatchRef = useRef(enterMatch);
-  useEffect(() => {
-    session.onInput = ({ lane, kind, chartMs }) => {
-      if (matchRef.current?.started) arenaClient.input(lane, kind === 'press', chartMs);
-    };
-  }, [session, arenaClient]);
-  const beginMatch = () => {
-    const match = matchRef.current;
-    if (!match || match.started || computeChartHash(chart) !== match.chartHash) return;
-    match.started = true;
-    startPlayback(Math.max(0, arenaClient.msUntilStart()));
-  };
-  const beginMatchRef = useRef(beginMatch);
+  const { startAt } = useArenaMatch({ matchRef, retireMatch, arenaClient, room, myId, pausePlayback, borrowSetup, setAttempt, setMatchNotice, setPlayResult, setShowCalibrationModal, setLoopStartMeasure, setLoopEndMeasure, setTargetTags, setSelectedPresetId, setGenConfig, setBmsChart, setSettings, setView, session, chart, startPlayback, finishMatchRef });
 
-  // 下の2つより先に、毎回の描画の最新の中身へ入れ替える
-  useEffect(() => {
-    finishMatchRef.current = finishMatch;
-    enterMatchRef.current = enterMatch;
-    beginMatchRef.current = beginMatch;
-  });
-  useEffect(() => {
-    if (startAt === null) matchRef.current = null;
-    else enterMatchRef.current();
-  }, [startAt]);
-
-  useEffect(() => beginMatchRef.current(), [chart]);
-
-  // スコアグラフで比べる自己ベスト。結果が出たあとは、開いている間のリザルトには影響しない
-  const { completeRuns, bmsRuns: playedBms } = runHistory;
-  useEffect(() => {
-    let alive = true;
-    const terms = { timing: settings.judgeTiming, rate: settings.playbackRate, placement: settings.placement };
-    const found = baseChart.config.infinite ? Promise.resolve(null) : loadBestRun(baseChart.source ? playedBms : completeRuns, songKeyOfChart(baseChart, GENERATOR_VERSION), terms);
-    void found.catch(() => null).then((best) => {
-      if (alive) setBestRun(best);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [baseChart, completeRuns, playedBms, settings.judgeTiming, settings.playbackRate, settings.placement]);
-
-  // 配置が違っても、同じ曲の中でいちばん良いプレイを並べる
-  const bestOfSong = useMemo(
-    () => (settings.bestLaneEnabled ? findBestOfSong(baseChart.source ? playedBms : completeRuns, baseChart) : null),
-    [settings.bestLaneEnabled, baseChart, playedBms, completeRuns]
-  );
+  const { bestRunRef, bestRun, bestOfSong } = useBestRun({ runHistory, settings, baseChart });
 
   /** 配置を引き直したあと、新しい譜面ができたらすぐに始める */
   const quickStartRef = useRef(false);
@@ -1077,16 +365,6 @@ export default function App() {
     actionsRef.current.togglePlay();
   }, [chart]);
 
-  useEffect(() => {
-    if (startAt === null) return;
-    const id = setInterval(() => {
-      if (!matchRef.current?.started) return;
-      const s = session.judge.getSnapshot();
-      arenaClient.progress({ exScore: s.exScore, judged: s.judgedCount, combo: s.combo, bp: s.counts.BAD + s.counts.POOR, gauge: s.gauge, dead: s.gaugeDeadAtMs !== null });
-    }, PROGRESS_MS);
-    return () => clearInterval(id);
-  }, [arenaClient, session, startAt]);
-
   // 再生が止まるたびに、その回のコマの乱れをまとめる
   useEffect(() => {
     if (!isPlaying) return;
@@ -1096,20 +374,6 @@ export default function App() {
       if (report) setFrameReports(saveFrameReport(report, played));
     };
   }, [isPlaying, frameLog]);
-
-  const handleCaptureComplete = (target: Exclude<CaptureTarget, null>, index: number) => {
-    setCaptureTarget(null);
-    setMapping((prev) => {
-      if (target === 'scratchAxis') return { ...prev, scratchAxis: index };
-      if (target === 'e1' || target === 'e2' || target === 'e3' || target === 'e4') {
-        return { ...prev, [target]: index };
-      }
-      const keyIdx = Number(target.replace('key', '')) - 1;
-      const nextKeys = [...prev.keys] as ControllerMapping['keys'];
-      if (keyIdx >= 0 && keyIdx < 7) nextKeys[keyIdx] = index;
-      return { ...prev, keys: nextKeys };
-    });
-  };
 
   /** リザルトを開いているときの E3（同じ配置）と E4（違う配置）。リプレイを見ている間は効かせない */
   const retryFromResult = (kind: 'same' | 'shuffled') => {
@@ -1195,28 +459,7 @@ export default function App() {
     return true;
   };
 
-  const actionsRef = useRef({
-    togglePlay,
-    toggleFhsMode,
-    updateWhiteCover,
-    adjustHiSpeedByStep,
-    handleCaptureComplete,
-    openResultModal,
-    bumpDailyPress,
-    pausePlayback,
-    rerollChart,
-    retryFromResult,
-    leaveOverlay,
-    pressResult,
-    pressReady,
-    nextMenuTab,
-    pressMenuKey,
-    resetHiSpeed,
-    holdCountdown,
-    endStartPause,
-    startPoint,
-  });
-  actionsRef.current = {
+  const actions: PlayActions = {
     togglePlay,
     toggleFhsMode,
     updateWhiteCover,
@@ -1237,496 +480,13 @@ export default function App() {
     endStartPause,
     startPoint,
   };
+  const actionsRef = useRef(actions);
+  actionsRef.current = actions;
 
-  useEffect(() => {
-    let rafId = 0;
-    let lastShownMeasure = -1;
-    let lastShownBpm = -1;
-    let lastShownGreen = -1;
-    let lastClockSampleMs = 0;
-    let lastDiagUpdateMs = 0;
-    let lastJudgeHudMs = 0;
+  const pad: PadContext = { viewRef, overlayRef, showCalibrationModalRef, showControllerModalRef, settingsRef, actionsRef, menu, session, toJudgeMs, getAudibleChartMs, calibrationTapRef, menuRef, controlSectionRef, setConnectedGamepad };
+  usePlayLoop({ pad, audioRef, controllerRef, frameMonitorRef, clockMapRef, diagnosticsStore, canvasRef, chartRef, loopRangeRef, liveRateRef, frameLog, setLiveJudge, setIsPlaying, startPauseRef, pendingChangesRef, bmsSoundPendingRef, liveHiSpeedRef, suddenMediaRef, liftMediaRef, judgeSkinsRef, liveBpmRef, playedGreenRef, processorRef, setInfiniteTick, lastStepUpBlockRef, setLiveRate, setCurrentMeasure, setLiveBpm, setLiveGreen });
 
-    const frame = (nowMs: number) => {
-      const engine = audioRef.current;
-      const controller = controllerRef.current;
-      const perfNow = performance.now();
-
-      frameMonitorRef.current.tick(nowMs);
-
-      if (engine) {
-        const clock = engine.getOutput()?.clock;
-        if (clock) {
-          if (!clockMapRef.current) {
-            clockMapRef.current = new ClockMap(clock, 9);
-          }
-          if (nowMs - lastClockSampleMs >= 200) {
-            clockMapRef.current.sample(perfNow);
-            lastClockSampleMs = nowMs;
-          }
-        }
-      }
-
-      if (nowMs - lastDiagUpdateMs >= 400) {
-        lastDiagUpdateMs = nowMs;
-        const fr = frameMonitorRef.current.getStats();
-        const cm = clockMapRef.current;
-        diagnosticsStore.set({
-          estimatedHz: fr.estimatedHz,
-          medianFrameMs: fr.medianFrameMs,
-          isLowRefreshWarning: fr.isLowRefreshWarning,
-          outputLatencyMs: cm ? cm.getEstimatedOutputLatencyMs() : 0,
-          clockMode: cm ? cm.getMode() : 'uninitialized',
-          recordedPressCount: session.pressCount,
-        });
-      }
-
-      if (controller && engine) {
-        controller.poll(nowMs, {
-          isPlaying: () =>
-            viewRef.current === 'play' &&
-            !showCalibrationModalRef.current &&
-            !overlayRef.current &&
-            engine.isPlaying(),
-          menu: () =>
-            viewRef.current !== 'play' || showCalibrationModalRef.current || showControllerModalRef.current || overlayRef.current || engine.isPlaying()
-              ? null
-              : {
-                  press: () => menu.press(nowMs),
-                  release: () => menu.release(nowMs),
-                  next: () => actionsRef.current.nextMenuTab(),
-                  key: (lane) => actionsRef.current.pressMenuKey(lane, controller.isHeld('e1')),
-                  scratch: () => menu.use(),
-                },
-          onTogglePlay: () => {
-            if (viewRef.current === 'play' && !showCalibrationModalRef.current && overlayRef.current) {
-              actionsRef.current.retryFromResult('same');
-              return;
-            }
-            if (
-              viewRef.current === 'play' &&
-              !showCalibrationModalRef.current &&
-              !overlayRef.current
-            ) {
-              actionsRef.current.togglePlay();
-            }
-          },
-          onToggleSudden: () => {
-            if (
-              viewRef.current !== 'play' ||
-              showCalibrationModalRef.current ||
-              overlayRef.current
-            ) {
-              return;
-            }
-            actionsRef.current.updateWhiteCover(
-              { suddenEnabled: !settingsRef.current.suddenEnabled });
-          },
-          onToggleFhs: () => {
-            if (
-              viewRef.current === 'play' &&
-              !showCalibrationModalRef.current &&
-              !overlayRef.current
-            ) {
-              actionsRef.current.toggleFhsMode();
-            }
-          },
-          onAdjustCoverByScratch: (deltaSteps) => {
-            if (
-              viewRef.current !== 'play' ||
-              showCalibrationModalRef.current ||
-              overlayRef.current
-            ) {
-              return;
-            }
-            const moveDownSteps = deltaSteps * (settingsRef.current.side === '1P' ? -1 : 1);
-            if (settingsRef.current.suddenEnabled) {
-              actionsRef.current.updateWhiteCover(
-                { suddenPlus: settingsRef.current.suddenPlus + moveDownSteps });
-            } else {
-              actionsRef.current.updateWhiteCover(
-                { lift: settingsRef.current.lift - moveDownSteps });
-            }
-          },
-          onScratchScroll: (scaledDelta) => {
-            if (showCalibrationModalRef.current) return;
-            const scrollPx = scaledDelta * (settingsRef.current.side === '1P' ? -1 : 1) * 4.5;
-            if (showControllerModalRef.current || overlayRef.current) {
-              const modal = document.querySelector('.modal-card');
-              if (modal) modal.scrollTop += scrollPx;
-              return;
-            }
-            if (viewRef.current === 'home') {
-              if (turnMenu(scaledDelta * (settingsRef.current.side === '1P' ? -1 : 1))) return;
-              const home = document.querySelector('.home-container');
-              if (home) home.scrollTop += scrollPx;
-              return;
-            }
-            if (menuRef.current) {
-              menuRef.current.scrollTop += scrollPx;
-              return;
-            }
-            if (controlSectionRef.current) controlSectionRef.current.scrollTop += scrollPx;
-          },
-          onAdjustHiSpeed: (direction) => {
-            if (
-              viewRef.current === 'play' &&
-              !showCalibrationModalRef.current &&
-              !overlayRef.current
-            ) {
-              actionsRef.current.adjustHiSpeedByStep(direction);
-            }
-          },
-          onRerollChart: () => {
-            if (viewRef.current === 'play' && !showCalibrationModalRef.current && overlayRef.current) {
-              actionsRef.current.retryFromResult('shuffled');
-              return;
-            }
-            if (
-              viewRef.current === 'play' &&
-              !showCalibrationModalRef.current &&
-              !overlayRef.current
-            ) {
-              actionsRef.current.rerollChart();
-            }
-          },
-          onConnectionChange: (name) => setConnectedGamepad(name),
-          onCaptureComplete: (target, index) =>
-            actionsRef.current.handleCaptureComplete(target, index),
-          onLaneInput: (lane, kind, perfTimeMs, frameDeltaMs, deviceTimeMs) => {
-            if (showCalibrationModalRef.current) {
-              if (kind === 'press') {
-                calibrationTapRef.current?.('gamepad', perfTimeMs, frameDeltaMs);
-              }
-              return;
-            }
-            if (overlayRef.current) {
-              if (kind === 'press' && !showControllerModalRef.current) actionsRef.current.pressResult(lane);
-              return;
-            }
-            if (viewRef.current === 'home') {
-              if (kind === 'press' && !showControllerModalRef.current) pressMenu(lane);
-              return;
-            }
-            if (viewRef.current === 'play' && engine.isPlaying() && engine.getCountdownMs() <= 0) {
-              if (kind === 'press') actionsRef.current.bumpDailyPress();
-              session.input(
-                {
-                  lane,
-                  kind,
-                  source: 'gamepad',
-                  chartMs: toJudgeMs(getAudibleChartMs(perfTimeMs)),
-                  perfMs: perfTimeMs,
-                  deviceMs: deviceTimeMs,
-                  quantMs: frameDeltaMs,
-                },
-                settingsRef.current.judgeEnabled
-              );
-              if (kind === 'press') engine.pressKeySound(lane, toJudgeMs(getAudibleChartMs(perfTimeMs)));
-            } else if (viewRef.current === 'play' && kind === 'press' && !showControllerModalRef.current) actionsRef.current.pressReady(lane);
-          },
-        });
-      }
-
-      const canvas = canvasRef.current;
-      if (viewRef.current === 'play' && canvas && engine) {
-        const dpr = window.devicePixelRatio || 1;
-        const rect = canvas.getBoundingClientRect();
-        const targetW = Math.max(1, Math.floor(rect.width * dpr));
-        const targetH = Math.max(1, Math.floor(rect.height * dpr));
-        if (canvas.width !== targetW || canvas.height !== targetH) {
-          canvas.width = targetW;
-          canvas.height = targetH;
-        }
-
-        const ctx = playContext(canvas);
-        if (ctx) {
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          let nowPlayMs = getAudibleChartMs(perfNow);
-          const currentChart = chartRef.current;
-          const lr = loopRangeRef.current;
-          const hasLoop = lr.start !== null && lr.end !== null;
-
-          if (hasLoop && engine.isPlaying()) {
-            const loopEndMs = beatToTimeMs(
-              currentChart.bpmTimeline,
-              currentChart.leadInBeats + lr.end! * 4
-            );
-            if (nowPlayMs >= loopEndMs) {
-              const loopStartMs = beatToTimeMs(
-                currentChart.bpmTimeline,
-                currentChart.leadInBeats + (lr.start! - 1) * 4
-              );
-              const preRollMs = Math.min(1000, Math.round(settingsRef.current.startDelaySec * 1000));
-              if (settingsRef.current.judgeEnabled) session.finish('loop', loopEndMs, perfNow);
-              engine.start(currentChart.notes, loopStartMs, preRollMs, liveRateRef.current);
-              session.restart('loop', loopStartMs);
-              session.resume(loopStartMs);
-              frameLog.pause();
-              nowPlayMs = getAudibleChartMs(performance.now());
-            }
-          } else if (
-            !currentChart.config.infinite &&
-            engine.isPlaying() &&
-            nowPlayMs >= currentChart.totalDurationMs &&
-            !showingFullCombo(session.judge.getSnapshot(), settingsRef.current, perfNow)
-          ) {
-            if (settingsRef.current.judgeEnabled) {
-              const outcome = session.finish('end', currentChart.totalDurationMs, perfNow);
-              setLiveJudge(session.judge.getSnapshot());
-              actionsRef.current.openResultModal(outcome);
-            }
-            engine.finish();
-            setIsPlaying(false);
-            actionsRef.current.resetHiSpeed();
-          }
-
-          const pause = startPauseRef.current;
-          if (menu.visible && engine.isPlaying() && engine.getCountdownMs() > 0) actionsRef.current.holdCountdown();
-          if (pause.active) {
-            const held = menu.visible || showCalibrationModalRef.current || showControllerModalRef.current || pendingChangesRef.current > 0 || bmsSoundPendingRef.current;
-            if (pause.tick(perfNow, held)) {
-              actionsRef.current.endStartPause();
-              nowPlayMs = getAudibleChartMs(performance.now());
-            } else nowPlayMs = actionsRef.current.startPoint().startMs - settingsRef.current.startDelaySec * 1000 * liveRateRef.current;
-          }
-          const countdownMs = engine.getCountdownMs();
-          if (settingsRef.current.judgeEnabled && engine.isPlaying() && countdownMs <= 0) {
-            session.frame(toJudgeMs(nowPlayMs), perfNow);
-          }
-          const judgeSnapshot = settingsRef.current.judgeEnabled
-            ? session.judge.getSnapshot()
-            : null;
-
-          if (judgeSnapshot && nowMs - lastJudgeHudMs >= 80) {
-            lastJudgeHudMs = nowMs;
-            setLiveJudge(judgeSnapshot);
-          }
-
-          const hud = renderPlayfield(
-            ctx,
-            rect.width,
-            rect.height,
-            currentChart,
-            settingsRef.current,
-            liveHiSpeedRef.current,
-            nowPlayMs,
-            liveRateRef.current,
-            countdownMs,
-            controller?.activeLanes,
-            suddenMediaRef.current,
-            liftMediaRef.current,
-            judgeSnapshot,
-            judgeSkinsRef.current,
-            perfNow,
-            judgeSnapshot?.fullComboAtPerfMs ?? null,
-            baseHeightAt(rect.bottom, rect.height, window.innerHeight)
-          );
-          if (engine.isPlaying() && countdownMs <= 0) {
-            frameLog.frame(perfNow, nowPlayMs, liveRateRef.current, performance.now() - perfNow);
-          }
-
-          liveBpmRef.current = hud.currentBpm;
-          if (engine.isPlaying() && countdownMs <= 0) playedGreenRef.current = hud.effectiveGreen;
-
-          if (currentChart.config.infinite && !hasLoop && engine.isPlaying()) {
-            const remainingMeasures =
-              currentChart.totalMeasures - (hud.currentBeat - currentChart.leadInBeats) / 4;
-            if (remainingMeasures < 8) {
-              appendInfiniteMeasures(currentChart, 16, processorRef.current);
-              engine.setChartTiming(currentChart.bpmTimeline);
-              engine.updateNotes(currentChart.notes);
-              session.extendChart(nowPlayMs);
-              setInfiniteTick((t) => t + 1);
-            }
-          }
-
-          const m = Math.floor((hud.currentBeat - currentChart.leadInBeats) / 4) + 1;
-          const clampedM = Math.max(0, Math.min(currentChart.totalMeasures, m));
-
-          if (
-            settingsRef.current.autoStepUpEnabled &&
-            !hasLoop &&
-            engine.isPlaying() &&
-            clampedM > 0
-          ) {
-            const stepBlock = Math.floor((clampedM - 1) / settingsRef.current.autoStepUpMeasures);
-            if (stepBlock > lastStepUpBlockRef.current) {
-              lastStepUpBlockRef.current = stepBlock;
-              const nextRate = Math.min(
-                STEP_UP_MAX,
-                Number(
-                  (
-                    settingsRef.current.playbackRate +
-                    stepBlock * settingsRef.current.autoStepUpDelta
-                  ).toFixed(2)
-                )
-              );
-              if (Math.abs(nextRate - liveRateRef.current) > 0.001) {
-                liveRateRef.current = nextRate;
-                setLiveRate(nextRate);
-                engine.setPlaybackRate(nextRate);
-                session.setRate(nextRate, nowPlayMs);
-              }
-            }
-          }
-
-          if (clampedM !== lastShownMeasure) {
-            lastShownMeasure = clampedM;
-            setCurrentMeasure(clampedM);
-          }
-          if (hud.currentBpm !== lastShownBpm) {
-            lastShownBpm = hud.currentBpm;
-            setLiveBpm(hud.currentBpm);
-          }
-          if (hud.effectiveGreen !== lastShownGreen) {
-            lastShownGreen = hud.effectiveGreen;
-            setLiveGreen(hud.effectiveGreen);
-          }
-        }
-      }
-      rafId = window.requestAnimationFrame(frame);
-    };
-
-    rafId = window.requestAnimationFrame(frame);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [menu]);
-
-  useEffect(() => {
-    if (!showControllerModal) return;
-    const id = window.setInterval(() => {
-      if (controllerRef.current) setDebugSnapshot(controllerRef.current.getDebugSnapshot());
-    }, 80);
-    return () => window.clearInterval(id);
-  }, [showControllerModal]);
-
-  useEffect(() => {
-    const keyboard = new KeyboardInput();
-    /** 叩いた時刻。イベントの時刻を使うので、処理が遅れても判定はずれない */
-    let perfMs = 0;
-    const playingAny = () => Boolean(audioRef.current?.isPlaying());
-    const isPlayingNow = () => Boolean(audioRef.current?.isPlaying()) && audioRef.current!.getCountdownMs() <= 0;
-    const actions: KeyboardActions = {
-      lane: (lane, kind) => {
-        controllerRef.current?.setKeyboardLane(lane, kind === 'press');
-        if (showCalibrationModalRef.current || showControllerModalRef.current) return;
-        if (kind === 'press' && overlayRef.current) return actionsRef.current.pressResult(lane);
-        if (kind === 'press' && viewRef.current === 'home') return void pressMenu(lane);
-        if (viewRef.current !== 'play' || overlayRef.current) return;
-        if (!isPlayingNow()) {
-          if (kind === 'press' && !actionsRef.current.pressMenuKey(lane, false)) actionsRef.current.pressReady(lane);
-          return;
-        }
-        if (kind === 'press') actionsRef.current.bumpDailyPress();
-        session.input(
-          { lane, kind, source: 'keyboard', chartMs: toJudgeMs(getAudibleChartMs(perfMs)), perfMs, quantMs: 0 },
-          settingsRef.current.judgeEnabled
-        );
-        if (kind === 'press') audioRef.current?.pressKeySound(lane, toJudgeMs(getAudibleChartMs(perfMs)));
-      },
-      toggleSudden: () => actionsRef.current.updateWhiteCover({ suddenEnabled: !settingsRef.current.suddenEnabled }),
-      toggleFhs: () => actionsRef.current.toggleFhsMode(),
-      adjustHiSpeed: (direction) => actionsRef.current.adjustHiSpeedByStep(direction),
-      moveCover: (steps) => {
-        const { suddenEnabled, suddenPlus, lift } = settingsRef.current;
-        actionsRef.current.updateWhiteCover(suddenEnabled ? { suddenPlus: suddenPlus + steps } : { lift: lift - steps });
-      },
-    };
-    const releaseAllKeyboardLanes = () => {
-      perfMs = performance.now();
-      keyboard.releaseAll(actions);
-    };
-    /** 止まっているプレイ画面で、設定を開けるか */
-    const canOpenMenu = () => viewRef.current === 'play' && !overlayRef.current && !showCalibrationModalRef.current && !showControllerModalRef.current && !audioRef.current?.isPlaying();
-    const onVisibilityChange = () => {
-      const match = matchRef.current;
-      if (document.hidden) {
-        releaseAllKeyboardLanes();
-        if (!match) return actionsRef.current.pausePlayback();
-        // 対戦は止めない。打てなかったノーツが見逃しになるだけで、得にはならない
-        match.hiddenAt = performance.now();
-        frameLog.pause();
-        titleRef.current ??= document.title;
-        document.title = '対戦中です。戻ってください';
-      } else {
-        if (titleRef.current !== null) document.title = titleRef.current;
-        titleRef.current = null;
-        if (!match?.hiddenAt) return;
-        const seconds = Math.round((performance.now() - match.hiddenAt) / 1000);
-        match.hiddenAt = undefined;
-        if (match.started) setMatchNotice(`${seconds}秒間、画面が裏に回っていました。その間のノーツは見逃しになります。`);
-      }
-    };
-    const onKeyDown = (e: KeyPress) => {
-      if (e.defaultPrevented || showCalibrationModalRef.current || showControllerModalRef.current) return;
-      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement;
-      const onButton = e.target instanceof HTMLElement && e.target.closest('button, a, summary') !== null;
-      const lanes = keyboardMappingRef.current.sides[settingsRef.current.side];
-      if (overlayRef.current) {
-        if (e.code === 'Escape' || e.code === 'Backspace') actionsRef.current.leaveOverlay();
-        else if (e.repeat || typing || e.ctrlKey || e.metaKey) return;
-        else if (e.code === 'Enter' && !onButton) actionsRef.current.pressResult(1);
-        else actionsRef.current.pressResult(laneOfCode(lanes, e.code) ?? 0);
-        return;
-      }
-      if (typing) return;
-      if (viewRef.current === 'home') {
-        // 選んでいるボタンの Enter は、そのボタンを押すために残す
-        if (e.ctrlKey || e.metaKey || (e.code === 'Enter' && onButton)) return;
-        const lane = e.repeat ? null : laneOfCode(lanes, e.code);
-        if (keyMenu(e.code) || (lane !== null && pressMenu(lane))) e.preventDefault();
-        return;
-      }
-      if (e.code === 'Space') {
-        e.preventDefault();
-        actionsRef.current.togglePlay();
-        return;
-      }
-      // Tab は E1、Backspace は E2 に当たる。Shift＋Tab は、ふつうの移動のまま
-      if (e.code === 'Tab' && !e.shiftKey && !e.altKey && !e.ctrlKey && canOpenMenu()) {
-        e.preventDefault();
-        if (!e.repeat) menu.press(performance.now());
-        return;
-      }
-      if (menu.visible && (e.code === 'Escape' || e.code === 'Backspace')) {
-        if (e.code === 'Escape') menu.set(false);
-        else if (!e.repeat) actionsRef.current.nextMenuTab();
-        return;
-      }
-      if (e.code === 'Escape' && settingsRef.current.theaterMode) {
-        setSettings((s) => ({ ...s, theaterMode: false }));
-        return;
-      }
-      if ((e.code === 'Escape' || e.code === 'Backspace') && !e.repeat && !keyboard.modified()) return actionsRef.current.pressReady(2);
-      const mapping = keyboardMappingRef.current;
-      if (controllerRef.current?.isConnected() && !mapping.always) {
-        // 鍵盤は休んでいても、始める・戻るの移動にはキーボードも使える
-        const lane = laneOfCode(lanes, e.code);
-        if (lane && !e.repeat && !e.ctrlKey && !e.metaKey && !playingAny() && !actionsRef.current.pressMenuKey(lane, false)) actionsRef.current.pressReady(lane);
-        return;
-      }
-      // 止まっている間の Enter は、選んでいるボタンを押すために残す
-      if (e.code === 'Enter' && !audioRef.current?.isPlaying() && e.target instanceof HTMLButtonElement) return;
-      perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
-      // Ctrl も皿に使う。Ctrl＋S や Ctrl＋D でブラウザの機能が出ないように止める
-      const playing = audioRef.current?.isPlaying();
-      if ((e.ctrlKey || e.metaKey) && !playing) return;
-      if (keyboard.down(e.code, e.repeat, perfMs, mapping.sides[settingsRef.current.side], actions)) e.preventDefault();
-    };
-    const onKeyUp = (e: KeyPress) => {
-      if (e.code === 'Tab') menu.release(performance.now());
-      perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
-      keyboard.up(e.code, actions);
-    };
-    const stopKeys = input.listenKeys({ down: onKeyDown, up: onKeyUp });
-    window.addEventListener('blur', releaseAllKeyboardLanes);
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => {
-      stopKeys();
-      window.removeEventListener('blur', releaseAllKeyboardLanes);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
-  }, [menu]);
+  usePlayKeys({ audioRef, controllerRef, showCalibrationModalRef, showControllerModalRef, overlayRef, actionsRef, viewRef, session, toJudgeMs, getAudibleChartMs, settingsRef, matchRef, frameLog, titleRef, setMatchNotice, keyboardMappingRef, menu, setSettings });
 
   const handleReset = () => {
     retireMatch();
@@ -1857,188 +617,6 @@ export default function App() {
     setCurrentMeasure(measureNumberOneBased);
   };
 
-  const handleSelectPreset = (presetId: string) => {
-    setSelectedPresetId(presetId);
-    if (!presetId) return;
-    setTargetTags([]);
-    setGenConfig((prev) => ({
-      ...applyLevelScaling(prev, prev.level, presetId),
-      seed: randomSeed(),
-    }));
-  };
-
-  const changeLevel = (pick: (prev: GeneratorConfig) => GeneratorConfig) => changeChart(() => {
-    const seed = randomSeed();
-    setGenConfig((prev) => {
-      const next = pick(prev);
-      return targetTags.length > 0
-        ? tallied(configForTraits({ ...next, seed }, next.level, targetTags, wantSlope), targetTags).config
-        : { ...rescaleLevelKeepingEdits(next, next.level, selectedPresetId || undefined), seed };
-    });
-  });
-  const handleSelectLevel = (level: DifficultyLevel) => changeLevel((prev) => ({ ...prev, level }));
-  const handleSelectCnRange = (cnRange: GeneratorConfig['cnRange']) => changeLevel((prev) => ({ ...prev, cnRange }));
-
-  const toggleMixMode = (mode: MixableMode) => {
-    setGenConfig((prev) => {
-      const exists = prev.mixModes.includes(mode);
-      if (exists && prev.mixModes.length <= 1) return prev;
-      return {
-        ...prev,
-        mixModes: exists ? prev.mixModes.filter((m) => m !== mode) : [...prev.mixModes, mode],
-      };
-    });
-  };
-
-  const handleResizeStart = (e: ReactPointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startW = laneWidth;
-    const dir = settings.side === '1P' ? 1 : -1;
-    setIsResizing(true);
-    const onMove = (ev: PointerEvent) => {
-      const nextW = Math.max(220, Math.min(720, Math.round(startW + (ev.clientX - startX) * dir)));
-      setSettings((s) => ({ ...s, laneWidth: nextW, laneAuto: false }));
-    };
-    const onUp = () => {
-      setIsResizing(false);
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  };
-
-  const handleImportAudio = async (kind: 'key' | 'scratch', file: File) => {
-    if (!audioRef.current) return;
-    setAudioError(null);
-    try {
-      await audioRef.current.loadCustomSound(kind, file);
-      await saveCustomSoundFile(kind, file);
-      if (kind === 'key') {
-        setCustomKeyFileName(file.name);
-        setSettings((s) => ({ ...s, keySoundPreset: 'custom', keySoundEnabled: true }));
-      } else {
-        setCustomScratchFileName(file.name);
-        setSettings((s) => ({ ...s, scratchSoundPreset: 'custom', scratchSoundEnabled: true }));
-      }
-      audioRef.current.playPreview(kind);
-    } catch (err) {
-      setAudioError(err instanceof Error ? err.message : '音声ファイルの読み込みに失敗しました。');
-    }
-  };
-
-  const handleDeleteCustomAudio = async (kind: 'key' | 'scratch') => {
-    await deleteCustomSoundFile(kind);
-    audioRef.current?.clearCustomSound(kind);
-    if (kind === 'key') {
-      setCustomKeyFileName(null);
-      setSettings((s) => ({
-        ...s,
-        keySoundPreset: s.keySoundPreset === 'custom' ? 'light-click' : s.keySoundPreset,
-      }));
-    } else {
-      setCustomScratchFileName(null);
-      setSettings((s) => ({
-        ...s,
-        scratchSoundPreset: s.scratchSoundPreset === 'custom' ? 'deep-perc' : s.scratchSoundPreset,
-      }));
-    }
-  };
-
-  const handleUploadCoverMedia = async (
-    slot: 'sudden' | 'lift',
-    file: File
-  ) => {
-    setMediaError(null);
-    try {
-      const nextAsset = await saveCoverMedia(slot, file);
-      if (slot === 'sudden') {
-        disposeCoverMedia(suddenMediaRef.current);
-        setSuddenMedia(nextAsset);
-      } else {
-        disposeCoverMedia(liftMediaRef.current);
-        setLiftMedia(nextAsset);
-      }
-    } catch (err) {
-      setMediaError(err instanceof Error ? err.message : 'メディアの保存に失敗しました。');
-    }
-  };
-
-  const handleClearCoverMedia = async (slot: 'sudden' | 'lift') => {
-    await deleteCoverMedia(slot);
-    if (slot === 'sudden') {
-      disposeCoverMedia(suddenMediaRef.current);
-      setSuddenMedia(null);
-    } else {
-      disposeCoverMedia(liftMediaRef.current);
-      setLiftMedia(null);
-    }
-  };
-
-  const handleUploadJudgeSkin = async (kind: JudgeKind, file: File) => {
-    setMediaError(null);
-    try {
-      const nextAsset = await saveJudgeSkinImage(kind, file);
-      setJudgeSkins((prev) => {
-        disposeJudgeSkinAsset(prev[kind]);
-        return { ...prev, [kind]: nextAsset };
-      });
-    } catch (err) {
-      setMediaError(err instanceof Error ? err.message : '判定スキンの保存に失敗しました。');
-    }
-  };
-
-  const handleClearJudgeSkin = async (kind: JudgeKind) => {
-    await deleteJudgeSkinImage(kind);
-    setJudgeSkins((prev) => {
-      disposeJudgeSkinAsset(prev[kind]);
-      const next = { ...prev };
-      delete next[kind];
-      return next;
-    });
-  };
-
-  const handleSaveCurrentChart = () => {
-    const title =
-      saveTitle.trim() || `${configLevelLabel(genConfig)}(${configBandLabel(genConfig)}) ${formatTags(traits)} BPM${genConfig.bpm}`;
-    const item: SavedChartItem = {
-      id: `${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      title: title.slice(0, 60),
-      comment: saveComment.trim().slice(0, 140),
-      createdAt: new Date().toLocaleDateString('ja-JP'),
-      config: { ...genConfig },
-      placement: settings.placement,
-      placementSeed: settings.placementSeed,
-      playbackRate: settings.playbackRate,
-    };
-    setSavedCharts((prev) => [item, ...prev]);
-    setShareFeedback(
-      'マイ譜面リストへ保存しました！（配置・速度倍率も含めてホームから復元できます）'
-    );
-    window.setTimeout(() => setShareFeedback(null), 4000);
-  };
-
-  const handleCopyShareCode = async () => {
-    const title =
-      saveTitle.trim() || `${configLevelLabel(genConfig)}(${configBandLabel(genConfig)}) ${formatTags(traits)} BPM${genConfig.bpm}`;
-    const code = encodeShareCode(genConfig, title, saveComment, {
-      placement: settings.placement,
-      placementSeed: settings.placementSeed,
-      playbackRate: settings.playbackRate,
-    });
-    setGeneratedShareCode(code);
-    try {
-      await copyText(code);
-      setShareFeedback(
-        `共有コード（${SHARE_PREFIX}：配置・倍率同梱）を発行し、コピーしました！（${code.length}文字）`
-      );
-      window.setTimeout(() => setShareFeedback(null), 4000);
-    } catch {
-      setShareFeedback('下の枠に共有コードを発行しました。全選択してコピーしてください。');
-    }
-  };
-
   void infiniteTick;
   const displayedStats = chart.config.infinite
     ? chart.measureStats.slice(Math.max(0, chart.measureStats.length - 64))
@@ -2057,6 +635,7 @@ export default function App() {
 
   // 実際に流れる譜面（配置・倍率・無限モードの追記を反映）の特徴
   const traits = useMemo(() => analyzeGenerated(chart, liveRate), [chart, liveRate, infiniteTick]);
+  const { savedCharts, setSavedCharts, saveTitle, setSaveTitle, saveComment, setSaveComment, handleSaveCurrentChart, handleCopyShareCode, shareFeedback, generatedShareCode } = useShareCode({ genConfig, traits, settings });
 
   const scratchStats = useMemo(
     () => measureScratchKeys(chart.notes, scratchKeyGroup(chart.config)),

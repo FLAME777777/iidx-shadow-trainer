@@ -64,7 +64,7 @@ interface ActiveRun {
 export class PlaySession {
   public readonly judge = new JudgeEngine();
   /** 打鍵のたびに呼ぶ。アリーナで、相手に見せるために使う */
-  public onInput: ((sample: InputSample) => void) | null = null;
+  private onInput: ((sample: InputSample) => void) | null = null;
   private readonly log = new InputLog();
   private readonly getEnv: () => SessionEnvironment;
   private readonly onRun: (bundle: RunBundle) => void;
@@ -75,6 +75,11 @@ export class PlaySession {
   private judgeTiming: JudgeTiming = 'normal';
   private run: ActiveRun | null = null;
   private hashCache: { chart: ChartData; noteCount: number; hash: string } | null = null;
+
+  /** 入力を1つ受けるたびに呼ぶ相手を決める */
+  public listenInput(listener: (sample: InputSample) => void): void {
+    this.onInput = listener;
+  }
 
   constructor(getEnv: () => SessionEnvironment, onRun: (bundle: RunBundle) => void) {
     this.getEnv = getEnv;
