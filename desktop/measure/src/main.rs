@@ -6,6 +6,7 @@
 //!
 //! measure --until-touched <秒>  触られたらすぐ 1、時間まで触られなければ 0 で終わる
 //! measure --listen <秒>  どの出力に音が流れているかを見る
+//! measure --heard  SOUND-001 の検証。聞こえないほど小さな音で、打鍵から音までと、予定の時刻とのずれを録音で測る
 //!
 //! 音は Windows の出力の録音、画面は画面の取り込みで拾うので、どのアプリも同じ条件で比べられる。
 //! 機器を占有する音（排他）は録音できない。スピーカーやモニターの中の遅れも入らない。
@@ -279,6 +280,80 @@ fn run() -> Result<()> {
     Ok(())
 }
 
+/// アプリと同じ入力と音の道を通し、出てくる音を録音で確かめる。人には聞こえない大きさで鳴らす
+fn heard() -> Result<bool> {
+    use shadow_core::input::{Change, Input};
+    use shadow_core::mixer::{Clip, Command, Play};
+    use shadow_core::sound::{Mode, Sound};
+    const F24: u16 = 0x87;
+    const LOUD: f32 = 0.002;
+    const COUNT: usize = 100;
+    if sound_is_playing() {
+        return Err("ほかの音が鳴っている".into());
+    }
+    let sound = Sound::open(Mode::Shared, None)?;
+    let rate = sound.opened.rate;
+    let player = sound.player();
+    player.send(Command::Load { id: 0, clip: Clip { samples: vec![LOUD; rate as usize / 50].into(), rate } });
+    let stop = Arc::new(AtomicBool::new(false));
+    let recording = std::thread::spawn({
+        let (stop, name) = (stop.clone(), sound.opened.device.clone());
+        move || record_output(&stop, Some(&name))
+    });
+    let hitter = player.clone();
+    let scan = unsafe { MapVirtualKeyW(F24 as u32, MAPVK_VK_TO_VSC) } as u16;
+    let _input = Input::start(move |e| {
+        if matches!(e.change, Change::Key { scan: s, down: true } if s == scan) {
+            hitter.press(0, 0, 1.0, 1.0, e.at_sec);
+        }
+    })?;
+    std::thread::sleep(Duration::from_millis(700));
+    let mut presses = Vec::new();
+    for i in 0..COUNT {
+        presses.push(send_key(F24, false));
+        std::thread::sleep(Duration::from_millis(20));
+        send_key(F24, true);
+        std::thread::sleep(Duration::from_micros(80_000 + (i as u64 * 379) % 7000));
+    }
+    let now = now_sec();
+    let ahead = player.heard_at(now).ok_or("時計がまだ動いていない")? - now;
+    let mut planned = Vec::new();
+    for i in 0..COUNT {
+        let at = ((now + ahead + 0.3 + i as f64 * 0.1037) * rate as f64).round() as u64;
+        player.send(Command::Play(Play { voice: 0, clip: 0, bus: 0, gain: 1.0, at: Some(at), speed: 1.0, offset_sec: 0.0, pressed_sec: None }));
+        planned.push(at as f64 / rate as f64 - ahead);
+    }
+    std::thread::sleep(Duration::from_secs_f64(0.6 + COUNT as f64 * 0.1037));
+    stop.store(true, Ordering::Relaxed);
+    let series = recording.join().map_err(|_| "録音が止まった")??;
+    let level = |at: f64| series.get(series.partition_point(|(t, _)| *t < at)).map_or(0.0, |(_, v)| *v);
+    let mut levels: Vec<f32> = planned.iter().map(|at| level(at + 0.005)).collect();
+    levels.sort_by(f32::total_cmp);
+    let usual = levels[COUNT / 2];
+    println!("録れた大きさ {usual:.5}（鳴らしたのは {LOUD}）");
+    // ほかのアプリの音が混ざった分は、大きさが合わないので数えない
+    let mine = |v: f32| (usual * 0.7..usual * 1.3).contains(&v);
+    let find = |from: f64, until: f64| {
+        let part = &series[series.partition_point(|(t, _)| *t < from)..series.partition_point(|(t, _)| *t < until)];
+        let first = part.iter().position(|(_, v)| *v > usual / 3.0)?;
+        part[first..].iter().skip(1).take(6).all(|(_, v)| mine(*v)).then(|| (part[first].0 - from) * 1000.0)
+    };
+    let delays: Vec<_> = presses.iter().map(|at| find(*at, at + 0.075)).collect();
+    let gaps: Vec<_> = planned.iter().map(|at| find(at - 0.04, at + 0.04).map(|ms| ms - 40.0)).collect();
+    println!("{:?}", sound.opened);
+    println!("{}", summary("打鍵から音まで", delays.iter().copied()));
+    println!("{}", summary("予定の時刻とのずれ", gaps.iter().copied()));
+    let mut sorted: Vec<f64> = delays.iter().flatten().copied().collect();
+    sorted.sort_by(f64::total_cmp);
+    let worst = gaps.iter().flatten().fold(0.0, |m: f64, g| m.max(g.abs()));
+    println!("ずれの最大 {worst:.2} ms、途切れ {}", sound.glitches());
+    let counted = sorted.len().min(gaps.iter().flatten().count());
+    if counted < COUNT * 9 / 10 {
+        return Err(format!("ほかの音が混ざって、{counted}回しか数えられなかった"));
+    }
+    Ok(sorted.first().is_some_and(|ms| *ms >= 5.0) && sorted[sorted.len() / 2] <= 30.0 && worst <= 2.0)
+}
+
 fn main() {
     let list: Vec<String> = std::env::args().skip(1).collect();
     if let [flag, need, limit] = list.as_slice()
@@ -310,6 +385,14 @@ fn main() {
             println!("{name}: {} ms 分、最大 {:.5}", series.len(), loudest(&series));
         }
         return;
+    }
+    if list == ["--heard"] {
+        let ok = heard().unwrap_or_else(|e| {
+            eprintln!("{e}");
+            false
+        });
+        println!("{}", if ok { "合格" } else { "不合格" });
+        std::process::exit(if ok { 0 } else { 1 });
     }
     if let Err(e) = run() {
         eprintln!("{e}");

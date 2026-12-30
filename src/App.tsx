@@ -345,7 +345,7 @@ export default function App() {
     }
   };
 
-  const { giveBackSetup, borrowSetup } = useOwnSetup({ settings, genConfig, bmsChart, targetTags, selectedPresetId, setSettings, setGenConfig, setBmsChart, setTargetTags, setSelectedPresetId, setAttempt });
+  const { giveBackSetup, borrowSetup } = useOwnSetup({ isPlaying, playedGreenRef, settings, genConfig, bmsChart, targetTags, selectedPresetId, setSettings, setGenConfig, setBmsChart, setTargetTags, setSelectedPresetId, setAttempt });
 
   const retireMatch = () => {
     if (!matchRef.current) return;

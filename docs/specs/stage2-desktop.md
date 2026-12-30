@@ -84,7 +84,7 @@ Q の番号は、確認リストでの決定を指す。
 | LIFT の初期値 | 新しく始める人は 0。前の版を使っていた人の値は変えない（Q9） |
 | 曲の開始 | 保存値。始まりの BPM でその値になるハイスピードを決める |
 | 皿チョン | 保存値に戻す |
-| 終了・中断 | そのときの値を保存 |
+| 終了・中断・再生中に閉じる | そのときの値を保存 |
 | PC版の再起動 | 保存値のまま |
 
 - **受け入れ基準**: 曲A（終了値 300）→ 別の BPM の曲B で開始値 300。中断・再起動・Web版からの引き継ぎでも同じ
@@ -169,6 +169,20 @@ Q の番号は、確認リストでの決定を指す。
 | 状態遷移 | 表の全部のマスをテストにする。Web版とPC版に同じ操作をして、結果を比べる |
 
 F の確認は、手ごたえの最終確認だけにする。
+
+| 仕様 | 流すもの |
+|---|---|
+| VIEW-001・002 | `node tools/verify/lane.mjs`（Web版のビルドを開いて測る。PC版と同じ画面） |
+| PLAY-OPT-001 | `node tools/verify/green.mjs` |
+| PLAY-OPT-002 | `npx vitest run sameActions` |
+| INPUT-001 | `cargo run --release --example keys`、`npx vitest run native` |
+| SOUND-001 | `measure --heard`（聞こえない大きさで鳴らして録音する）、`cargo run --release --example delay -- shared "" 0 600`（10分）、`npx vitest run sameAsPage` と `cargo test` |
+| LIB-001 | `npx vitest run songFolders`、`cargo test` |
+| DATA-001・002 | `node tools/verify/crash.mjs`、`npx vitest run backup` |
+| WIN-001 | `node tools/verify/closing.mjs`、`node tools/verify/window.mjs`（前面に窓を出す） |
+| DIST-001 | `tools/verify/installer.ps1`（CI でも流す） |
+
+`tools/verify` は、先に `npm run build:desktop` を済ませておく。本物の記録とは別の場所を使う。
 
 ## 実施の順序
 
