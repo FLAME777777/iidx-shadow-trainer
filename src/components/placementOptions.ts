@@ -1,6 +1,12 @@
 import type { PlacementOption } from '../engine/types';
 
-export const PLACEMENT_OPTIONS: { id: PlacementOption; label: string; desc: string }[] = [
+export interface PlacementChoice {
+  id: PlacementOption;
+  label: string;
+  desc: string;
+}
+
+export const PLACEMENT_OPTIONS: PlacementChoice[] = [
   { id: 'regular', label: '正規', desc: '生成された配置そのまま' },
   { id: 'mirror', label: 'MIRROR', desc: '1〜7鍵を左右反転' },
   { id: 'random', label: 'RANDOM', desc: '1〜7鍵を固定シャッフル' },

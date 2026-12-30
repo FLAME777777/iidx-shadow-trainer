@@ -15,7 +15,7 @@ interface FilePickProps {
 /** ファイルやフォルダを選ぶボタン。端末のファイルを読む所は、すべてここを通す */
 export function FilePick({ label, onPick, accept, multiple, folder, disabled, look = 'btn-sm', focusable }: FilePickProps) {
   return (
-    <label className={`btn ${look} ${focusable ? 'file-btn' : ''}`} aria-disabled={disabled}>
+    <label className={`btn ${look}${focusable ? ' file-btn' : ''}`} aria-disabled={disabled}>
       {label}
       <input
         type="file"

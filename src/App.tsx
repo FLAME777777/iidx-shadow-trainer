@@ -4,27 +4,17 @@ import './App.css';
 import { CalibrationModal } from './components/CalibrationModal';
 import type { CalibrationTapHandler } from './components/CalibrationModal';
 import { ControllerModal } from './components/ControllerModal';
-import { TraitPicker, TraitTagList, formatTags } from './components/ChartTraits';
+import { formatTags } from './components/ChartTraits';
 import { PLACEMENT_OPTIONS } from './components/placementOptions';
 import { QuickOptions } from './components/QuickOptions';
 import type { QuickItem } from './components/QuickOptions';
 import { keyMenu, pressMenu, turnMenu } from './menuInput';
 import { HomeView } from './components/HomeView';
 import type { HomeTab } from './components/HomeView';
-import { InlineNumberInput } from './components/InlineNumberInput';
-import { ArrangePanel } from './components/ArrangePanel';
-import { KeyLanePicker } from './components/KeyLanePicker';
-import { LongNotePicker } from './components/LongNotePicker';
-import { NoteColorPanel } from './components/NoteColorPanel';
-import { NoteDesignPanel } from './components/NoteDesignPanel';
-import { RensaraGapField } from './components/RensaraGapField';
-import { RensaraStylePicker } from './components/RensaraStylePicker';
 import { BestLane } from './components/BestLane';
 import { OpponentLane } from './components/OpponentLane';
-import { RandomTrainer } from './components/RandomTrainer';
 import type { TournamentAttempt } from './components/TournamentView';
 import { ReplayView } from './components/ReplayView';
-import { BmsSoundSettings } from './components/BmsSoundSettings';
 import { ResultView } from './components/ResultView';
 import { soundOf, useBmsSound } from './useBmsSound';
 import type { ResultTab } from './components/ResultView';
@@ -47,17 +37,12 @@ import {
 } from './engine/gamepad';
 import type { GamepadDebugSnapshot } from './engine/gamepad';
 import {
-  DRILL_PATTERN_LIST,
-  MIXABLE_MODE_LABELS,
-  TRAINING_PRESETS,
   appendInfiniteMeasures,
   applyLevelScaling,
   beatToTimeMs,
   computeActualDensityStats,
   generateChart,
-  getGachiIntervalInfo,
   rescaleLevelKeepingEdits,
-  resolveEffectiveJackGuardMs,
 } from './engine/generator';
 import type { PlacementProcessor } from './engine/generator';
 import { ArenaStandings } from './components/ArenaStandings';
@@ -67,28 +52,17 @@ import { useArena } from './useArena';
 import { FrameLog } from './engine/frameLog';
 import { HoldMenu } from './engine/holdMenu';
 import { StartPause } from './engine/startPause';
-import { KeyboardInput, codeName, laneOfCode, loadKeyboard, saveKeyboard } from './engine/keyboard';
+import { KeyboardInput, laneOfCode, loadKeyboard, saveKeyboard } from './engine/keyboard';
 import type { KeyboardActions, KeyboardMapping } from './engine/keyboard';
 import { loadFrameReports, saveFrameReport } from './engine/frameReports';
-import { FrameReportNote } from './components/FrameReportNote';
 import { buildPlayChart } from './engine/playChart';
-import { densestSection } from './engine/arrange';
-import { APP_NAME, SHARE_PREFIX, storageKey } from './engine/identity';
-import { laneDensityScale } from './engine/keyLanes';
+import { APP_NAME, SHARE_PREFIX } from './engine/identity';
 import { startSeedingTables } from './engine/bms/tableLoader';
-import { isBmsCn } from './engine/cnBms';
-import { DIFFICULTY_LEVELS, configBandLabel, configLevelLabel, getLevelMeta } from './engine/levels';
+import { configBandLabel, configLevelLabel, getLevelMeta } from './engine/levels';
 import { whenSteady } from './engine/steadyFrames';
-import { JUDGE_TIMINGS, JUDGE_TIMING_LABELS } from './engine/judge';
-import { clampGreen, DENSITY_RANGE, GENERATOR_VERSION } from './engine/limits';
+import { clampGreen, GENERATOR_VERSION } from './engine/limits';
 import { measureScratchKeys, scratchKeyGroup } from './engine/scratchKeys';
-import {
-  JUDGE_OFFSET_MAX,
-  JUDGE_OFFSET_MIN,
-  RATE_MAX,
-  RATE_MIN,
-  STEP_UP_MAX,
-} from './engine/limits';
+import { JUDGE_OFFSET_MAX, JUDGE_OFFSET_MIN, STEP_UP_MAX } from './engine/limits';
 import {
   deleteCoverMedia,
   deleteCustomSoundFile,
@@ -136,125 +110,45 @@ import type { DecodedShareResult } from './engine/share';
 import type {
   CaptureTarget,
   ChartData,
-  ChartMode,
-  CnStyle,
   ControllerMapping,
   CountermeasureLaunchSpec,
   CoverMediaAsset,
   DifficultyLevel,
-  DrillPatternId,
-  GachiDivision,
   GaugeType,
   GeneratorConfig,
-  JackMode,
   JudgeKind,
   JudgeLiveSnapshot,
   JudgeSkinAsset,
-  BombLevel,
-  JudgeStyle,
-  KeySoundPreset,
   MixableMode,
-  PlacementOption,
   PlayResultPayload,
   PlaySettings,
-  ReliefLevel,
   SavedChartItem,
-  ScratchRhythmMode,
-  ScratchSoundPreset,
   RensaraStyle,
-  ScoreTarget,
-  ScratchStyle,
-  ScratchVisualMode,
-  SoflanType,
-  StairsDivision,
   TimingDiagnosticsSnapshot,
 } from './engine/types';
-import { storage } from './platform/storage';
 import { copyText } from './platform/files';
 import { input } from './platform/input';
 import type { KeyPress } from './platform/input';
-import { FilePick } from './components/FilePick';
-
-/** 同時に狙える傾向の数。増やすほど1つあたりが薄まり、狙いが外れやすくなる。 */
-const MAX_TARGET_TAGS = 3;
+import { LONG_CHART_MEASURES, RANDOM_PLACEMENTS } from './components/settings/choices';
+import { todayKey, useDailyPractice } from './useDailyPractice';
+import { JudgePanel } from './components/settings/JudgePanel';
+import { NoteLookPanel } from './components/settings/NoteLookPanel';
+import { SpeedPanel } from './components/settings/SpeedPanel';
+import { BalancePanel } from './components/settings/BalancePanel';
+import { SoundPanel } from './components/settings/SoundPanel';
+import { GuidePanel } from './components/settings/GuidePanel';
+import { SyncPanel } from './components/settings/SyncPanel';
+import { SharePanel } from './components/settings/SharePanel';
+import { GeneratorPanel } from './components/settings/GeneratorPanel';
+import { PlayHud } from './components/play/PlayHud';
+import { MeasurePanel } from './components/play/MeasurePanel';
+import { TheaterStrip } from './components/play/TheaterStrip';
+import { ControllerBar } from './components/play/ControllerBar';
+import { BmsNow } from './components/settings/BmsNow';
 
 type ControlTab = 'basic' | 'generator' | 'display' | 'sound' | 'share';
 const TAB_NAMES: Record<ControlTab, string> = { basic: '基本', generator: '譜面・16段階Lv', display: '判定・表示・詳細', sound: 'サウンド・校正', share: '保存・共有コード' };
 const GAUGE_ORDER: { id: GaugeType; label: string }[] = [{ id: 'normal', label: 'NORMAL' }, { id: 'hard', label: 'HARD' }, { id: 'ex-hard', label: 'EX-HARD' }];
-
-const MODE_LABELS: { id: ChartMode; label: string }[] = [
-  { id: 'randa', label: '16分乱打' },
-  { id: 'stairs', label: '階段' },
-  { id: 'gachi', label: 'ガチ押し' },
-  { id: 'chord', label: '同時押し' },
-  { id: 'scratch', label: '皿曲' },
-  { id: 'cn', label: 'CN特化' },
-  { id: 'sran', label: 'S乱・縦連' },
-  { id: 'zure', label: 'ズレ・認識難' },
-  { id: 'soflan', label: 'ソフラン' },
-  { id: 'axis', label: '軸・トリル' },
-  { id: 'drill', label: 'パターン練習' },
-  { id: 'mix', label: '総合Mix' },
-];
-
-const ALL_MIX_MODES: MixableMode[] = [
-  'randa',
-  'stairs',
-  'gachi',
-  'chord',
-  'scratch',
-  'cn',
-  'sran',
-  'zure',
-  'soflan',
-  'axis',
-];
-
-/** 選ぶたびに配置の Seed を引き直すもの */
-const RANDOM_PLACEMENTS: PlacementOption[] = [
-  'random',
-  'r-random',
-  's-random',
-  'h-random',
-  's-random-pure',
-];
-
-const RATE_PRESETS = [0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0];
-/** これより長い譜面は、生成の前に「生成中」を画面に出す（小節） */
-const LONG_CHART_MEASURES = 128;
-const MEASURE_PRESETS = [16, 32, 64, 128, 256, 512, 1024];
-
-const DAILY_PRACTICE_KEY = storageKey('daily-practice-v1');
-
-function todayKey(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-    d.getDate()
-  ).padStart(2, '0')}`;
-}
-
-function loadDailyPractice(): { date: string; playSec: number; presses: number } {
-  const today = todayKey();
-  try {
-    const raw = storage.getItem(DAILY_PRACTICE_KEY);
-    if (!raw) return { date: today, playSec: 0, presses: 0 };
-    const parsed = JSON.parse(raw) as { date?: string; playSec?: number; presses?: number };
-    if (parsed.date !== today) return { date: today, playSec: 0, presses: 0 };
-    return {
-      date: today,
-      playSec:
-        typeof parsed.playSec === 'number' && Number.isFinite(parsed.playSec)
-          ? Math.max(0, parsed.playSec)
-          : 0,
-      presses:
-        typeof parsed.presses === 'number' && Number.isFinite(parsed.presses)
-          ? Math.max(0, Math.round(parsed.presses))
-          : 0,
-    };
-  } catch {
-    return { date: today, playSec: 0, presses: 0 };
-  }
-}
 
 /** リザルトが出てから、鍵盤での移動を受け付けるまでの時間。打ち終わりの連打で閉じてしまうのを防ぐ */
 const RESULT_GUARD_MS = 1000;
@@ -349,7 +243,7 @@ export default function App() {
   const [bestRun, setBestRun] = useState<BestRun | null>(null);
   const bestRunRef = useRef(bestRun);
   bestRunRef.current = bestRun;
-  const dailyStore = useLiveStore(loadDailyPractice);
+  const dailyStore = useDailyPractice();
   const setDailyPractice = dailyStore.set;
   const continuousStore = useLiveStore(() => 0);
   const setContinuousPlaySec = continuousStore.set;
@@ -504,33 +398,6 @@ export default function App() {
   useEffect(() => {
     saveSavedCharts(savedCharts);
   }, [savedCharts]);
-
-  // 打鍵ごとに変わるので、保存は1秒に1回まで
-  useEffect(() => {
-    let timer: number | null = null;
-    const save = () => {
-      timer = null;
-      try {
-        storage.setItem(DAILY_PRACTICE_KEY, JSON.stringify(dailyStore.get()));
-      } catch {
-        // 無視
-      }
-    };
-    const flush = () => {
-      if (timer === null) return;
-      window.clearTimeout(timer);
-      save();
-    };
-    const unsubscribe = dailyStore.subscribe(() => {
-      timer ??= window.setTimeout(save, 1000);
-    });
-    window.addEventListener('pagehide', flush);
-    return () => {
-      unsubscribe();
-      window.removeEventListener('pagehide', flush);
-      flush();
-    };
-  }, [dailyStore]);
 
   // 音声の初期化は 40ms ほどかかり、直後は時計も安定しない。再生より前の、最初の操作で済ませる
   useEffect(() => {
@@ -2197,52 +2064,17 @@ export default function App() {
   );
 
   const effectiveWhite = computeEffectiveWhite(settings);
-  const maxMeasureNotes = Math.max(1, ...displayedStats.map((s) => s.total));
   const currentLevelMeta = getLevelMeta(genConfig.level);
   const currentBand = configBandLabel(genConfig);
-  const gachiInfo = getGachiIntervalInfo(genConfig.bpm, genConfig.gachiDivision, genConfig.level);
   const speedGreens = greenRange(chart, liveRate, liveHiSpeed, effectiveWhite);
   const isTheaterActive = settings.theaterMode || (settings.theaterAutoOnPlay && isPlaying);
   const activePlacementInfo = PLACEMENT_OPTIONS.find((p) => p.id === settings.placement);
-
-  const gaugeFillClass = (gauge: number, dead: boolean) => dead
-    ? 'dead'
-    : settings.gaugeType === 'ex-hard'
-      ? 'ex-hard'
-      : settings.gaugeType === 'hard'
-        ? 'hard'
-        : gauge >= 80
-          ? 'normal-clear'
-          : 'normal-low';
 
   const measureText = (
     <Live store={measureStore}>
       {(measure) => `${measure} / ${chart.config.infinite ? '∞' : chart.totalMeasures}`}
     </Live>
   );
-  const loopLeftPct =
-    !chart.config.infinite && loopStartMeasure !== null && loopEndMeasure !== null
-      ? ((loopStartMeasure - 1) / Math.max(1, chart.totalMeasures)) * 100
-      : 0;
-  const loopWidthPct =
-    !chart.config.infinite && loopStartMeasure !== null && loopEndMeasure !== null
-      ? ((loopEndMeasure - loopStartMeasure + 1) / Math.max(1, chart.totalMeasures)) * 100
-      : 0;
-
-  const bpmValues = displayedStats.map((s) => s.bpm);
-  const minChartBpm = bpmValues.length > 0 ? Math.min(...bpmValues) : genConfig.bpm;
-  const maxChartBpm = bpmValues.length > 0 ? Math.max(...bpmValues) : genConfig.bpm;
-  const bpmPoints = displayedStats
-    .map((stat, idx) => {
-      const x = displayedStats.length <= 1 ? 50 : ((idx + 0.5) / displayedStats.length) * 100;
-      const ratio =
-        maxChartBpm === minChartBpm
-          ? 0.5
-          : (stat.bpm - minChartBpm) / (maxChartBpm - minChartBpm);
-      return `${x.toFixed(2)},${(88 - ratio * 74).toFixed(2)}`;
-    })
-    .join(' ');
-
   return (
     <div className={`app-shell ${isResizing ? 'resizing' : ''}`}>
       <header className="topbar">
@@ -2354,93 +2186,25 @@ export default function App() {
         >
           <ArenaStandings arena={arena} notice={matchNotice} onRetire={pausePlayback} onReturn={() => handleLeaveToHome('arena')} />
           <section className="play-section" style={{ [settings.side === '2P' ? 'paddingRight' : 'paddingLeft']: fit.edge }}>
-            <div className="hud-column">
-              <div className="hud-box">
-                <div className="hud-label">BPM / RATE</div>
-                <div className="hud-value bpm"><Live store={bpmStore}>{(bpm) => bpm}</Live></div>
-                <div className="rate-badge">
-                  {liveRate.toFixed(2)}x{' '}
-                  {settings.placement !== 'regular' ? `[${activePlacementInfo?.label}]` : ''}
-                </div>
-              </div>
-              <div className="hud-box">
-                <div className="hud-label">
-                  GREEN {settings.fhs ? `(固定:${settings.greenNumber})` : '(調整中)'}
-                </div>
-                <div className="hud-value green"><Live store={greenStore}>{(green) => green}</Live></div>
-                {speedGreens && <div className="green-range" title="今のハイスピードのまま、いちばん遅い所と、いちばん速い所での緑数字">{speedGreens.min}-{speedGreens.max}</div>}
-              </div>
-              <div className="hud-box">
-                <div className="hud-label">WHITE / HS</div>
-                <div className="hud-value white" style={{ fontSize: 19 }}>
-                  {effectiveWhite}{' '}
-                  <span style={{ color: '#fbbf24', fontSize: 14 }}>
-                    ({liveHiSpeed.toFixed(2)})
-                  </span>
-                </div>
-              </div>
-
-              {settings.judgeEnabled && (
-                <Live store={judgeStore}>{(liveJudge) => (
-                <div className="hud-box">
-                  <div className="hud-label">
-                    {settings.gaugeType.toUpperCase()} {liveJudge.gaugeDead ? '(DEAD)' : ''}
-                  </div>
-                  <div
-                    className="hud-value small"
-                    style={{ color: liveJudge.gaugeDead ? '#f87171' : '#f8fafc' }}
-                  >
-                    {liveJudge.gauge.toFixed(0)}%{' '}
-                    <span style={{ color: '#38bdf8', fontSize: 12 }}>[{liveJudge.djLevel}]</span>
-                  </div>
-                  <div className="gauge-track">
-                    <div
-                      className={`gauge-fill ${gaugeFillClass(liveJudge.gauge, liveJudge.gaugeDead)}`}
-                      style={{ width: `${liveJudge.gauge}%` }}
-                    />
-                  </div>
-                  <div className="hud-label" style={{ marginTop: 6 }}>
-                    EX {liveJudge.exScore} ({(liveJudge.scoreRate * 100).toFixed(1)}%)
-                  </div>
-                  <div className="judge-mini-grid">
-                    <span style={{ color: '#e3eceb' }}>PG:{liveJudge.counts.PGREAT}</span>
-                    <span style={{ color: '#e0bd5a' }}>GR:{liveJudge.counts.GREAT}</span>
-                    <span style={{ color: '#d8a04c' }}>GD:{liveJudge.counts.GOOD}</span>
-                    <span style={{ color: '#c46a4a' }}>
-                      BP:{liveJudge.counts.BAD + liveJudge.counts.POOR}
-                    </span>
-                    <span className="fs-fast">F:{liveJudge.fastCount}</span>
-                    <span className="fs-slow">S:{liveJudge.slowCount}</span>
-                  </div>
-                </div>
-                )}</Live>
-              )}
-
-              <div className="hud-box">
-                <div className="hud-label">
-                  {chart.source ? `BMS ${chart.source.level}` : `${currentLevelMeta.shortLabel} (${currentBand})`}
-                </div>
-                {chart.source && <div className="hud-title">{chart.source.title}</div>}
-                <TraitTagList traits={traits} />
-                <div className="hud-label" style={{ marginTop: 6 }}>
-                  MEASURE
-                </div>
-                <div className="hud-value small">
-                  {measureText}
-                </div>
-                <div className="hud-label" style={{ marginTop: 6 }}>
-                  AVG / PEAK
-                </div>
-                <div className="hud-value small">
-                  {actualDensity.avgDensity} / {actualDensity.peakDensity}
-                </div>
-                {loopStartMeasure !== null && loopEndMeasure !== null && (
-                  <div className="rate-badge" style={{ color: '#38bdf8', marginTop: 4 }}>
-                    LOOP #{loopStartMeasure}–#{loopEndMeasure}
-                  </div>
-                )}
-              </div>
-            </div>
+            <PlayHud
+              bpmStore={bpmStore}
+              liveRate={liveRate}
+              settings={settings}
+              activePlacementInfo={activePlacementInfo}
+              greenStore={greenStore}
+              speedGreens={speedGreens}
+              effectiveWhite={effectiveWhite}
+              liveHiSpeed={liveHiSpeed}
+              judgeStore={judgeStore}
+              chart={chart}
+              currentLevelMeta={currentLevelMeta}
+              currentBand={currentBand}
+              traits={traits}
+              measureText={measureText}
+              actualDensity={actualDensity}
+              loopStartMeasure={loopStartMeasure}
+              loopEndMeasure={loopEndMeasure}
+            />
 
             <div className="canvas-frame" style={{ width: laneWidth }}>
               <canvas ref={canvasRef} className="playfield-canvas" />
@@ -2462,175 +2226,36 @@ export default function App() {
 
           {/* 右パネルと同じ場所に出す。レーンの上に挿入するとレーンが動いてしまう */}
           {isTheaterActive && (
-            <div className="theater-mini-strip">
-              <div className="theater-mini-row">
-                <span>
-                  <strong>
-                    {chart.source ? chart.source.title : `${currentLevelMeta.shortLabel} (${currentBand})`} / {formatTags(traits)}
-                  </strong>{' '}
-                  — MEASURE{' '}
-                  <span className="mono-accent">
-                    {measureText}
-                  </span>
-                  {loopStartMeasure !== null && loopEndMeasure !== null && (
-                    <span className="rate-badge" style={{ marginLeft: 10 }}>
-                      LOOP #{loopStartMeasure}–#{loopEndMeasure}
-                    </span>
-                  )}
-                </span>
-                {settings.judgeEnabled && (
-                  <Live store={judgeStore}>{(liveJudge) => (
-                  <span className="mono-accent">
-                    {settings.gaugeType.toUpperCase()} {liveJudge.gauge.toFixed(0)}%
-                    {liveJudge.gaugeDead ? ' [DEAD・完走継続]' : ''} ／ EX {liveJudge.exScore} (
-                    {liveJudge.djLevel}) ／{' '}
-                    <span className="fs-fast">F:{liveJudge.fastCount}</span>{' '}
-                    <span className="fs-slow">S:{liveJudge.slowCount}</span>
-                  </span>
-                  )}</Live>
-                )}
-              </div>
-              {!chart.config.infinite && (
-                <div className="theater-progress-track">
-                  {loopWidthPct > 0 && (
-                    <div
-                      className="theater-loop-mark"
-                      style={{ left: `${loopLeftPct}%`, width: `${loopWidthPct}%` }}
-                    />
-                  )}
-                  <Live store={measureStore}>
-                    {(measure) => (
-                      <div
-                        className="theater-progress-fill"
-                        style={{ width: `${Math.min(100, (measure / Math.max(1, chart.totalMeasures)) * 100)}%` }}
-                      />
-                    )}
-                  </Live>
-                </div>
-              )}
-            </div>
+            <TheaterStrip
+              chart={chart}
+              currentLevelMeta={currentLevelMeta}
+              currentBand={currentBand}
+              traits={traits}
+              measureText={measureText}
+              loopStartMeasure={loopStartMeasure}
+              loopEndMeasure={loopEndMeasure}
+              settings={settings}
+              judgeStore={judgeStore}
+              measureStore={measureStore}
+            />
           )}
           {settings.bestLaneEnabled && startAt === null && <BestLane record={bestOfSong} settings={settings} nowMs={() => audioRef.current?.getCurrentTimeMs() ?? 0} />}
           <OpponentLane arena={arena} settings={settings} nowMs={() => audioRef.current?.getCurrentTimeMs() ?? 0} />
           <section className="control-section" ref={controlSectionRef}>
-            <div className="panel" style={{ padding: '10px 14px' }}>
-              <div className="panel-header" style={{ marginBottom: 6 }}>
-                <h2 className="panel-title">
-                  小節別ノーツ分布 ＆ BPM推移
-                  <span className="panel-sub" style={{ marginLeft: 10 }}>
-                    実測 平均 {actualDensity.avgDensity} n/s ／ 瞬間最大 {actualDensity.peakDensity} n/s
-                  </span>
-                </h2>
-                <div className="legend">
-                  <span>
-                    <i className="legend-dot" style={{ background: '#f1f5f9' }} />
-                    通常
-                  </span>
-                  <span>
-                    <i className="legend-dot" style={{ background: '#3b82f6' }} />
-                    CN
-                  </span>
-                  <span>
-                    <i className="legend-dot" style={{ background: '#ef4444' }} />
-                    皿
-                  </span>
-                  <span style={{ color: '#4ade80' }}>
-                    ━ BPM ({Math.round(minChartBpm * liveRate)}
-                    {maxChartBpm !== minChartBpm ? `–${Math.round(maxChartBpm * liveRate)}` : ''})
-                  </span>
-                </div>
-              </div>
-
-              <div className="histogram-wrap">
-                <div className="histogram-stage">
-                  <div className="histogram-bars">
-                    {displayedStats.map((stat) => {
-                      const totalPct = (stat.total / maxMeasureNotes) * 100;
-                      const normalPct = stat.total ? (stat.normal / stat.total) * totalPct : 0;
-                      const cnPct = stat.total ? (stat.cn / stat.total) * totalPct : 0;
-                      const scratchPct = stat.total ? (stat.scratch / stat.total) * totalPct : 0;
-                      const inLoop =
-                        loopStartMeasure !== null &&
-                        (loopEndMeasure !== null
-                          ? stat.measure >= loopStartMeasure && stat.measure <= loopEndMeasure
-                          : stat.measure === loopStartMeasure);
-                      return (
-                        <Live key={stat.measure} store={measureStore} pick={(m) => m === stat.measure}>{(isCurrent) => (
-                        <div
-                          className={`hist-bar-col ${isCurrent ? 'current' : ''} ${
-                            inLoop ? 'in-loop' : ''
-                          }`}
-                          title={`#${stat.measure}小節 [BPM${stat.bpm}]: 計${stat.total} (通常${stat.normal} / CN${stat.cn} / 皿${stat.scratch})`}
-                          onClick={() => handleBarClick(stat.measure)}
-                        >
-                          {scratchPct > 0 && (
-                            <div className="hist-seg scratch" style={{ height: `${scratchPct}%` }} />
-                          )}
-                          {cnPct > 0 && (
-                            <div className="hist-seg cn" style={{ height: `${cnPct}%` }} />
-                          )}
-                          {normalPct > 0 && (
-                            <div className="hist-seg normal" style={{ height: `${normalPct}%` }} />
-                          )}
-                        </div>
-                        )}</Live>
-                      );
-                    })}
-                  </div>
-                  {displayedStats.length > 0 && (
-                    <svg className="bpm-overlay" viewBox="0 0 100 100" preserveAspectRatio="none">
-                      <polyline
-                        fill="none"
-                        stroke="#4ade80"
-                        strokeWidth="2.2"
-                        vectorEffect="non-scaling-stroke"
-                        points={bpmPoints}
-                      />
-                    </svg>
-                  )}
-                </div>
-              </div>
-
-              <div className="loop-bar">
-                <div className="inline-row">
-                  <button
-                    className={`pill ${!loopSelectMode ? 'active' : ''}`}
-                    style={{ padding: '2px 8px', fontSize: 11 }}
-                    onClick={() => setLoopSelectMode(false)}
-                  >
-                    クリック: ジャンプ
-                  </button>
-                  <button
-                    className={`pill ${loopSelectMode ? 'active' : ''}`}
-                    style={{ padding: '2px 8px', fontSize: 11 }}
-                    onClick={() => setLoopSelectMode(true)}
-                  >
-                    クリック: A-Bループ指定
-                  </button>
-                  {(loopStartMeasure !== null || loopEndMeasure !== null) && (
-                    <button
-                      className="btn btn-sm"
-                      style={{ padding: '2px 8px', fontSize: 11 }}
-                      onClick={() => {
-                        setLoopStartMeasure(null);
-                        setLoopEndMeasure(null);
-                      }}
-                    >
-                      ループ解除
-                    </button>
-                  )}
-                </div>
-                <span>
-                  {loopStartMeasure !== null && loopEndMeasure !== null
-                    ? `A-Bループ有効: #${loopStartMeasure} 〜 #${loopEndMeasure} 小節を反復`
-                    : loopStartMeasure !== null
-                      ? `始点 #${loopStartMeasure} を選択中 → 終点の小節をクリック`
-                      : loopSelectMode
-                        ? '棒グラフ上の2小節をクリックして区間ループ指定'
-                        : '棒をクリックで再生位置を移動'}
-                </span>
-              </div>
-            </div>
+            <MeasurePanel
+              actualDensity={actualDensity}
+              liveRate={liveRate}
+              displayedStats={displayedStats}
+              bpm={genConfig.bpm}
+              loopStartMeasure={loopStartMeasure}
+              loopEndMeasure={loopEndMeasure}
+              measureStore={measureStore}
+              handleBarClick={handleBarClick}
+              loopSelectMode={loopSelectMode}
+              setLoopSelectMode={setLoopSelectMode}
+              setLoopStartMeasure={setLoopStartMeasure}
+              setLoopEndMeasure={setLoopEndMeasure}
+            />
 
             {bmsChart?.source && (
               <div className="panel-sub">
@@ -2660,1924 +2285,140 @@ export default function App() {
               </div>
             </div>
             {bmsChart?.source && (
-              <div className="bms-now">
-                <span>
-                  <strong>{bmsChart.source.title}</strong> <span className="panel-sub">{bmsChart.source.artist}</span>
-                </span>
-                {bmsChart.source.practiceOf && <span className="panel-sub">元の譜面のノーツは使わず、傾向と統計の値だけから新しく合成した練習譜面です。手拍子と皿の音で流れます。</span>}
-                <Live store={bmsSoundStatus}>{(text) => <span className="panel-sub" role="status">{text}</span>}</Live>
-                {!bmsChart.source.practiceOf && <BmsSoundSettings settings={settings} onChange={(patch) => setSettings((s) => ({ ...s, ...patch }))} />}
-                <div className="inline-row">
-                  {PLACEMENT_OPTIONS.map((o) => (
-                    <button
-                      key={o.id}
-                      className={`pill ${settings.placement === o.id ? 'active' : ''}`}
-                      disabled={arena.state.room?.phase === 'playing'}
-                      onClick={() => setSettings((s) => ({ ...s, placement: o.id, placementSeed: RANDOM_PLACEMENTS.includes(o.id) ? randomSeed() : s.placementSeed }))}
-                    >
-                      {o.label}
-                    </button>
-                  ))}
-                </div>
-                {drawPlacement && <div className="panel-sub">大会の挑戦中です。並びは自動で決まり、やり直すたびに次の配置になります。</div>}
-                {settings.placement === 'random' && !drawPlacement && arena.state.room?.phase !== 'playing' && (
-                  <RandomTrainer config={chart.config} seed={settings.placementSeed} onSeed={(seed) => setSettings((s) => ({ ...s, placementSeed: seed }))} />
-                )}
-                <div className="inline-row">
-                  <button className="btn btn-sm" onClick={() => handleLeaveToHome(pickedFrom)}>選曲に戻る</button>
-                  <button className="btn btn-sm" onClick={() => setBmsChart(null)}>生成した譜面に戻る</button>
-                </div>
-              </div>
+              <BmsNow
+                source={bmsChart.source}
+                bmsSoundStatus={bmsSoundStatus}
+                settings={settings}
+                setSettings={setSettings}
+                arena={arena}
+                drawPlacement={drawPlacement}
+                chart={chart}
+                handleLeaveToHome={handleLeaveToHome}
+                pickedFrom={pickedFrom}
+                setBmsChart={setBmsChart}
+              />
             )}
 
             {shownTab === 'basic' && <QuickOptions items={quickItems} speed={<><span className="green">緑 <Live store={greenStore}>{(green) => green}</Live></span>　白 {effectiveWhite}　HS {liveHiSpeed.toFixed(2)}</>} />}
 
             {shownTab === 'generator' && !bmsChart && (
-              <div className="panel">
-                <div className="panel-header">
-                  <h2 className="panel-title">鍛えたい傾向 × 16段階練習強度（参考帯域）</h2>
-                  <div className="inline-row">
-                    <span className="panel-sub">Seed:</span>
-                    <input
-                      type="number"
-                      className="num-input"
-                      value={genConfig.seed}
-                      onChange={(e) =>
-                        setGenConfig((c) => ({ ...c, seed: Number(e.target.value) || 0 }))
-                      }
-                    />
-                    <button
-                      className="btn btn-primary"
-                      onClick={rerollChart}
-                    >
-                      新譜面生成
-                    </button>
-                  </div>
-                </div>
-
-                <TraitPicker
-                  targets={targetTags}
-                  wantSlope={wantSlope}
-                  traits={traits}
-                  config={genConfig}
-                  side={settings.side}
-                  scratchStats={scratchStats}
-                  onScratchKeysChange={changeKeySettings}
-                  onRensaraStylesChange={changeRensaraStyles}
-                  maxTargets={MAX_TARGET_TAGS}
-                  onToggle={toggleTargetTag}
-                  onSlopeChange={changeSlope}
-                />
-
-                <KeyLanePicker
-                  config={genConfig}
-                  side={settings.side}
-                  onLanesChange={(keyLanes) => changeKeySettings({ keyLanes })}
-                  onEvenChange={(even) =>
-                    setGenConfig((c) => ({ ...c, evenKeys: even ? true : undefined }))
-                  }
-                />
-
-                {(genConfig.cnEnabled ||
-                  genConfig.rensaraOverlay ||
-                  [genConfig.mode, ...(genConfig.mode === 'mix' ? genConfig.mixModes : [])].some(
-                    (m) => m === 'cn' || m === 'scratch'
-                  )) && (
-                  <LongNotePicker config={genConfig} notes={chart.notes} onChange={setGenConfig} />
-                )}
-
-                {[genConfig.mode, ...(genConfig.mode === 'mix' ? genConfig.mixModes : [])].includes('sran') && (
-                  <div className="sub-options">
-                    <span className="inline-row" style={{ gap: 6 }}>
-                      <span className="panel-sub">縦連の長さ:</span>
-                      {([undefined, 'long'] as const).map((jackRun) => (
-                        <button
-                          key={jackRun ?? 'normal'}
-                          className={`pill ${genConfig.jackRun === jackRun ? 'active' : ''}`}
-                          style={{ padding: '4px 10px', fontSize: 12 }}
-                          onClick={() => {
-                            const next = { ...genConfig, jackRun };
-                            if (!jackRun) delete next.jackRun;
-                            setGenConfig(next);
-                          }}
-                        >
-                          {jackRun ? '長い縦連も出す（8連まで）' : '4連まで'}
-                        </button>
-                      ))}
-                    </span>
-                  </div>
-                )}
-
-                <div className="info-hint" style={{ marginBottom: 6, color: '#cbd5e1' }}>
-                  選択中: <strong>{configLevelLabel(genConfig)}（{currentBand} 前後の実譜面を参考にした独自の強度）</strong>
-                </div>
-
-                {genConfig.mode === 'cn' && (
-                  <div className="inline-row" style={{ gap: 6, marginBottom: 6 }} role="group" aria-label="CN のレベルの範囲">
-                    <span className="panel-sub">CN のレベルの範囲:</span>
-                    {([undefined, 'bms'] as const).map((range) => (
-                      <button
-                        key={range ?? 'iidx'}
-                        className={`pill ${genConfig.cnRange === range ? 'active' : ''}`}
-                        aria-pressed={genConfig.cnRange === range}
-                        style={{ padding: '4px 10px', fontSize: 12 }}
-                        onClick={() => handleSelectCnRange(range)}
-                      >
-                        {range ? 'BMS（LN ◆10〜25）' : 'IIDX（☆5〜12）'}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                <div className="level-strip-16">
-                  {DIFFICULTY_LEVELS.map((meta) => (
-                    <button
-                      key={meta.level}
-                      title={`${meta.shortLabel}（参考: ${configBandLabel(genConfig, meta.level)}）`}
-                      className={`level-btn-rich tier-${meta.tier} ${
-                        genConfig.level === meta.level ? 'active' : ''
-                      }`}
-                      onClick={() => handleSelectLevel(meta.level)}
-                    >
-                      <span className="lv-num">{meta.shortLabel}</span>
-                      <span className="lv-tag">{configBandLabel(genConfig, meta.level)}</span>
-                    </button>
-                  ))}
-                </div>
-
-                <div
-                  className="sub-options"
-                  style={{
-                    marginTop: 0,
-                    marginBottom: 12,
-                    paddingTop: 8,
-                    flexDirection: 'column',
-                    alignItems: 'flex-start',
-                    gap: 8,
-                  }}
-                >
-                  <div className="inline-row">
-                    <span className="panel-sub">配置オプション:</span>
-                    {PLACEMENT_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.id}
-                        title={opt.desc}
-                        className={`pill ${settings.placement === opt.id ? 'active' : ''}`}
-                        style={{ padding: '3px 8px', fontSize: 11 }}
-                        onClick={() =>
-                          setSettings((s) => ({
-                            ...s,
-                            placement: opt.id,
-                            placementSeed: RANDOM_PLACEMENTS.includes(opt.id)
-                              ? randomSeed()
-                              : s.placementSeed,
-                          }))
-                        }
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                  {drawPlacement && <div className="panel-sub">大会の挑戦中です。並びは自動で決まり、やり直すたびに次の配置になります。</div>}
-                  {settings.placement === 'random' && !drawPlacement && <RandomTrainer config={chart.config} seed={settings.placementSeed} onSeed={(seed) => setSettings((s) => ({ ...s, placementSeed: seed }))} />}
-                  <div className="inline-row">
-                    <span className="panel-sub">速度倍率:</span>
-                    {RATE_PRESETS.map((r) => (
-                      <button
-                        key={r}
-                        className={`pill ${Math.abs(settings.playbackRate - r) < 0.01 ? 'active' : ''}`}
-                        style={{ padding: '3px 7px', fontSize: 11 }}
-                        onClick={() => setSettings((s) => ({ ...s, playbackRate: r }))}
-                      >
-                        {r.toFixed(2)}x
-                      </button>
-                    ))}
-                    <span className="info-hint" style={{ marginLeft: 6 }}>
-                      {activePlacementInfo?.desc}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="controls-grid">
-                  {genConfig.mode !== 'soflan' ? (
-                    <div className="field">
-                      <div className="field-head">
-                        <span>基準BPM（実効 {Math.round(genConfig.bpm * liveRate)}）</span>
-                        <InlineNumberInput
-                          value={genConfig.bpm}
-                          min={60}
-                          max={360}
-                          step={1}
-                          onChange={(v) => setGenConfig((c) => ({ ...c, bpm: v }))}
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={80}
-                        max={340}
-                        step={1}
-                        value={Math.max(80, Math.min(340, genConfig.bpm))}
-                        onChange={(e) =>
-                          setGenConfig((c) => ({ ...c, bpm: Number(e.target.value) }))
-                        }
-                      />
-                    </div>
-                  ) : (
-                    <div className="field">
-                      <div className="field-head">
-                        <span>ソフラン BPM範囲（最小 → 最大）</span>
-                        <span className="field-val">
-                          {genConfig.soflanMinBpm} → {genConfig.soflanMaxBpm}
-                        </span>
-                      </div>
-                      <div className="inline-row">
-                        <InlineNumberInput
-                          value={genConfig.soflanMinBpm}
-                          min={60}
-                          max={300}
-                          step={1}
-                          width={74}
-                          onChange={(v) => setGenConfig((c) => ({ ...c, soflanMinBpm: v }))}
-                        />
-                        <span className="panel-sub">→</span>
-                        <InlineNumberInput
-                          value={genConfig.soflanMaxBpm}
-                          min={60}
-                          max={340}
-                          step={1}
-                          width={74}
-                          onChange={(v) => setGenConfig((c) => ({ ...c, soflanMaxBpm: v }))}
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  {genConfig.mode === 'chord' ? (
-                    <div className="field">
-                      <div className="field-head">
-                        <span>平均同時押し数（8分主体）</span>
-                        <InlineNumberInput
-                          value={genConfig.chordAvgCount}
-                          min={2.0}
-                          max={6.0}
-                          step={0.1}
-                          decimals={1}
-                          unit="個"
-                          onChange={(v) => setGenConfig((c) => ({ ...c, chordAvgCount: v }))}
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={2.0}
-                        max={6.0}
-                        step={0.1}
-                        value={genConfig.chordAvgCount}
-                        onChange={(e) =>
-                          setGenConfig((c) => ({ ...c, chordAvgCount: Number(e.target.value) }))
-                        }
-                      />
-                    </div>
-                  ) : (
-                    <div className="field">
-                      <div className="field-head">
-                        <span>
-                          目標平均密度（緩急ウェーブ付き）
-                          {genConfig.keyLanes &&
-                            `※鍵盤の数に合わせ約${Math.round(laneDensityScale(genConfig) * 100)}%に調整`}
-                        </span>
-                        <InlineNumberInput
-                          value={genConfig.density}
-                          min={DENSITY_RANGE.min}
-                          max={DENSITY_RANGE.max}
-                          step={0.5}
-                          decimals={1}
-                          unit="n/s"
-                          onChange={(v) => setGenConfig((c) => ({ ...c, density: v }))}
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={DENSITY_RANGE.min}
-                        max={DENSITY_RANGE.max}
-                        step={0.5}
-                        value={genConfig.density}
-                        onChange={(e) =>
-                          setGenConfig((c) => ({ ...c, density: Number(e.target.value) }))
-                        }
-                      />
-                    </div>
-                  )}
-
-                  <div className="field" style={{ gridColumn: '1 / -1' }}>
-                    <div className="field-head">
-                      <span>生成小節数（上限1024 ／ 無限対応）</span>
-                      <span className="field-val">
-                        {genConfig.infinite ? '無限モード ON' : `${genConfig.measures} 小節`}
-                      </span>
-                    </div>
-                    <div className="inline-row">
-                      <label className="toggle-chip">
-                        <input
-                          type="checkbox"
-                          checked={genConfig.infinite}
-                          onChange={(e) =>
-                            setGenConfig((c) => ({ ...c, infinite: e.target.checked }))
-                          }
-                        />
-                        無限モード
-                      </label>
-                      <InlineNumberInput
-                        value={genConfig.measures}
-                        min={4}
-                        max={1024}
-                        step={1}
-                        width={76}
-                        unit="小節"
-                        disabled={genConfig.infinite}
-                        onChange={(v) => setGenConfig((c) => ({ ...c, measures: v }))}
-                      />
-                      {MEASURE_PRESETS.map((m) => (
-                        <button
-                          key={m}
-                          className="btn"
-                          disabled={genConfig.infinite}
-                          style={{ padding: '4px 8px', fontSize: 11 }}
-                          onClick={() => setGenConfig((c) => ({ ...c, measures: m }))}
-                        >
-                          {m}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                <ArrangePanel
-                  config={genConfig}
-                  side={settings.side}
-                  section={
-                    loopStartMeasure !== null && loopEndMeasure !== null
-                      ? { start: loopStartMeasure, end: loopEndMeasure }
-                      : null
-                  }
-                  onChange={(arrange) => setGenConfig((c) => ({ ...c, arrange }))}
-                  onSelectSection={() => {
-                    const section = densestSection(chart.measureStats);
-                    setLoopStartMeasure(section?.start ?? null);
-                    setLoopEndMeasure(section?.end ?? null);
-                  }}
-                  onClearSection={() => {
-                    setLoopStartMeasure(null);
-                    setLoopEndMeasure(null);
-                  }}
-                  onReplace={() =>
-                    setSettings((s) => ({
-                      ...s,
-                      placement: RANDOM_PLACEMENTS.includes(s.placement) ? s.placement : 'random',
-                      placementSeed: randomSeed(),
-                    }))
-                  }
-                />
-
-                <details className="recipe-details">
-                  <summary>詳細設定（プリセット・生成部品を直接選ぶ）</summary>
-                  <div className="preset-bar">
-                    <span className="panel-sub" style={{ fontWeight: 700, color: '#38bdf8' }}>
-                      練習プリセット:
-                    </span>
-                    <select
-                      className="preset-select"
-                      value={selectedPresetId}
-                      onChange={(e) => handleSelectPreset(e.target.value)}
-                    >
-                      <option value="">-- プリセットを選んでレベルと連動 --</option>
-                      {TRAINING_PRESETS.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="mode-pills">
-                    {MODE_LABELS.map((m) => (
-                      <button
-                        key={m.id}
-                        className={`pill ${genConfig.mode === m.id ? 'active' : ''}`}
-                        onClick={() => {
-                          setSelectedPresetId('');
-                          setTargetTags([]);
-                          setGenConfig((c) => ({ ...c, mode: m.id }));
-                        }}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {genConfig.mode === 'gachi' && (
-                    <div
-                      className="sub-options"
-                      style={{ flexDirection: 'column', alignItems: 'flex-start' }}
-                    >
-                      <div className="inline-row">
-                        <span className="panel-sub">腕押し間隔:</span>
-                        {(
-                          [
-                            { id: 'auto', label: '自動（4分〜16分・安全下限付き）' },
-                            { id: 8, label: '8分' },
-                            { id: 12, label: '12分' },
-                            { id: 16, label: '16分' },
-                          ] as { id: GachiDivision; label: string }[]
-                        ).map((gd) => (
-                          <button
-                            key={String(gd.id)}
-                            className={`pill ${genConfig.gachiDivision === gd.id ? 'active' : ''}`}
-                            style={{ padding: '4px 10px', fontSize: 12 }}
-                            onClick={() => setGenConfig((c) => ({ ...c, gachiDivision: gd.id }))}
-                          >
-                            {gd.label}
-                          </button>
-                        ))}
-                        <label className="toggle-chip">
-                          <input
-                            type="checkbox"
-                            checked={genConfig.gachiSran}
-                            onChange={(e) =>
-                              setGenConfig((c) => ({ ...c, gachiSran: e.target.checked }))
-                            }
-                          />
-                          縦連混入（腕押し標準）ON
-                        </label>
-                      </div>
-                      <div className="info-hint">
-                        実効間隔: <strong>{gachiInfo.div}分音符</strong>（
-                        <strong>{(gachiInfo.intervalMs / liveRate).toFixed(1)} ms</strong> ≒ BPM{' '}
-                        <strong>{Math.round(gachiInfo.equiv16thBpm * liveRate)}</strong> の16分 ／
-                        BPM <strong>{Math.round(gachiInfo.equiv8thBpm * liveRate)}</strong> の8分・1打平均{' '}
-                        <strong>
-                          {Math.min(
-                            currentLevelMeta.gachiMaxSimul,
-                            (genConfig.density * gachiInfo.intervalMs) / 1000
-                          ).toFixed(1)}
-                          個
-                        </strong>
-                        ）
-                      </div>
-                      {gachiInfo.belowMinWarning && (
-                        <div className="error-text" style={{ marginTop: 2 }}>
-                          ※ 現在の分割設定は Lv.{genConfig.level} の推奨下限（{gachiInfo.minAllowedMs}ms）より短い間隔です。BPMを下げるか「自動」を推奨します。
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {genConfig.mode === 'drill' && (
-                    <div
-                      className="sub-options"
-                      style={{ flexDirection: 'column', alignItems: 'flex-start' }}
-                    >
-                      <div className="inline-row">
-                        <span className="panel-sub">反復パターン:</span>
-                        <label className="toggle-chip" style={{ marginLeft: 8 }}>
-                          <input
-                            type="checkbox"
-                            checked={genConfig.drillMirrorAlternate}
-                            onChange={(e) =>
-                              setGenConfig((c) => ({
-                                ...c,
-                                drillMirrorAlternate: e.target.checked,
-                              }))
-                            }
-                          />
-                          2小節ごとに自動で左右反転（両手均等練習）
-                        </label>
-                      </div>
-                      <div className="mix-chip-grid">
-                        {DRILL_PATTERN_LIST.map((d) => (
-                          <button
-                            key={d.id}
-                            title={d.desc}
-                            className={`mix-chip ${genConfig.drillPattern === d.id ? 'selected' : ''}`}
-                            onClick={() =>
-                              setGenConfig((c) => ({ ...c, drillPattern: d.id as DrillPatternId }))
-                            }
-                          >
-                            {d.label}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="info-hint">
-                        {DRILL_PATTERN_LIST.find((d) => d.id === genConfig.drillPattern)?.desc}
-                      </div>
-                    </div>
-                  )}
-
-                  {genConfig.mode === 'cn' && (
-                    <div
-                      className="sub-options"
-                      style={{ flexDirection: 'column', alignItems: 'flex-start' }}
-                    >
-                      <div className="inline-row">
-                        <span className="panel-sub">CNタイプ:</span>
-                        {(
-                          [
-                            { id: 'hold-and-tap', label: '拘束＋鍵盤処理' },
-                            { id: 'complex-swap', label: '複雑入れ替え' },
-                            { id: 'mixed', label: '混合（2小節切替）' },
-                          ] as { id: CnStyle; label: string }[]
-                        ).map((cs) => (
-                          <button
-                            key={cs.id}
-                            className={`pill ${genConfig.cnStyle === cs.id ? 'active' : ''}`}
-                            style={{ padding: '4px 10px', fontSize: 12 }}
-                            onClick={() => setGenConfig((c) => ({ ...c, cnStyle: cs.id }))}
-                          >
-                            {cs.label}
-                          </button>
-                        ))}
-                        <span className="panel-sub" style={{ marginLeft: 6 }}>
-                          最大本数:
-                        </span>
-                        {([1, 2, 3] as const).map((cnt) => (
-                          <button
-                            key={cnt}
-                            className={`pill ${genConfig.cnMaxHolds === cnt ? 'active' : ''}`}
-                            style={{ padding: '4px 9px', fontSize: 12 }}
-                            onClick={() => setGenConfig((c) => ({ ...c, cnMaxHolds: cnt }))}
-                          >
-                            {cnt}本
-                          </button>
-                        ))}
-                      </div>
-                      <div className="info-hint">
-                        {isBmsCn(genConfig)
-                          ? 'BMS の範囲では、3本を選ぶと Lv.8 までは4本、Lv.9 からは5本まで同時に押さえます。'
-                          : 'Lv.1〜4 は1本、Lv.5〜13 は2本、Lv.14 以上は3本まで同時に押さえます。'}
-                      </div>
-                    </div>
-                  )}
-
-                  {genConfig.mode === 'scratch' && (
-                    <div
-                      className="sub-options"
-                      style={{ flexDirection: 'column', alignItems: 'flex-start' }}
-                    >
-                      <div className="inline-row">
-                        <span className="panel-sub">皿タイプ:</span>
-                        {(
-                          [
-                            { id: 'complex', label: '散らした皿（裏皿・2〜3枚皿）' },
-                            { id: 'rensara', label: '連皿特化' },
-                          ] as { id: ScratchStyle; label: string }[]
-                        ).map((st) => (
-                          <button
-                            key={st.id}
-                            className={`pill ${genConfig.scratchStyle === st.id ? 'active' : ''}`}
-                            style={{ padding: '4px 10px', fontSize: 12 }}
-                            onClick={() => setGenConfig((c) => ({ ...c, scratchStyle: st.id }))}
-                          >
-                            {st.label}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="inline-row">
-                        <span className="panel-sub">皿リズム地帯:</span>
-                        {(
-                          [
-                            { id: '16', label: '16分地帯' },
-                            { id: '12', label: '12分地帯' },
-                            { id: '24', label: '24分地帯' },
-                            { id: 'musical-mix', label: 'おまかせ' },
-                          ] as { id: ScratchRhythmMode; label: string }[]
-                        ).map((rh) => (
-                          <button
-                            key={rh.id}
-                            className={`pill ${genConfig.scratchRhythm === rh.id ? 'active' : ''}`}
-                            style={{ padding: '4px 10px', fontSize: 12 }}
-                            onClick={() => setGenConfig((c) => ({ ...c, scratchRhythm: rh.id }))}
-                          >
-                            {rh.label}
-                          </button>
-                        ))}
-                      </div>
-                      {genConfig.scratchStyle === 'rensara' && targetTags.length === 0 && (
-                        <RensaraStylePicker config={genConfig} onChange={changeRensaraStyles} />
-                      )}
-                      {genConfig.scratchStyle === 'rensara' && (
-                        <RensaraGapField
-                          config={genConfig}
-                          rate={liveRate}
-                          onChange={(scratchMinGapMs) =>
-                            setGenConfig((c) => ({ ...c, scratchMinGapMs }))
-                          }
-                        />
-                      )}
-                    </div>
-                  )}
-
-                  {genConfig.mode === 'stairs' && (
-                    <div className="sub-options">
-                      <span className="panel-sub">階段間隔:</span>
-                      {(
-                        [
-                          { id: 12, label: '12分' },
-                          { id: 16, label: '16分' },
-                          { id: 24, label: '24分' },
-                          { id: 32, label: '32分' },
-                          { id: 'mix', label: '16/24分混合' },
-                        ] as { id: StairsDivision; label: string }[]
-                      ).map((div) => (
-                        <button
-                          key={String(div.id)}
-                          className={`pill ${genConfig.stairsDivision === div.id ? 'active' : ''}`}
-                          style={{ padding: '4px 10px', fontSize: 12 }}
-                          onClick={() => setGenConfig((c) => ({ ...c, stairsDivision: div.id }))}
-                        >
-                          {div.label}
-                        </button>
-                      ))}
-                      <label className="toggle-chip">
-                        <input
-                          type="checkbox"
-                          checked={genConfig.stairsTurn}
-                          onChange={(e) =>
-                            setGenConfig((c) => ({ ...c, stairsTurn: e.target.checked }))
-                          }
-                        />
-                        折り返し
-                      </label>
-                      <label className="toggle-chip">
-                        <input
-                          type="checkbox"
-                          checked={genConfig.stairsRandomize}
-                          onChange={(e) =>
-                            setGenConfig((c) => ({ ...c, stairsRandomize: e.target.checked }))
-                          }
-                        />
-                        ランダム崩し
-                      </label>
-                    </div>
-                  )}
-
-                  {genConfig.mode === 'zure' && (
-                    <div className="sub-options">
-                      <span className="panel-sub">微ズレ間隔:</span>
-                      {([24, 32, 48] as const).map((div) => (
-                        <button
-                          key={div}
-                          className={`pill ${genConfig.zureDivision === div ? 'active' : ''}`}
-                          style={{ padding: '4px 10px', fontSize: 12 }}
-                          onClick={() => setGenConfig((c) => ({ ...c, zureDivision: div }))}
-                        >
-                          {div}分
-                        </button>
-                      ))}
-                      <span className="panel-sub">混入率:</span>
-                      <InlineNumberInput
-                        value={Math.round(genConfig.zureRate * 100)}
-                        min={5}
-                        max={50}
-                        step={2}
-                        width={54}
-                        unit="%"
-                        onChange={(v) =>
-                          setGenConfig((c) => ({ ...c, zureRate: Number((v / 100).toFixed(2)) }))
-                        }
-                      />
-                      <input
-                        type="range"
-                        min={0.05}
-                        max={0.5}
-                        step={0.02}
-                        value={genConfig.zureRate}
-                        onChange={(e) =>
-                          setGenConfig((c) => ({ ...c, zureRate: Number(e.target.value) }))
-                        }
-                      />
-                    </div>
-                  )}
-
-                  {genConfig.mode === 'soflan' && (
-                    <div className="sub-options">
-                      <span className="panel-sub">加速タイプ:</span>
-                      {(
-                        [
-                          { id: 'step-up', label: '段階加速' },
-                          { id: 'rapid-ramp', label: '急勾配加速' },
-                          { id: 'sudden-shift', label: '急加減速' },
-                        ] as { id: SoflanType; label: string }[]
-                      ).map((t) => (
-                        <button
-                          key={t.id}
-                          className={`pill ${genConfig.soflanType === t.id ? 'active' : ''}`}
-                          style={{ padding: '4px 10px', fontSize: 12 }}
-                          onClick={() => setGenConfig((c) => ({ ...c, soflanType: t.id }))}
-                        >
-                          {t.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {genConfig.mode === 'axis' && (
-                    <div className="sub-options">
-                      <span className="panel-sub">軸本数:</span>
-                      {([1, 2] as const).map((cnt) => (
-                        <button
-                          key={cnt}
-                          className={`pill ${genConfig.axisCount === cnt ? 'active' : ''}`}
-                          style={{ padding: '4px 10px', fontSize: 12 }}
-                          onClick={() => setGenConfig((c) => ({ ...c, axisCount: cnt }))}
-                        >
-                          {cnt}本
-                        </button>
-                      ))}
-                      <span className="panel-sub">軸間隔:</span>
-                      {([8, 16] as const).map((div) => (
-                        <button
-                          key={div}
-                          className={`pill ${genConfig.axisDivision === div ? 'active' : ''}`}
-                          style={{ padding: '4px 10px', fontSize: 12 }}
-                          onClick={() => setGenConfig((c) => ({ ...c, axisDivision: div }))}
-                        >
-                          {div}分
-                        </button>
-                      ))}
-                      <span className="panel-sub">トリル/デニム率:</span>
-                      <InlineNumberInput
-                        value={Math.round(genConfig.axisTrillRate * 100)}
-                        min={0}
-                        max={80}
-                        step={5}
-                        width={54}
-                        unit="%"
-                        onChange={(v) =>
-                          setGenConfig((c) => ({ ...c, axisTrillRate: Number((v / 100).toFixed(2)) }))
-                        }
-                      />
-                      <input
-                        type="range"
-                        min={0}
-                        max={0.8}
-                        step={0.05}
-                        value={genConfig.axisTrillRate}
-                        onChange={(e) =>
-                          setGenConfig((c) => ({ ...c, axisTrillRate: Number(e.target.value) }))
-                        }
-                      />
-                    </div>
-                  )}
-
-                  {genConfig.mode === 'mix' && (
-                    <div
-                      className="sub-options"
-                      style={{ flexDirection: 'column', alignItems: 'flex-start' }}
-                    >
-                      <div className="inline-row">
-                        <span className="panel-sub">切替区間:</span>
-                        {([2, 4, 8] as const).map((blk) => (
-                          <button
-                            key={blk}
-                            className={`pill ${genConfig.mixBlockMeasures === blk ? 'active' : ''}`}
-                            style={{ padding: '4px 10px', fontSize: 12 }}
-                            onClick={() => setGenConfig((c) => ({ ...c, mixBlockMeasures: blk }))}
-                          >
-                            {blk}小節ごと
-                          </button>
-                        ))}
-                      </div>
-                      <div className="mix-chip-grid">
-                        {ALL_MIX_MODES.map((m) => (
-                          <button
-                            key={m}
-                            className={`mix-chip ${genConfig.mixModes.includes(m) ? 'selected' : ''}`}
-                            onClick={() => toggleMixMode(m)}
-                          >
-                            {MIXABLE_MODE_LABELS[m]}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </details>
-              </div>
+              <GeneratorPanel
+                genConfig={genConfig}
+                setGenConfig={setGenConfig}
+                rerollChart={rerollChart}
+                targetTags={targetTags}
+                wantSlope={wantSlope}
+                traits={traits}
+                settings={settings}
+                scratchStats={scratchStats}
+                changeKeySettings={changeKeySettings}
+                changeRensaraStyles={changeRensaraStyles}
+                toggleTargetTag={toggleTargetTag}
+                changeSlope={changeSlope}
+                chart={chart}
+                handleSelectCnRange={handleSelectCnRange}
+                handleSelectLevel={handleSelectLevel}
+                setSettings={setSettings}
+                drawPlacement={drawPlacement}
+                liveRate={liveRate}
+                loopStartMeasure={loopStartMeasure}
+                loopEndMeasure={loopEndMeasure}
+                setLoopStartMeasure={setLoopStartMeasure}
+                setLoopEndMeasure={setLoopEndMeasure}
+                selectedPresetId={selectedPresetId}
+                handleSelectPreset={handleSelectPreset}
+                setSelectedPresetId={setSelectedPresetId}
+                setTargetTags={setTargetTags}
+                toggleMixMode={toggleMixMode}
+              />
             )}
 
             {shownTab === 'display' && (
               <div className="home-stack">
-                <div className="panel">
-                  <div className="panel-header">
-                    <h2 className="panel-title">打鍵判定・仮想ゲージ（完走保証）・判定文字スキン</h2>
-                    <label className="toggle-chip">
-                      <input
-                        type="checkbox"
-                        checked={settings.judgeEnabled}
-                        onChange={(e) =>
-                          setSettings((s) => ({ ...s, judgeEnabled: e.target.checked }))
-                        }
-                      />
-                      打鍵判定 ON
-                    </label>
-                  </div>
+                <JudgePanel
+                  settings={settings}
+                  setSettings={setSettings}
+                  dailyStore={dailyStore}
+                  continuousStore={continuousStore}
+                  setContinuousPlaySec={setContinuousPlaySec}
+                />
 
-                  <div className="inline-row" style={{ marginBottom: 10 }}>
-                    <span className="panel-sub">仮想ゲージ:</span>
-                    {(
-                      [
-                        { id: 'normal', label: 'NORMAL (80%)' },
-                        { id: 'hard', label: 'HARD (完走保証)' },
-                        { id: 'ex-hard', label: 'EX-HARD (完走保証)' },
-                      ] as { id: GaugeType; label: string }[]
-                    ).map((g) => (
-                      <button
-                        key={g.id}
-                        className={`pill ${settings.gaugeType === g.id ? 'active' : ''}`}
-                        style={{ padding: '3px 9px', fontSize: 12 }}
-                        disabled={!settings.judgeEnabled}
-                        onClick={() => setSettings((s) => ({ ...s, gaugeType: g.id }))}
-                      >
-                        {g.label}
-                      </button>
-                    ))}
-                  </div>
+                <NoteLookPanel
+                  settings={settings}
+                  setSettings={setSettings}
+                />
 
-                  <div className="inline-row" style={{ marginBottom: 10 }}>
-                    <span className="panel-sub">判定幅:</span>
-                    {(['easy', 'normal', 'hard'] as const).map((t) => (
-                      <button
-                        key={t}
-                        className={`pill ${settings.judgeTiming === t ? 'active' : ''}`}
-                        style={{ padding: '3px 9px', fontSize: 12 }}
-                        disabled={!settings.judgeEnabled}
-                        onClick={() => setSettings((s) => ({ ...s, judgeTiming: t }))}
-                      >
-                        {JUDGE_TIMING_LABELS[t]}
-                      </button>
-                    ))}
-                    <span className="panel-sub">
-                      PGREAT ±{Math.round(JUDGE_TIMINGS[settings.judgeTiming].tap.PGREAT)}ms・GREAT ±
-                      {Math.round(JUDGE_TIMINGS[settings.judgeTiming].tap.GREAT)}ms・GOOD ±
-                      {JUDGE_TIMINGS[settings.judgeTiming].tap.GOOD}ms。途中で変えると、次に始めるプレイから効きます
-                    </span>
-                  </div>
+                <SpeedPanel
+                  greenStore={greenStore}
+                  settings={settings}
+                  setFhsMode={setFhsMode}
+                  setSettings={setSettings}
+                  handleTargetGreenChange={handleTargetGreenChange}
+                  updateWhiteCover={updateWhiteCover}
+                />
 
-                  <div className="inline-row" style={{ marginBottom: 10 }}>
-                    <span className="panel-sub">判定文字スタイル:</span>
-                    {(
-                      [
-                        { id: 'fixed-color', label: '固定色（チカチカ防止）' },
-                        { id: 'arcade-flash', label: '標準点滅' },
-                        { id: 'monochrome', label: '単色モノクロ' },
-                        { id: 'custom-image', label: '自作画像スキン' },
-                      ] as { id: JudgeStyle; label: string }[]
-                    ).map((st) => (
-                      <button
-                        key={st.id}
-                        className={`pill ${settings.judgeStyle === st.id ? 'active' : ''}`}
-                        style={{ padding: '3px 9px', fontSize: 12 }}
-                        disabled={!settings.judgeEnabled}
-                        onClick={() => setSettings((s) => ({ ...s, judgeStyle: st.id }))}
-                      >
-                        {st.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="inline-row" style={{ marginBottom: 10 }}>
-                    <span className="panel-sub">ボム（叩いた所の光）:</span>
-                    {(
-                      [
-                        { id: 'off', label: 'なし' },
-                        { id: 'weak', label: '弱め' },
-                        { id: 'strong', label: '標準' },
-                      ] as { id: BombLevel; label: string }[]
-                    ).map((b) => (
-                      <button
-                        key={b.id}
-                        className={`pill ${settings.bombLevel === b.id ? 'active' : ''}`}
-                        style={{ padding: '3px 9px', fontSize: 12 }}
-                        disabled={!settings.judgeEnabled}
-                        onClick={() => setSettings((s) => ({ ...s, bombLevel: b.id }))}
-                      >
-                        {b.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="controls-grid">
-                    <div className="field">
-                      <div className="field-head">
-                        <span>判定文字の高さ位置</span>
-                        <InlineNumberInput
-                          value={settings.judgePositionPct}
-                          min={10}
-                          max={85}
-                          step={1}
-                          unit="%"
-                          disabled={!settings.judgeEnabled}
-                          onChange={(v) => setSettings((s) => ({ ...s, judgePositionPct: v }))}
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={10}
-                        max={85}
-                        step={1}
-                        disabled={!settings.judgeEnabled}
-                        value={settings.judgePositionPct}
-                        onChange={(e) =>
-                          setSettings((s) => ({
-                            ...s,
-                            judgePositionPct: Number(e.target.value),
-                          }))
-                        }
-                      />
-                    </div>
-                    <div className="field" style={{ justifyContent: 'center' }}>
-                      <div className="inline-row">
-                        <label className="toggle-chip">
-                          <input
-                            type="checkbox"
-                            disabled={!settings.judgeEnabled}
-                            checked={settings.showFastSlow}
-                            onChange={(e) =>
-                              setSettings((s) => ({ ...s, showFastSlow: e.target.checked }))
-                            }
-                          />
-                          FAST / SLOW 表示
-                        </label>
-                        <label className="toggle-chip">
-                          <input
-                            type="checkbox"
-                            disabled={!settings.judgeEnabled || !settings.showFastSlow}
-                            checked={settings.showEarlyLateMs}
-                            onChange={(e) =>
-                              setSettings((s) => ({ ...s, showEarlyLateMs: e.target.checked }))
-                            }
-                          />
-                          誤差(ms)併記
-                        </label>
-                        <label className="toggle-chip">
-                          <input
-                            type="checkbox"
-                            disabled={!settings.judgeEnabled}
-                            checked={settings.scoreGraphEnabled}
-                            onChange={(e) => setSettings((s) => ({ ...s, scoreGraphEnabled: e.target.checked }))}
-                          />
-                          スコアグラフ
-                        </label>
-                        <label className="toggle-chip">
-                          <input
-                            type="checkbox"
-                            checked={settings.bestLaneEnabled}
-                            onChange={(e) => setSettings((s) => ({ ...s, bestLaneEnabled: e.target.checked }))}
-                          />
-                          自己ベストのレーンを並べる
-                        </label>
-                        <label className="toggle-chip">
-                          目標
-                          <select
-                            className="select-input"
-                            disabled={!settings.judgeEnabled || !settings.scoreGraphEnabled}
-                            value={settings.scoreTarget}
-                            onChange={(e) => setSettings((s) => ({ ...s, scoreTarget: e.target.value as ScoreTarget }))}
-                          >
-                            {(['AAA', 'AA', 'A'] as const).map((t) => <option key={t}>{t}</option>)}
-                          </select>
-                        </label>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="sub-options">
-                    <span className="panel-sub">皿レーン表示（視覚補助）:</span>
-                    {(
-                      [
-                        { id: 'normal', label: '通常' },
-                        { id: 'dim', label: '皿減光（鍵盤集中）' },
-                        { id: 'scratch-only', label: '皿のみ強調' },
-                      ] as { id: ScratchVisualMode; label: string }[]
-                    ).map((sv) => (
-                      <button
-                        key={sv.id}
-                        className={`pill ${settings.scratchVisualMode === sv.id ? 'active' : ''}`}
-                        style={{ padding: '3px 9px', fontSize: 12 }}
-                        onClick={() => setSettings((s) => ({ ...s, scratchVisualMode: sv.id }))}
-                      >
-                        {sv.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="sub-options">
-                    <span className="panel-sub">休憩リマインド目安（0分でOFF）:</span>
-                    <InlineNumberInput
-                      value={settings.breakReminderMinutes}
-                      min={0}
-                      max={120}
-                      step={5}
-                      width={56}
-                      unit="分"
-                      onChange={(v) => setSettings((s) => ({ ...s, breakReminderMinutes: v }))}
-                    />
-                    <span className="panel-sub">
-                      <Live store={dailyStore}>
-                        {(d) => `／ 本日 ${Math.floor(d.playSec / 60)}分・${d.presses.toLocaleString()}打`}
-                      </Live>
-                    </span>
-                    <Live store={continuousStore} pick={(sec) => sec > 0}>{(running) => running && (
-                      <button
-                        className="btn btn-sm"
-                        onClick={() => setContinuousPlaySec(0)}
-                      >
-                        連続タイマーリセット
-                      </button>
-                    )}</Live>
-                  </div>
-                </div>
-
-                <div className="panel">
-                  <div className="panel-header">
-                    <h2 className="panel-title">ノーツのデザインと色</h2>
-                  </div>
-                  <NoteDesignPanel
-                    settings={settings}
-                    onChange={(patch) => setSettings((s) => ({ ...s, ...patch }))}
-                  />
-                  <NoteColorPanel
-                    settings={settings}
-                    onChange={(patch) => setSettings((s) => ({ ...s, ...patch }))}
-                  />
-                </div>
-
-                <div className="panel">
-                  <div className="panel-header">
-                    <h2 className="panel-title">緑数字・白数字・HS・再生倍率・集中モード</h2>
-                    <span className="panel-sub">FHS OFF→ON で現在緑数字(<Live store={greenStore}>{(green) => green}</Live>)固定</span>
-                  </div>
-                  <div className="inline-row" style={{ marginBottom: 12 }}>
-                    <label className="toggle-chip">
-                      <input
-                        type="checkbox"
-                        checked={settings.fhs}
-                        onChange={(e) => setFhsMode(e.target.checked)}
-                      />
-                      FHS
-                    </label>
-                    <span className="panel-sub">FHS鍵盤刻み:</span>
-                    {([0.5, 0.25] as const).map((step) => (
-                      <button
-                        key={step}
-                        className={`pill ${settings.hsStep === step ? 'active' : ''}`}
-                        style={{ padding: '3px 9px', fontSize: 12 }}
-                        onClick={() => setSettings((s) => ({ ...s, hsStep: step }))}
-                      >
-                        ±{step.toFixed(2)}
-                      </button>
-                    ))}
-                    <label className="toggle-chip" style={{ marginLeft: 8 }}>
-                      <input
-                        type="checkbox"
-                        checked={settings.theaterAutoOnPlay}
-                        onChange={(e) =>
-                          setSettings((s) => ({ ...s, theaterAutoOnPlay: e.target.checked }))
-                        }
-                      />
-                      再生中だけ自動で集中モード
-                    </label>
-                  </div>
-
-                  <div className="controls-grid">
-                    <div className="field">
-                      <div className="field-head">
-                        <span>目標緑数字 (GREEN)</span>
-                        <InlineNumberInput
-                          value={settings.greenNumber}
-                          min={100}
-                          max={800}
-                          step={1}
-                          onChange={(v) => handleTargetGreenChange(v)}
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={100}
-                        max={800}
-                        step={1}
-                        value={settings.greenNumber}
-                        onChange={(e) => handleTargetGreenChange(Number(e.target.value))}
-                      />
-                    </div>
-                    <div className="field">
-                      <div className="field-head">
-                        <span>再生倍率（{RATE_MIN.toFixed(2)}x〜{RATE_MAX.toFixed(2)}x）</span>
-                        <InlineNumberInput
-                          value={settings.playbackRate}
-                          min={RATE_MIN}
-                          max={RATE_MAX}
-                          step={0.05}
-                          decimals={2}
-                          unit="x"
-                          onChange={(v) => setSettings((s) => ({ ...s, playbackRate: v }))}
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={RATE_MIN}
-                        max={RATE_MAX}
-                        step={0.05}
-                        value={settings.playbackRate}
-                        onChange={(e) =>
-                          setSettings((s) => ({ ...s, playbackRate: Number(e.target.value) }))
-                        }
-                      />
-                    </div>
-                    <div className="field">
-                      <div className="field-head">
-                        <label className="toggle-chip">
-                          <input
-                            type="checkbox"
-                            checked={settings.suddenEnabled}
-                            onChange={(e) =>
-                              updateWhiteCover({ suddenEnabled: e.target.checked })
-                            }
-                          />
-                          SUDDEN+
-                        </label>
-                        <InlineNumberInput
-                          value={settings.suddenPlus}
-                          min={0}
-                          max={850}
-                          step={5}
-                          onChange={(v) => updateWhiteCover({ suddenPlus: v })}
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={850}
-                        step={5}
-                        value={settings.suddenPlus}
-                        onChange={(e) =>
-                          updateWhiteCover({ suddenPlus: Number(e.target.value) })
-                        }
-                      />
-                    </div>
-                    <div className="field">
-                      <div className="field-head">
-                        <span>LIFT</span>
-                        <InlineNumberInput
-                          value={settings.lift}
-                          min={0}
-                          max={500}
-                          step={5}
-                          onChange={(v) => updateWhiteCover({ lift: v })}
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={500}
-                        step={5}
-                        value={settings.lift}
-                        onChange={(e) => updateWhiteCover({ lift: Number(e.target.value) })}
-                      />
-                    </div>
-                    <div className="field">
-                      <div className="field-head">
-                        <span>キービームの長さ</span>
-                        <InlineNumberInput
-                          value={settings.keyBeamLength}
-                          min={0}
-                          max={100}
-                          step={5}
-                          unit="%"
-                          onChange={(v) => setSettings((s) => ({ ...s, keyBeamLength: v }))}
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        step={5}
-                        value={settings.keyBeamLength}
-                        onChange={(e) =>
-                          setSettings((s) => ({ ...s, keyBeamLength: Number(e.target.value) }))
-                        }
-                      />
-                    </div>
-                    <div className="field">
-                      <div className="field-head">
-                        <span>スタート準備時間（ワンテンポ）</span>
-                        <InlineNumberInput
-                          value={settings.startDelaySec}
-                          min={0}
-                          max={4}
-                          step={0.5}
-                          decimals={1}
-                          unit="秒"
-                          onChange={(v) => setSettings((s) => ({ ...s, startDelaySec: v }))}
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={4}
-                        step={0.5}
-                        value={settings.startDelaySec}
-                        onChange={(e) =>
-                          setSettings((s) => ({ ...s, startDelaySec: Number(e.target.value) }))
-                        }
-                      />
-                    </div>
-                  </div>
-
-                  <div className="sub-options">
-                    <label className="toggle-chip">
-                      <input
-                        type="checkbox"
-                        checked={settings.autoStepUpEnabled}
-                        onChange={(e) =>
-                          setSettings((s) => ({ ...s, autoStepUpEnabled: e.target.checked }))
-                        }
-                      />
-                      自動ステップアップ（限界突破ドリル）
-                    </label>
-                    {([8, 16] as const).map((m) => (
-                      <button
-                        key={m}
-                        className={`pill ${settings.autoStepUpMeasures === m ? 'active' : ''}`}
-                        style={{ padding: '3px 9px', fontSize: 12 }}
-                        onClick={() => setSettings((s) => ({ ...s, autoStepUpMeasures: m }))}
-                      >
-                        {m}小節ごと
-                      </button>
-                    ))}
-                    <span className="panel-sub">加速幅: +</span>
-                    <InlineNumberInput
-                      value={settings.autoStepUpDelta}
-                      min={0.02}
-                      max={0.15}
-                      step={0.01}
-                      decimals={2}
-                      width={58}
-                      unit="x"
-                      onChange={(v) => setSettings((s) => ({ ...s, autoStepUpDelta: v }))}
-                    />
-                    <span className="panel-sub">（上限 {STEP_UP_MAX.toFixed(2)}x）</span>
-                  </div>
-                </div>
-
-                <div className="panel">
-                  <div className="panel-header">
-                    <h2 className="panel-title">左右バランス・難所緩和・縦連制御・生成詳細パラメータ</h2>
-                  </div>
-                  <div
-                    className="sub-options"
-                    style={{ marginTop: 0, paddingTop: 0, borderTop: 'none', marginBottom: 10 }}
-                  >
-                    <span className="panel-sub">難所密度バランス:</span>
-                    {(
-                      [
-                        { id: 'standard', label: '標準（自動緩和）' },
-                        { id: 'hard', label: 'ハード（弱め）' },
-                        { id: 'none', label: 'リミッター解除' },
-                      ] as { id: ReliefLevel; label: string }[]
-                    ).map((lv) => (
-                      <button
-                        key={lv.id}
-                        className={`pill ${genConfig.reliefLevel === lv.id ? 'active' : ''}`}
-                        style={{ padding: '4px 10px', fontSize: 12 }}
-                        onClick={() => setGenConfig((c) => ({ ...c, reliefLevel: lv.id }))}
-                      >
-                        {lv.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div
-                    className="sub-options"
-                    style={{ marginTop: 0, paddingTop: 8, marginBottom: 12 }}
-                  >
-                    <span className="panel-sub">縦連制御:</span>
-                    {(
-                      [
-                        { id: 'standard', label: '標準 (Lv連動)' },
-                        { id: 'strict', label: '打てる縦連のみ (≥75ms)' },
-                        { id: 'wild', label: '理不尽許容 (wild)' },
-                      ] as { id: JackMode; label: string }[]
-                    ).map((jm) => (
-                      <button
-                        key={jm.id}
-                        className={`pill ${genConfig.jackMode === jm.id ? 'active' : ''}`}
-                        style={{ padding: '4px 10px', fontSize: 12 }}
-                        onClick={() => setGenConfig((c) => ({ ...c, jackMode: jm.id }))}
-                      >
-                        {jm.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="controls-grid">
-                    <div className="field">
-                      <div className="field-head">
-                        <span>
-                          左右バランス（
-                          {genConfig.evenKeys
-                            ? '「量をそろえる」が優先'
-                            : genConfig.handBalance === 0
-                            ? '均等'
-                            : genConfig.handBalance < 0
-                              ? '左寄り'
-                              : '右寄り'}
-                          ）
-                        </span>
-                        <InlineNumberInput
-                          value={Math.round(genConfig.handBalance * 100)}
-                          min={-100}
-                          max={100}
-                          step={10}
-                          unit="%"
-                          onChange={(v) =>
-                            setGenConfig((c) => ({
-                              ...c,
-                              handBalance: Number((v / 100).toFixed(2)),
-                            }))
-                          }
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={-1}
-                        max={1}
-                        step={0.1}
-                        value={genConfig.handBalance}
-                        disabled={genConfig.evenKeys}
-                        onChange={(e) =>
-                          setGenConfig((c) => ({ ...c, handBalance: Number(e.target.value) }))
-                        }
-                      />
-                    </div>
-                    <div className="field">
-                      <div className="field-head">
-                        <span>
-                          S乱ガード（実効{' '}
-                          {resolveEffectiveJackGuardMs(genConfig.sranGuardMs, genConfig.jackMode)}
-                          ms）
-                        </span>
-                        <InlineNumberInput
-                          value={genConfig.sranGuardMs}
-                          min={20}
-                          max={120}
-                          step={1}
-                          unit="ms"
-                          onChange={(v) => setGenConfig((c) => ({ ...c, sranGuardMs: v }))}
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={20}
-                        max={120}
-                        step={1}
-                        value={genConfig.sranGuardMs}
-                        onChange={(e) =>
-                          setGenConfig((c) => ({ ...c, sranGuardMs: Number(e.target.value) }))
-                        }
-                      />
-                    </div>
-                    <div className="field">
-                      <div className="field-head">
-                        <span>スクラッチ混入率</span>
-                        <InlineNumberInput
-                          value={Math.round(genConfig.scratchRate * 100)}
-                          min={0}
-                          max={65}
-                          step={2}
-                          unit="%"
-                          onChange={(v) =>
-                            setGenConfig((c) => ({
-                              ...c,
-                              scratchRate: Number((v / 100).toFixed(2)),
-                            }))
-                          }
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={0.65}
-                        step={0.02}
-                        value={genConfig.scratchRate}
-                        onChange={(e) =>
-                          setGenConfig((c) => ({ ...c, scratchRate: Number(e.target.value) }))
-                        }
-                      />
-                    </div>
-                    <div className="field">
-                      <div className="field-head">
-                        <label className="toggle-chip">
-                          <input
-                            type="checkbox"
-                            checked={genConfig.cnEnabled}
-                            onChange={(e) =>
-                              setGenConfig((c) => ({ ...c, cnEnabled: e.target.checked }))
-                            }
-                          />
-                          他モードへCN混入
-                        </label>
-                        <InlineNumberInput
-                          value={Math.round(genConfig.cnRate * 100)}
-                          min={2}
-                          max={25}
-                          step={1}
-                          unit="%"
-                          disabled={!genConfig.cnEnabled}
-                          onChange={(v) =>
-                            setGenConfig((c) => ({ ...c, cnRate: Number((v / 100).toFixed(2)) }))
-                          }
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={0.02}
-                        max={0.25}
-                        step={0.01}
-                        disabled={!genConfig.cnEnabled}
-                        value={genConfig.cnRate}
-                        onChange={(e) =>
-                          setGenConfig((c) => ({ ...c, cnRate: Number(e.target.value) }))
-                        }
-                      />
-                    </div>
-                  </div>
-                </div>
+                <BalancePanel
+                  genConfig={genConfig}
+                  setGenConfig={setGenConfig}
+                />
               </div>
             )}
 
             {shownTab === 'sound' && (
               <div className="home-stack">
-                <div className="panel">
-                  <div className="panel-header">
-                    <h2 className="panel-title">サウンド設定（カスタム音源はブラウザへ永続保存）</h2>
-                  </div>
-                  <div className="sound-row">
-                    <label className="toggle-chip">
-                      <input
-                        type="checkbox"
-                        checked={settings.keySoundEnabled}
-                        onChange={(e) =>
-                          setSettings((s) => ({ ...s, keySoundEnabled: e.target.checked }))
-                        }
-                      />
-                      ノーツ音
-                    </label>
-                    <div className="inline-row">
-                      <select
-                        className="select-input"
-                        value={settings.keySoundPreset}
-                        onChange={(e) =>
-                          setSettings((s) => ({
-                            ...s,
-                            keySoundPreset: e.target.value as KeySoundPreset,
-                          }))
-                        }
-                      >
-                        <option value="light-click">軽めクリック</option>
-                        <option value="crisp-clap">ハンドクラップ</option>
-                        <option value="wood-tick">木音ティック</option>
-                        {customKeyFileName && (
-                          <option value="custom">カスタム: {customKeyFileName}</option>
-                        )}
-                      </select>
-                      <FilePick focusable label="読込" accept="audio/*" onPick={([file]) => void handleImportAudio('key', file)} />
-                      <button
-                        className="btn btn-sm"
-                        onClick={() => audioRef.current?.playPreview('key')}
-                      >
-                        試聴
-                      </button>
-                      {customKeyFileName && (
-                        <button
-                          className="btn btn-sm btn-danger"
-                          onClick={() => void handleDeleteCustomAudio('key')}
-                        >
-                          削除
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                <SoundPanel
+                  settings={settings}
+                  setSettings={setSettings}
+                  customKeyFileName={customKeyFileName}
+                  handleImportAudio={handleImportAudio}
+                  audioRef={audioRef}
+                  handleDeleteCustomAudio={handleDeleteCustomAudio}
+                  customScratchFileName={customScratchFileName}
+                  audioError={audioError}
+                />
 
-                  <div className="sound-row">
-                    <label className="toggle-chip">
-                      <input
-                        type="checkbox"
-                        checked={settings.scratchSoundEnabled}
-                        onChange={(e) =>
-                          setSettings((s) => ({ ...s, scratchSoundEnabled: e.target.checked }))
-                        }
-                      />
-                      皿音
-                    </label>
-                    <div className="inline-row">
-                      <select
-                        className="select-input"
-                        value={settings.scratchSoundPreset}
-                        onChange={(e) =>
-                          setSettings((s) => ({
-                            ...s,
-                            scratchSoundPreset: e.target.value as ScratchSoundPreset,
-                          }))
-                        }
-                      >
-                        <option value="deep-perc">低めパーカッション</option>
-                        <option value="vinyl-zip">スクラッチ風ジップ</option>
-                        <option value="low-thud">低音アタック</option>
-                        {customScratchFileName && (
-                          <option value="custom">カスタム: {customScratchFileName}</option>
-                        )}
-                      </select>
-                      <FilePick focusable label="読込" accept="audio/*" onPick={([file]) => void handleImportAudio('scratch', file)} />
-                      <button
-                        className="btn btn-sm"
-                        onClick={() => audioRef.current?.playPreview('scratch')}
-                      >
-                        試聴
-                      </button>
-                      {customScratchFileName && (
-                        <button
-                          className="btn btn-sm btn-danger"
-                          onClick={() => void handleDeleteCustomAudio('scratch')}
-                        >
-                          削除
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                <GuidePanel
+                  settings={settings}
+                  setSettings={setSettings}
+                />
 
-                  <h3 className="analysis-sub">BMS の音</h3>
-                  <BmsSoundSettings settings={settings} onChange={(patch) => setSettings((s) => ({ ...s, ...patch }))} />
-
-                  {audioError && <div className="error-text">{audioError}</div>}
-
-                  <div className="controls-grid" style={{ marginTop: 12 }}>
-                    <div className="field">
-                      <div className="field-head">
-                        <span>全体音量</span>
-                        <InlineNumberInput
-                          value={Math.round(settings.handclapVolume * 100)}
-                          min={0}
-                          max={100}
-                          step={5}
-                          unit="%"
-                          onChange={(v) =>
-                            setSettings((s) => ({
-                              ...s,
-                              handclapVolume: Number((v / 100).toFixed(2)),
-                            }))
-                          }
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={settings.handclapVolume}
-                        onChange={(e) =>
-                          setSettings((s) => ({ ...s, handclapVolume: Number(e.target.value) }))
-                        }
-                      />
-                    </div>
-                    <div className="field">
-                      <div className="field-head">
-                        <span>音声オフセット補正（再生音ズレ）</span>
-                        <InlineNumberInput
-                          value={settings.audioOffsetMs}
-                          min={-100}
-                          max={100}
-                          step={1}
-                          unit="ms"
-                          onChange={(v) => setSettings((s) => ({ ...s, audioOffsetMs: v }))}
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={-100}
-                        max={100}
-                        step={1}
-                        value={settings.audioOffsetMs}
-                        onChange={(e) =>
-                          setSettings((s) => ({ ...s, audioOffsetMs: Number(e.target.value) }))
-                        }
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="panel">
-                  <div className="panel-header">
-                    <h2 className="panel-title">拍ガイド音（メトロノーム・ソフラン/倍率追従）</h2>
-                    <label className="toggle-chip">
-                      <input
-                        type="checkbox"
-                        checked={settings.metronomeEnabled}
-                        onChange={(e) =>
-                          setSettings((s) => ({ ...s, metronomeEnabled: e.target.checked }))
-                        }
-                      />
-                      拍ガイド ON
-                    </label>
-                  </div>
-                  <div className="controls-grid">
-                    <div className="field">
-                      <div className="field-head">
-                        <span>4分 表拍（小節頭アクセント付）</span>
-                        <InlineNumberInput
-                          value={Math.round(settings.metronomeQuarterVolume * 100)}
-                          min={0}
-                          max={100}
-                          step={5}
-                          unit="%"
-                          disabled={!settings.metronomeEnabled}
-                          onChange={(v) =>
-                            setSettings((s) => ({
-                              ...s,
-                              metronomeQuarterVolume: Number((v / 100).toFixed(2)),
-                            }))
-                          }
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        disabled={!settings.metronomeEnabled}
-                        value={settings.metronomeQuarterVolume}
-                        onChange={(e) =>
-                          setSettings((s) => ({
-                            ...s,
-                            metronomeQuarterVolume: Number(e.target.value),
-                          }))
-                        }
-                      />
-                    </div>
-                    <div className="field">
-                      <div className="field-head">
-                        <span>8分 裏拍（表と表の間）</span>
-                        <InlineNumberInput
-                          value={Math.round(settings.metronomeEighthVolume * 100)}
-                          min={0}
-                          max={100}
-                          step={5}
-                          unit="%"
-                          disabled={!settings.metronomeEnabled}
-                          onChange={(v) =>
-                            setSettings((s) => ({
-                              ...s,
-                              metronomeEighthVolume: Number((v / 100).toFixed(2)),
-                            }))
-                          }
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        disabled={!settings.metronomeEnabled}
-                        value={settings.metronomeEighthVolume}
-                        onChange={(e) =>
-                          setSettings((s) => ({
-                            ...s,
-                            metronomeEighthVolume: Number(e.target.value),
-                          }))
-                        }
-                      />
-                    </div>
-                    <div className="field" style={{ gridColumn: '1 / -1' }}>
-                      <div className="field-head">
-                        <span>16分 裏拍（細かいガイド音）</span>
-                        <InlineNumberInput
-                          value={Math.round(settings.metronomeOffbeatVolume * 100)}
-                          min={0}
-                          max={100}
-                          step={5}
-                          unit="%"
-                          disabled={!settings.metronomeEnabled}
-                          onChange={(v) =>
-                            setSettings((s) => ({
-                              ...s,
-                              metronomeOffbeatVolume: Number((v / 100).toFixed(2)),
-                            }))
-                          }
-                        />
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        disabled={!settings.metronomeEnabled}
-                        value={settings.metronomeOffbeatVolume}
-                        onChange={(e) =>
-                          setSettings((s) => ({
-                            ...s,
-                            metronomeOffbeatVolume: Number(e.target.value),
-                          }))
-                        }
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="panel">
-                  <div className="panel-header">
-                    <h2 className="panel-title">同期・出力遅延補正 ＆ オフセット校正</h2>
-                    <button className="btn btn-sm btn-primary" onClick={handleOpenCalibration}>
-                      オフセット校正ウィザードを開く
-                    </button>
-                  </div>
-
-                  <div className="inline-row" style={{ marginBottom: 10 }}>
-                    <label className="toggle-chip">
-                      <input
-                        type="checkbox"
-                        checked={settings.autoLatencyCompensation}
-                        onChange={(e) =>
-                          setSettings((s) => ({
-                            ...s,
-                            autoLatencyCompensation: e.target.checked,
-                          }))
-                        }
-                      />
-                      音声出力遅延の自動補正（ClockMap / getOutputTimestamp）
-                    </label>
-                  </div>
-
-                  <div className="field">
-                    <div className="field-head">
-                      <span>判定オフセット（打鍵タイミング補正：＋遅め / −早め）</span>
-                      <InlineNumberInput
-                        value={settings.judgeOffsetMs}
-                        min={JUDGE_OFFSET_MIN}
-                        max={JUDGE_OFFSET_MAX}
-                        step={1}
-                        unit="ms"
-                        onChange={(v) => setSettings((s) => ({ ...s, judgeOffsetMs: v }))}
-                      />
-                    </div>
-                    <input
-                      type="range"
-                      min={JUDGE_OFFSET_MIN}
-                      max={JUDGE_OFFSET_MAX}
-                      step={1}
-                      value={settings.judgeOffsetMs}
-                      onChange={(e) =>
-                        setSettings((s) => ({ ...s, judgeOffsetMs: Number(e.target.value) }))
-                      }
-                    />
-                  </div>
-
-                  <Live store={diagnosticsStore}>{(timingDiagnostics) => (
-                  <div className="diag-box">
-                    <div>
-                      <span className="panel-sub">同期クロック状態：</span>
-                      <span className="mono-accent">
-                        {timingDiagnostics.clockMode === 'outputTimestamp'
-                          ? `getOutputTimestamp 稼働中（推定遅延 ${timingDiagnostics.outputLatencyMs.toFixed(1)} ms）`
-                          : timingDiagnostics.clockMode === 'latencyFallback'
-                            ? `outputLatency フォールバック（推定遅延 ${timingDiagnostics.outputLatencyMs.toFixed(1)} ms）`
-                            : '再生開始後に自動計測されます'}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="panel-sub">表示更新・入力記録：</span>
-                      <span className="mono-accent">
-                        約 {timingDiagnostics.estimatedHz} Hz（{timingDiagnostics.medianFrameMs.toFixed(1)} ms/frame） ／ 記録打鍵 {timingDiagnostics.recordedPressCount} 回
-                      </span>
-                    </div>
-                    {timingDiagnostics.isLowRefreshWarning && (
-                      <div className="status-wait">
-                        ※ 60Hz帯環境では Gamepad API の入力取得間隔が約 16.7ms（PGREAT判定幅と同程度）に量子化されます。可能であれば 120Hz 以上のモニター表示を推奨します。
-                      </div>
-                    )}
-                  </div>
-                  )}</Live>
-                </div>
+                <SyncPanel
+                  handleOpenCalibration={handleOpenCalibration}
+                  settings={settings}
+                  setSettings={setSettings}
+                  diagnosticsStore={diagnosticsStore}
+                />
               </div>
             )}
 
             {shownTab === 'share' && !bmsChart && (
-              <div className="panel">
-                <div className="panel-header">
-                  <h2 className="panel-title">現在の譜面を保存・共有コード（{SHARE_PREFIX}...）発行</h2>
-                  <span className="panel-sub">
-                    Seed {genConfig.seed} / 配置({activePlacementInfo?.label})・
-                    {settings.playbackRate.toFixed(2)}x 同梱
-                  </span>
-                </div>
-                <div className="share-box" style={{ marginTop: 0 }}>
-                  <input
-                    type="text"
-                    className="text-input"
-                    placeholder="譜面タイトル（例：苦手な連皿 Lv.8）"
-                    value={saveTitle}
-                    onChange={(e) => setSaveTitle(e.target.value)}
-                  />
-                  <input
-                    type="text"
-                    className="text-input"
-                    placeholder="一言コメント（例：H-RANや0.90xで段階練習）"
-                    value={saveComment}
-                    onChange={(e) => setSaveComment(e.target.value)}
-                  />
-                  <div className="inline-row">
-                    <button className="btn btn-primary" onClick={handleSaveCurrentChart}>
-                      マイ譜面へ保存
-                    </button>
-                    <button className="btn" onClick={() => void handleCopyShareCode()}>
-                      共有コード（{SHARE_PREFIX}...）を発行・コピー
-                    </button>
-                  </div>
-                  {shareFeedback && <div className="status-ok">{shareFeedback}</div>}
-                  {generatedShareCode && (
-                    <div>
-                      <div className="info-hint" style={{ marginBottom: 4 }}>
-                        発行された共有コード（ホーム画面の「保存・共有譜面」へ貼ると配置・速度倍率も含めて再現できます）:
-                      </div>
-                      <textarea
-                        className="code-preview"
-                        readOnly
-                        value={generatedShareCode}
-                        onFocus={(e) => e.currentTarget.select()}
-                      />
-                    </div>
-                  )}
-                </div>
-              </div>
+              <SharePanel
+                genConfig={genConfig}
+                settings={settings}
+                saveTitle={saveTitle}
+                setSaveTitle={setSaveTitle}
+                saveComment={saveComment}
+                setSaveComment={setSaveComment}
+                handleSaveCurrentChart={handleSaveCurrentChart}
+                handleCopyShareCode={handleCopyShareCode}
+                shareFeedback={shareFeedback}
+                generatedShareCode={generatedShareCode}
+              />
             )}
           </aside>
           )}
         </main>
       )}
 
-      <footer className="controller-bar">
-        <div className="controller-status">
-          <span className={`status-dot ${connectedGamepad ? 'connected' : ''}`} />
-          <span>
-            Controller:{' '}
-            <strong>
-              {connectedGamepad ?? 'なし（キーボードで遊べます。つないでボタンを押すと、そちらに切り替わります）'}
-            </strong>
-          </span>
-          <button
-            className="btn btn-sm"
-            style={{ marginLeft: 6 }}
-            onClick={() => setShowControllerModal(true)}
-          >
-            ボタン設定 / 調整
-          </button>
-          <span className="panel-sub" style={{ marginLeft: 8 }}>
-            約<Live store={diagnosticsStore} pick={(d) => d.estimatedHz}>{(hz) => hz}</Live>Hz / 判定補正{' '}
-            {settings.judgeOffsetMs >= 0 ? `+${settings.judgeOffsetMs}` : settings.judgeOffsetMs}ms
-            {frameReports.length > 0 && !isPlaying && <FrameReportNote reports={frameReports} />}
-          </span>
-        </div>
-        {!connectedGamepad || keyboardMapping.always ? (
-          <div className="shortcut-chips">
-            <span><span className="kbd">{keyboardMapping.sides[settings.side].keys.map(codeName).join(' ')}</span>1〜7鍵</span>
-            <span><span className="kbd">{keyboardMapping.sides[settings.side].scratch.map(codeName).join('・')}</span>皿</span>
-            <span><span className="kbd">Space</span>再生/停止</span>
-            <span><span className="kbd">Tab</span>設定</span>
-            <span><span className="kbd">Enter 2回</span>SUD+切替</span>
-            <span><span className="kbd">Enter+鍵盤</span>HS</span>
-            <span><span className="kbd">Enter+上下</span>カバーの高さ</span>
-          </div>
-        ) : (
-        <div className="shortcut-chips">
-          <span>
-            <span className="kbd">停止中 E1</span>設定
-          </span>
-          <span>
-            <span className="kbd">プレイ中 E1連打</span>SUD+切替(FHS再同期)
-          </span>
-          <span>
-            <span className="kbd">E1+皿</span>皿チョン / 高さ
-          </span>
-          <span>
-            <span className="kbd">E1+黒/白鍵</span>HS ±
-            {(settings.fhs ? settings.hsStep : 0.25).toFixed(2)}
-          </span>
-          <span>
-            <span className="kbd">E1/E4+E2</span>FHS切替(緑数字固定)
-          </span>
-          <span>
-            <span className="kbd">E3</span>再生/停止
-          </span>
-        </div>
-        )}
-      </footer>
+      <ControllerBar
+        connectedGamepad={connectedGamepad}
+        setShowControllerModal={setShowControllerModal}
+        diagnosticsStore={diagnosticsStore}
+        settings={settings}
+        frameReports={frameReports}
+        isPlaying={isPlaying}
+        keyboardMapping={keyboardMapping}
+      />
 
       {showControllerModal && (
         <ControllerModal
