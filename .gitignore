@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+dist-desktop
+desktop/target
+desktop/app/gen

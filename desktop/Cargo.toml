@@ -1,0 +1,11 @@
+[workspace]
+members = ["core", "app", "measure"]
+resolver = "3"
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[profile.release]
+lto = "thin"
