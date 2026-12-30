@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import type { ChangeEvent } from 'react';
 import { STORAGE_NAMESPACE, storageKey } from '../engine/identity';
 import type { RunHistory } from '../useRunHistory';
 import { storage } from '../platform/storage';
+import { askToKeepRecords, saveFile } from '../platform/files';
+import { FilePick } from './FilePick';
 
 const LAST_KEY = storageKey('last-backup');
 /** これだけ増えたら、書き出しを勧める */
@@ -44,29 +45,19 @@ export function BackupPanel({ runHistory }: { runHistory: RunHistory }) {
 
   const handleExport = () =>
     run(async () => {
-      const url = URL.createObjectURL(await runHistory.exportAll());
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${STORAGE_NAMESPACE}-runs-${new Date().toISOString().slice(0, 10)}.jsonl`;
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      saveFile(await runHistory.exportAll(), `${STORAGE_NAMESPACE}-runs-${new Date().toISOString().slice(0, 10)}.jsonl`);
       const done = { at: new Date().toISOString(), count: runHistory.storedCount };
       storage.setItem(LAST_KEY, JSON.stringify(done));
       setLast(done);
-      // 空き容量が減ったときに、ブラウザが記録を消さないように頼む。断られても、これまでどおり使える
-      await navigator.storage?.persist?.().catch(() => false);
+      await askToKeepRecords();
       return `${runHistory.storedCount} 件を書き出しました。`;
     });
 
-  const handleImport = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const handleImport = (file: File) =>
     void run(async () => {
       const r = await runHistory.importAll(await file.text());
       return `${r.added} 件を追加しました（保存済み ${r.skipped} 件、読めなかった記録 ${r.rejected} 件）。`;
     });
-  };
 
   return (
     <div className="panel">
@@ -80,10 +71,7 @@ export function BackupPanel({ runHistory }: { runHistory: RunHistory }) {
           >
             ファイルに書き出す
           </button>
-          <label className="btn btn-sm file-btn">
-            ファイルから読み込む
-            <input type="file" accept=".jsonl" disabled={busy} onChange={handleImport} />
-          </label>
+          <FilePick focusable label="ファイルから読み込む" accept=".jsonl" disabled={busy} onPick={([file]) => handleImport(file)} />
         </div>
       </div>
       <p className="panel-sub">

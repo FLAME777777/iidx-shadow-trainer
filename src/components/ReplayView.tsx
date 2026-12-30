@@ -6,7 +6,8 @@ import { loadCustomSoundFile } from '../engine/mediaStore';
 import { useFrameFit } from '../frameFit';
 import { computeEffectiveWhite, renderPlayfield, startHiSpeed } from '../engine/renderer';
 import { ReplayPlayer } from '../engine/replay';
-import { downloadBlob, fileStamp } from '../engine/resultImage';
+import { fileStamp } from '../engine/resultImage';
+import { saveFile } from '../platform/files';
 import type { RunBundle } from '../engine/runTypes';
 import type { CoverMediaAsset, JudgeKind, JudgeLiveSnapshot, JudgeSkinAsset, PlaySettings } from '../engine/types';
 import { Live, useLiveStore } from '../liveStore';
@@ -104,10 +105,10 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
       engine.reset();
     };
   }, [engine, player, chart, record, startMs, endMs, timeStore, judgeStore]);
-  useEffect(() => () => void engine.getAudioContext()?.close(), [engine]);
+  useEffect(() => () => void engine.getOutput()?.close(), [engine]);
 
   const start = (from: number, preRollMs = 0): void => {
-    engine.ensureAudioContext();
+    engine.ensureOutput();
     engine.start(chart.notes, from, preRollMs, rate);
     setPlaying(true);
   };
@@ -142,7 +143,7 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
       recorderRef.current = null;
       stream.getTracks().forEach((t) => t.stop());
       setRecording(false);
-      if (parts.some((p) => p.size > 0)) downloadBlob(new Blob(parts, { type: mimeType }), `replay-${fileStamp(new Date(record.startedAt))}.${mimeType.startsWith('video/mp4') ? 'mp4' : 'webm'}`);
+      if (parts.some((p) => p.size > 0)) saveFile(new Blob(parts, { type: mimeType }), `replay-${fileStamp(new Date(record.startedAt))}.${mimeType.startsWith('video/mp4') ? 'mp4' : 'webm'}`);
     };
     recorderRef.current = recorder;
     setRecording(true);

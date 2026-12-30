@@ -21,6 +21,7 @@ import { LAMP_COLORS, LampBar } from './LampBar';
 import { SongPractice } from './SongPractice';
 import { TraitTagList } from './ChartTraits';
 import { storage } from '../platform/storage';
+import { FilePick } from './FilePick';
 
 const MAX_ROWS = 300;
 const FOLDER_GROUPS = [...new Set(FOLDERS.map((f) => f.group))];
@@ -246,20 +247,16 @@ export function BmsSelectView({ onPlay, runs, onOpenRun }: BmsSelectViewProps) {
         <span className="panel-sub">選んだ譜面を、そのまま練習できます（音のファイルがあれば、曲とキー音が鳴ります）</span>
       </div>
       <div className="bms-tools">
-        <label className="btn btn-primary">
-          BMS フォルダを読み込む
-          <input
-            type="file"
-            hidden
-            ref={(el) => el?.setAttribute('webkitdirectory', '')}
-            onChange={(e) => {
-              const files = [...(e.target.files ?? [])];
-              if (files.some((f) => isBmsFileName(f.name))) requestLibrary('scan', files.filter((f) => isBmsFileName(f.name)));
-              void addBmsFiles(files);
-              e.target.value = '';
-            }}
-          />
-        </label>
+        <FilePick
+          look="btn-primary"
+          label="BMS フォルダを読み込む"
+          folder
+          onPick={(files) => {
+            const charts = files.filter((f) => isBmsFileName(f.name));
+            if (charts.length > 0) requestLibrary('scan', charts);
+            void addBmsFiles(files);
+          }}
+        />
         <input
           type="search"
           value={query}

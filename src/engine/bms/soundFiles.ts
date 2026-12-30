@@ -1,4 +1,6 @@
 import type { BmsSoundMap } from './parseBms';
+import type { SoundClip, SoundOutput } from '../../platform/sound';
+import type { SongFile } from '../../platform/files';
 
 /** BMS には .wav と書かれていても、配布されるのは圧縮した .ogg などであることが多い。この順に探す */
 const EXTENSIONS = ['wav', 'ogg', 'mp3', 'flac', 'opus', 'm4a'];
@@ -10,8 +12,8 @@ const MAX_BYTES = 1_500_000_000;
 export const isSoundName = (name: string): boolean => EXTENSIONS.includes(name.slice(name.lastIndexOf('.') + 1).toLowerCase());
 
 /** 同じ見出しのファイルをまとめる */
-export function groupFiles(files: readonly File[], keyOf: (f: File) => string): Map<string, File[]> {
-  const groups = new Map<string, File[]>();
+export function groupFiles(files: readonly SongFile[], keyOf: (f: SongFile) => string): Map<string, SongFile[]> {
+  const groups = new Map<string, SongFile[]>();
   for (const f of files) {
     const key = keyOf(f);
     const list = groups.get(key);
@@ -41,8 +43,8 @@ const splitName = (name: string): [string, string] => {
 };
 
 /** 音の番号ごとに、候補のファイルを望ましい順に並べる */
-export function findSounds(files: ReadonlyMap<string, string>, folder: string, sounds: ReadonlyMap<string, readonly File[]>): Map<string, File[]> {
-  const byFolder = new Map<string, Map<string, File[]>>();
+export function findSounds(files: ReadonlyMap<string, string>, folder: string, sounds: ReadonlyMap<string, readonly SongFile[]>): Map<string, SongFile[]> {
+  const byFolder = new Map<string, Map<string, SongFile[]>>();
   const indexOf = (dir: string) => {
     let index = byFolder.get(dir);
     if (!index) {
@@ -51,12 +53,12 @@ export function findSounds(files: ReadonlyMap<string, string>, folder: string, s
     }
     return index;
   };
-  const found = new Map<string, File[]>();
+  const found = new Map<string, SongFile[]>();
   for (const [id, name] of files) {
     const at = locate(folder, name);
     if (at === null) continue;
     const wanted = splitName(name)[1];
-    const rank = (f: File) => {
+    const rank = (f: SongFile) => {
       const ext = splitName(f.name)[1];
       return ext === wanted ? -1 : EXTENSIONS.indexOf(ext);
     };
@@ -69,21 +71,21 @@ export function findSounds(files: ReadonlyMap<string, string>, folder: string, s
 export async function decodeSounds(
   sound: BmsSoundMap,
   folder: string,
-  sounds: ReadonlyMap<string, readonly File[]>,
-  ctx: BaseAudioContext,
+  sounds: ReadonlyMap<string, readonly SongFile[]>,
+  out: Pick<SoundOutput, 'decode'>,
   isCanceled: () => boolean,
   onProgress: (text: string) => void
-): Promise<{ buffers: Map<string, AudioBuffer>; missing: number }> {
+): Promise<{ buffers: Map<string, SoundClip>; missing: number }> {
   const used = new Set([...sound.bgm.map((b) => b.id), ...sound.keys.values()].filter((id) => sound.files.has(id)));
   const found = [...findSounds(sound.files, folder, sounds)].filter(([id]) => used.has(id));
-  const buffers = new Map<string, AudioBuffer>();
+  const buffers = new Map<string, SoundClip>();
   // 同じファイルを何度も指す譜面では、1度だけ読む
-  const decoded = new Map<File, Promise<AudioBuffer | null>>();
+  const decoded = new Map<SongFile, Promise<SoundClip | null>>();
   let bytes = 0;
-  const decode = async (file: File): Promise<AudioBuffer | null> => {
+  const decode = async (file: SongFile): Promise<SoundClip | null> => {
     if (bytes > MAX_BYTES) return null;
     try {
-      const buffer = await ctx.decodeAudioData(await file.arrayBuffer());
+      const buffer = await out.decode(await file.arrayBuffer());
       bytes += buffer.length * buffer.numberOfChannels * 4;
       return buffer;
     } catch {

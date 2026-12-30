@@ -103,11 +103,11 @@ describe('音の鳴らし方（出入口を分ける前後で変わらない）'
   });
 
   it('止まっていた音声は起こし、閉じたものは作り直す', () => {
-    const first = engine.ensureAudioContext();
+    const first = engine.ensureOutput();
     audio.contexts[0].state = 'suspended';
-    expect(engine.ensureAudioContext()).toBe(first);
+    expect(engine.ensureOutput()).toBe(first);
     expect(audio.take()).toEqual(['resume']);
     audio.contexts[0].state = 'closed';
-    expect(engine.ensureAudioContext()).not.toBe(first);
+    expect(engine.ensureOutput()).not.toBe(first);
   });
 });

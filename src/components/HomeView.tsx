@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { ChangeEvent } from 'react';
 import { generateChart } from '../engine/generator';
 import { APP_NAME, SHARE_PREFIX } from '../engine/identity';
 import { ALL_JUDGE_KINDS } from '../engine/mediaStore';
@@ -33,6 +32,8 @@ import { TournamentView } from './TournamentView';
 import type { TournamentAttempt } from './TournamentView';
 import { NoteDesignPanel } from './NoteDesignPanel';
 import { SongListView } from './SongListView';
+import { copyText } from '../platform/files';
+import { FilePick } from './FilePick';
 
 export type HomeTab = 'hub' | 'songs' | 'bms' | 'recommend' | 'rival' | 'arena' | 'tournament' | 'analytics' | 'saved' | 'config';
 
@@ -61,9 +62,9 @@ interface HomeViewProps {
   onTournamentAttempt: (attempt: TournamentAttempt | null) => void;
   onBorrowSetup: () => void;
   onOpenControllerModal: () => void;
-  onUploadCoverMedia: (slot: 'sudden' | 'lift', e: ChangeEvent<HTMLInputElement>) => void;
+  onUploadCoverMedia: (slot: 'sudden' | 'lift', file: File) => void;
   onClearCoverMedia: (slot: 'sudden' | 'lift') => void;
-  onUploadJudgeSkin: (kind: JudgeKind, e: ChangeEvent<HTMLInputElement>) => void;
+  onUploadJudgeSkin: (kind: JudgeKind, file: File) => void;
   onClearJudgeSkin: (kind: JudgeKind) => void;
 }
 
@@ -124,7 +125,7 @@ export function HomeView({
       playbackRate: item.playbackRate,
     });
     try {
-      await navigator.clipboard.writeText(code);
+      await copyText(code);
       setCopiedId(item.id);
       window.setTimeout(() => setCopiedId(null), 1800);
     } catch {
@@ -468,14 +469,7 @@ export function HomeView({
                   </div>
                 </div>
                 <div className="inline-row">
-                  <label className="btn btn-sm file-btn">
-                    画像/動画を選択
-                    <input
-                      type="file"
-                      accept="image/*,video/mp4,video/webm"
-                      onChange={(e) => onUploadCoverMedia('sudden', e)}
-                    />
-                  </label>
+                  <FilePick focusable label="画像/動画を選択" accept="image/*,video/mp4,video/webm" onPick={([file]) => onUploadCoverMedia('sudden', file)} />
                   {suddenMedia && (
                     <button
                       className="btn btn-sm btn-danger"
@@ -497,14 +491,7 @@ export function HomeView({
                   </div>
                 </div>
                 <div className="inline-row">
-                  <label className="btn btn-sm file-btn">
-                    画像/動画を選択
-                    <input
-                      type="file"
-                      accept="image/*,video/mp4,video/webm"
-                      onChange={(e) => onUploadCoverMedia('lift', e)}
-                    />
-                  </label>
+                  <FilePick focusable label="画像/動画を選択" accept="image/*,video/mp4,video/webm" onPick={([file]) => onUploadCoverMedia('lift', file)} />
                   {liftMedia && (
                     <button
                       className="btn btn-sm btn-danger"
@@ -537,14 +524,7 @@ export function HomeView({
                       <div className="bind-desc">{asset ? asset.name : '未登録（テキスト）'}</div>
                     </div>
                     <div className="inline-row">
-                      <label className="btn btn-sm file-btn">
-                        読込
-                        <input
-                          type="file"
-                          accept="image/png,image/webp,image/gif,image/jpeg"
-                          onChange={(e) => onUploadJudgeSkin(kind, e)}
-                        />
-                      </label>
+                      <FilePick focusable label="読込" accept="image/png,image/webp,image/gif,image/jpeg" onPick={([file]) => onUploadJudgeSkin(kind, file)} />
                       {asset && (
                         <button
                           className="btn btn-sm btn-danger"

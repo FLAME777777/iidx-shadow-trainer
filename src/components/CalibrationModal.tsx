@@ -7,7 +7,10 @@ import {
   computeCalibrationStats,
   normalizeEventTimestamp,
 } from '../engine/clock';
+import type { SoundVoice } from '../platform/sound';
 import type { InputSource, TimingDiagnosticsSnapshot } from '../engine/types';
+import { input } from '../platform/input';
+import type { KeyPress } from '../platform/input';
 
 export type CalibrationTapHandler = (
   source: InputSource,
@@ -48,7 +51,7 @@ export function CalibrationModal({
   const startCtxSecRef = useRef(0);
   const nextBeatIdxRef = useRef(0);
   const timerIdRef = useRef<number | null>(null);
-  const nodesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
+  const nodesRef = useRef<Set<SoundVoice>>(new Set());
   const localClockRef = useRef<ClockMap | null>(null);
   const recordedBeatsRef = useRef<Set<number>>(new Set());
 
@@ -72,13 +75,13 @@ export function CalibrationModal({
 
   const startSession = () => {
     stopSession();
-    const ctx = audioEngine.ensureAudioContext();
-    const clock = new ClockMap(ctx, 7);
+    const soundClock = audioEngine.ensureOutput().clock;
+    const clock = new ClockMap(soundClock, 7);
     clock.sample(performance.now());
     localClockRef.current = clock;
     setClockLatencyMs(clock.getEstimatedOutputLatencyMs());
 
-    startCtxSecRef.current = ctx.currentTime + 0.35;
+    startCtxSecRef.current = soundClock.currentTime + 0.35;
     nextBeatIdxRef.current = 0;
     recordedBeatsRef.current.clear();
     setTapsMs([]);
@@ -93,7 +96,7 @@ export function CalibrationModal({
       clock.sample(nowPerf);
       setClockLatencyMs(clock.getEstimatedOutputLatencyMs());
 
-      const horizonSec = ctx.currentTime + 0.14;
+      const horizonSec = soundClock.currentTime + 0.14;
       while (true) {
         const idx = nextBeatIdxRef.current;
         const targetSec = startCtxSecRef.current + idx * BEAT_INTERVAL_SEC;
@@ -157,7 +160,7 @@ export function CalibrationModal({
   }, []);
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
+    const onKeyDown = (e: KeyPress) => {
       if (e.repeat) return;
       if (e.code === 'Escape') {
         stopSession();
@@ -172,8 +175,7 @@ export function CalibrationModal({
         handleTap('keyboard', perfMs, 0);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return input.listenKeys({ down: onKeyDown });
   }, [onClose]);
 
   const stats = computeCalibrationStats(tapsMs);

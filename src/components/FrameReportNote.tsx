@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import type { SavedFrameReport } from '../engine/frameReports';
+import { copyText } from '../platform/files';
 
 /** コマの乱れの記録は、プレイのたびに自動で残っている。ここは、それを取り出すだけ */
 export function FrameReportNote({ reports }: { reports: readonly SavedFrameReport[] }) {
   const [copied, setCopied] = useState(false);
   const [last] = reports;
   const copy = async () => {
-    await navigator.clipboard.writeText(JSON.stringify({ browser: navigator.userAgent, reports }));
+    await copyText(JSON.stringify({ browser: navigator.userAgent, reports }));
     setCopied(true);
     window.setTimeout(() => setCopied(false), 2000);
   };

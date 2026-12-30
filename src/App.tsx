@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChangeEvent, PointerEvent as ReactPointerEvent } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import './App.css';
 import { CalibrationModal } from './components/CalibrationModal';
 import type { CalibrationTapHandler } from './components/CalibrationModal';
@@ -170,6 +170,10 @@ import type {
   TimingDiagnosticsSnapshot,
 } from './engine/types';
 import { storage } from './platform/storage';
+import { copyText } from './platform/files';
+import { input } from './platform/input';
+import type { KeyPress } from './platform/input';
+import { FilePick } from './components/FilePick';
 
 /** 同時に狙える傾向の数。増やすほど1つあたりが薄まり、狙いが外れやすくなる。 */
 const MAX_TARGET_TAGS = 3;
@@ -531,16 +535,16 @@ export default function App() {
   // 音声の初期化は 40ms ほどかかり、直後は時計も安定しない。再生より前の、最初の操作で済ませる
   useEffect(() => {
     const prepare = () => {
-      audioRef.current?.ensureAudioContext();
+      audioRef.current?.ensureOutput();
+      stop();
+    };
+    const stopKeys = input.listenKeys({ down: prepare });
+    const stop = () => {
       window.removeEventListener('pointerdown', prepare);
-      window.removeEventListener('keydown', prepare);
+      stopKeys();
     };
     window.addEventListener('pointerdown', prepare);
-    window.addEventListener('keydown', prepare);
-    return () => {
-      window.removeEventListener('pointerdown', prepare);
-      window.removeEventListener('keydown', prepare);
-    };
+    return stop;
   }, []);
 
   const fit = useFrameFit();
@@ -1083,10 +1087,10 @@ export default function App() {
       delayMs ?? Math.round(settingsRef.current.startDelaySec * 1000),
       liveRateRef.current
     );
-    const ctx = engine.getAudioContext();
-    if (ctx) {
+    const clock = engine.getOutput()?.clock;
+    if (clock) {
       if (!clockMapRef.current) {
-        clockMapRef.current = new ClockMap(ctx, 9);
+        clockMapRef.current = new ClockMap(clock, 9);
       }
       clockMapRef.current.sample(performance.now());
     }
@@ -1384,10 +1388,10 @@ export default function App() {
       frameMonitorRef.current.tick(nowMs);
 
       if (engine) {
-        const ctx = engine.getAudioContext();
-        if (ctx) {
+        const clock = engine.getOutput()?.clock;
+        if (clock) {
           if (!clockMapRef.current) {
-            clockMapRef.current = new ClockMap(ctx, 9);
+            clockMapRef.current = new ClockMap(clock, 9);
           }
           if (nowMs - lastClockSampleMs >= 200) {
             clockMapRef.current.sample(perfNow);
@@ -1786,7 +1790,7 @@ export default function App() {
         if (match.started) setMatchNotice(`${seconds}秒間、画面が裏に回っていました。その間のノーツは見逃しになります。`);
       }
     };
-    const onKeyDown = (e: KeyboardEvent) => {
+    const onKeyDown = (e: KeyPress) => {
       if (e.defaultPrevented || showCalibrationModalRef.current || showControllerModalRef.current) return;
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement;
       const onButton = e.target instanceof HTMLElement && e.target.closest('button, a, summary') !== null;
@@ -1842,18 +1846,16 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && !playing) return;
       if (keyboard.down(e.code, e.repeat, perfMs, mapping.sides[settingsRef.current.side], actions)) e.preventDefault();
     };
-    const onKeyUp = (e: KeyboardEvent) => {
+    const onKeyUp = (e: KeyPress) => {
       if (e.code === 'Tab') menu.release(performance.now());
       perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
       keyboard.up(e.code, actions);
     };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
+    const stopKeys = input.listenKeys({ down: onKeyDown, up: onKeyUp });
     window.addEventListener('blur', releaseAllKeyboardLanes);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
+      stopKeys();
       window.removeEventListener('blur', releaseAllKeyboardLanes);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
@@ -2040,10 +2042,8 @@ export default function App() {
     window.addEventListener('pointerup', onUp);
   };
 
-  const handleImportAudio = async (kind: 'key' | 'scratch', e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !audioRef.current) return;
+  const handleImportAudio = async (kind: 'key' | 'scratch', file: File) => {
+    if (!audioRef.current) return;
     setAudioError(null);
     try {
       await audioRef.current.loadCustomSound(kind, file);
@@ -2081,11 +2081,8 @@ export default function App() {
 
   const handleUploadCoverMedia = async (
     slot: 'sudden' | 'lift',
-    e: ChangeEvent<HTMLInputElement>
+    file: File
   ) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
     setMediaError(null);
     try {
       const nextAsset = await saveCoverMedia(slot, file);
@@ -2112,10 +2109,7 @@ export default function App() {
     }
   };
 
-  const handleUploadJudgeSkin = async (kind: JudgeKind, e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const handleUploadJudgeSkin = async (kind: JudgeKind, file: File) => {
     setMediaError(null);
     try {
       const nextAsset = await saveJudgeSkinImage(kind, file);
@@ -2168,7 +2162,7 @@ export default function App() {
     });
     setGeneratedShareCode(code);
     try {
-      await navigator.clipboard.writeText(code);
+      await copyText(code);
       setShareFeedback(
         `共有コード（${SHARE_PREFIX}：配置・倍率同梱）を発行し、コピーしました！（${code.length}文字）`
       );
@@ -2347,9 +2341,9 @@ export default function App() {
           onTournamentAttempt={setAttempt}
           onBorrowSetup={borrowSetup}
           onOpenControllerModal={() => setShowControllerModal(true)}
-          onUploadCoverMedia={(slot, e) => void handleUploadCoverMedia(slot, e)}
+          onUploadCoverMedia={(slot, file) => void handleUploadCoverMedia(slot, file)}
           onClearCoverMedia={(slot) => void handleClearCoverMedia(slot)}
-          onUploadJudgeSkin={(kind, e) => void handleUploadJudgeSkin(kind, e)}
+          onUploadJudgeSkin={(kind, file) => void handleUploadJudgeSkin(kind, file)}
           onClearJudgeSkin={(kind) => void handleClearJudgeSkin(kind)}
         />
       ) : (
@@ -4155,14 +4149,7 @@ export default function App() {
                           <option value="custom">カスタム: {customKeyFileName}</option>
                         )}
                       </select>
-                      <label className="btn btn-sm file-btn">
-                        読込
-                        <input
-                          type="file"
-                          accept="audio/*"
-                          onChange={(e) => void handleImportAudio('key', e)}
-                        />
-                      </label>
+                      <FilePick focusable label="読込" accept="audio/*" onPick={([file]) => void handleImportAudio('key', file)} />
                       <button
                         className="btn btn-sm"
                         onClick={() => audioRef.current?.playPreview('key')}
@@ -4209,14 +4196,7 @@ export default function App() {
                           <option value="custom">カスタム: {customScratchFileName}</option>
                         )}
                       </select>
-                      <label className="btn btn-sm file-btn">
-                        読込
-                        <input
-                          type="file"
-                          accept="audio/*"
-                          onChange={(e) => void handleImportAudio('scratch', e)}
-                        />
-                      </label>
+                      <FilePick focusable label="読込" accept="audio/*" onPick={([file]) => void handleImportAudio('scratch', file)} />
                       <button
                         className="btn btn-sm"
                         onClick={() => audioRef.current?.playPreview('scratch')}

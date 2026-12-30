@@ -1,5 +1,6 @@
 import { JUDGE_ORDER } from './playAnalysis';
 import type { PlayResultPayload, PlaySide } from './types';
+import { saveFile } from '../platform/files';
 
 const W = 1200;
 const H = 675;
@@ -104,20 +105,11 @@ export async function saveResultImage(result: PlayResultPayload, info: { appName
   drawResultImage(ctx, result, info);
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!blob) throw new Error('画像を作れませんでした。');
-  downloadBlob(blob, `result-${fileStamp(info.date)}.png`);
+  saveFile(blob, `result-${fileStamp(info.date)}.png`);
 }
 
 /** ファイル名に使う日時（20261228-153012） */
 export function fileStamp(date: Date): string {
   const p = (n: number): string => String(n).padStart(2, '0');
   return `${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}-${p(date.getHours())}${p(date.getMinutes())}${p(date.getSeconds())}`;
-}
-
-export function downloadBlob(blob: Blob, name: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }

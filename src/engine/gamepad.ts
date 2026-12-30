@@ -1,6 +1,8 @@
 import { storageKey } from './identity';
 import type { CaptureTarget, ControllerMapping, InputEdgeKind } from './types';
 import { storage } from '../platform/storage';
+import { input } from '../platform/input';
+import type { PadState } from '../platform/input';
 
 const STORAGE_KEY = storageKey('controller-mapping-v1');
 
@@ -170,12 +172,9 @@ export class ControllerManager {
     };
   }
 
-  private findPreferredGamepad(): Gamepad | null {
-    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
-      return null;
-    }
-    const pads = navigator.getGamepads();
-    let fallback: Gamepad | null = null;
+  private findPreferredGamepad(): PadState | null {
+    const pads = input.pads();
+    let fallback: PadState | null = null;
     for (const pad of pads) {
       if (!pad) continue;
       if (!fallback) fallback = pad;
@@ -193,7 +192,7 @@ export class ControllerManager {
     return fallback;
   }
 
-  private isPressed(gp: Gamepad, btnIndex: number): boolean {
+  private isPressed(gp: PadState, btnIndex: number): boolean {
     if (btnIndex < 0 || btnIndex >= gp.buttons.length) return false;
     return Boolean(gp.buttons[btnIndex]?.pressed);
   }
@@ -389,7 +388,7 @@ export class ControllerManager {
     }
   }
 
-  private handleCapture(gp: Gamepad, actions: ControllerActions): void {
+  private handleCapture(gp: PadState, actions: ControllerActions): void {
     const target = this.captureTarget;
     if (!target) return;
 

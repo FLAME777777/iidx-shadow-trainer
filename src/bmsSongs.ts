@@ -7,6 +7,9 @@ import { decodeBms, parseBms } from './engine/bms/parseBms';
 import { decodeSounds, folderOf, groupFiles, isSoundName } from './engine/bms/soundFiles';
 import type { ChartSource } from './engine/types';
 import { LiveStore } from './liveStore';
+import type { SoundOutput } from './platform/sound';
+import { songFilesOf } from './platform/files';
+import type { SongFile } from './platform/files';
 
 /** 画面を止めないよう、この数ごとに一覧を更新する */
 const BATCH = 40;
@@ -16,14 +19,17 @@ export const bmsSongs = new LiveStore<ReadonlyMap<string, BmsSong>>(new Map());
 export const bmsScan = new LiveStore<string | null>(null);
 let runId = 0;
 /** フォルダごとの音のファイル。中身は、譜面を選んだときに読む */
-const soundFiles = new Map<string, File[]>();
+const soundFiles = new Map<string, SongFile[]>();
 
-export async function addBmsFiles(files: readonly File[]): Promise<void> {
+/** 選んだフォルダの譜面と音を、一覧に足す */
+export const addBmsFiles = (files: readonly File[]): Promise<void> => addSongFiles(songFilesOf(files));
+
+export async function addSongFiles(files: readonly SongFile[]): Promise<void> {
   const targets = files.filter((f) => isBmsFileName(f.name));
   const run = ++runId;
   if (targets.length === 0) return bmsScan.set('BMS ファイル（.bms / .bme / .bml）が見つかりませんでした');
   const found = new Map(bmsSongs.get());
-  const sounds = groupFiles(files.filter((f) => isSoundName(f.name)), (f) => folderOf(f.webkitRelativePath));
+  const sounds = groupFiles(files.filter((f) => isSoundName(f.name)), (f) => folderOf(f.path));
   for (const [folder, list] of sounds) soundFiles.set(folder, list);
   let failed = 0;
   for (let i = 0; i < targets.length; i += BATCH) {
@@ -62,11 +68,11 @@ export async function loadOwnChart({ md5, sha256 }: Pick<ChartSource, 'md5' | 's
 }
 
 /** 譜面の音を読み込む。譜面が手元にないとき、音が1つも見つからないときは null */
-export async function loadBmsSound(md5: string, ctx: BaseAudioContext, isCanceled: () => boolean, onProgress: (text: string) => void): Promise<{ sound: BmsSound | null; note: string } | null> {
+export async function loadBmsSound(md5: string, out: Pick<SoundOutput, 'decode'>, isCanceled: () => boolean, onProgress: (text: string) => void): Promise<{ sound: BmsSound | null; note: string } | null> {
   const song = bmsSongs.get().get(md5);
   if (!song) return null;
   const { sound } = parseBms(decodeBms(new Uint8Array(await song.file.arrayBuffer())));
-  const { buffers, missing } = await decodeSounds(sound, folderOf(song.file.webkitRelativePath), soundFiles, ctx, isCanceled, onProgress);
+  const { buffers, missing } = await decodeSounds(sound, folderOf(song.file.path), soundFiles, out, isCanceled, onProgress);
   if (buffers.size === 0) return { sound: null, note: '音のファイルが見つからないので、手拍子と皿の音で流れます。' };
   return { sound: { bgm: sound.bgm, keys: sound.keys, buffers }, note: `曲とキー音が鳴ります。${missing > 0 ? `${missing} 個の音は、見つからないか読めないので鳴りません。` : ''}` };
 }

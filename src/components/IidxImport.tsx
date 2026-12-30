@@ -6,6 +6,7 @@ import type { IidxRadar } from '../engine/iidx/radarCsv';
 import { readScoreCsv } from '../engine/iidx/scoreCsv';
 import type { IidxSnapshot, ScoreCsvResult } from '../engine/iidx/scoreCsv';
 import { useLibraryStatus } from '../useBmsLibrary';
+import { FilePick } from './FilePick';
 
 /** これより大きいファイルは読まない。公式のスコアデータは 0.5MB ほど */
 const MAX_BYTES = 20_000_000;
@@ -44,25 +45,6 @@ async function importScores(files: readonly File[], radars: readonly IidxRadar[]
   return reports;
 }
 
-function Picker({ label, multiple = false, disabled, onPick }: { label: string; multiple?: boolean; disabled: boolean; onPick: (files: File[]) => void }) {
-  return (
-    <label className="btn btn-sm btn-primary" aria-disabled={disabled}>
-      {label}
-      <input
-        type="file"
-        accept=".csv,text/csv"
-        hidden
-        multiple={multiple}
-        disabled={disabled}
-        onChange={(e) => {
-          onPick([...(e.target.files ?? [])]);
-          e.target.value = '';
-        }}
-      />
-    </label>
-  );
-}
-
 /** IIDX の公式スコアデータと、レーダー値の一覧を取り込む。ファイルは端末の中だけで読む */
 export function IidxImport({ analyzed }: { analyzed: number }) {
   const { revision } = useLibraryStatus();
@@ -97,12 +79,14 @@ export function IidxImport({ analyzed }: { analyzed: number }) {
           ファイルは端末の外に送りません。同じファイルを何度取り込んでも増えません。
         </p>
         <div className="bms-tools">
-          <Picker label="スコアデータ（CSV）を選ぶ" multiple disabled={busy} onPick={(files) => files.length > 0 && void run(() => importScores(files, radars))} />
-          <Picker
+          <FilePick look="btn-sm btn-primary" accept=".csv,text/csv" label="スコアデータ（CSV）を選ぶ" multiple disabled={busy} onPick={(files) => void run(() => importScores(files, radars))} />
+          <FilePick
+            look="btn-sm btn-primary"
+            accept=".csv,text/csv"
             label="レーダー値の一覧（CSV）を選ぶ"
             disabled={busy}
             onPick={([file]) =>
-              file && void run(async () => {
+              void run(async () => {
                 const { rows, skipped } = readRadarCsv(await bytesOf(file));
                 await saveRadars(rows);
                 return [{ text: `${rows.length} 譜面のレーダー値を取り込みました${skipped > 0 ? `（値のない ${skipped} 行は飛ばしました）` : ''}。` }];

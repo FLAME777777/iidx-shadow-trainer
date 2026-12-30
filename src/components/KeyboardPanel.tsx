@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { DEFAULT_KEYBOARD, bindKey, canBind, codeName } from '../engine/keyboard';
 import type { KeyboardMapping } from '../engine/keyboard';
 import type { PlaySide } from '../engine/types';
+import { input } from '../platform/input';
+import type { KeyPress } from '../platform/input';
 
 const LABELS = ['1鍵', '2鍵', '3鍵', '4鍵', '5鍵', '6鍵', '7鍵', '皿', '皿（逆回転）'];
 
@@ -18,7 +20,7 @@ export function KeyboardPanel({ mapping, side, connected, onChange }: KeyboardPa
   const [message, setMessage] = useState<string | null>(null);
   useEffect(() => {
     if (waiting === null) return;
-    const onKeyDown = (e: KeyboardEvent) => {
+    const onKeyDown = (e: KeyPress) => {
       e.preventDefault();
       e.stopImmediatePropagation();
       if (e.code === 'Escape') return setWaiting(null);
@@ -28,8 +30,7 @@ export function KeyboardPanel({ mapping, side, connected, onChange }: KeyboardPa
       onChange(bindKey(mapping, side, waiting, e.code));
     };
     // 画面の操作より先に受け取る
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    return input.listenKeys({ down: onKeyDown, first: true });
   }, [waiting, mapping, side, onChange]);
   const { keys, scratch } = mapping.sides[side];
   return (

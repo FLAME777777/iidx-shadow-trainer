@@ -3,6 +3,8 @@ import { BmsMixer } from '../bms/bmsMixer';
 import type { BmsSoundOptions, MixerClock } from '../bms/bmsMixer';
 import { parseBms } from '../bms/parseBms';
 import { findSounds, folderOf } from '../bms/soundFiles';
+import type { SongFile } from '../../platform/files';
+import type { PlayOptions, SoundBus, SoundClip, SoundOutput, SoundVoice } from '../../platform/sound';
 
 const BMS = `#BPM 120
 #WAV01 kick.wav
@@ -23,35 +25,25 @@ const press: BmsSoundOptions = { keyMode: 'press', bgmVolume: 0.5, keyVolume: 0.
 /** 鳴らした音を記録するだけの、偽の音声出力 */
 function fakeContext() {
   const played: { id: string; at: number; offset: number; stop?: number }[] = [];
-  const node = () => ({ gain: { value: 1 }, connect: () => {}, disconnect: () => {} });
-  const ctx = {
-    currentTime: 0,
-    destination: {},
-    createGain: node,
-    createBufferSource: () => {
-      const entry = { id: '', at: 0, offset: 0 } as (typeof played)[number];
-      return {
-        buffer: null as unknown,
-        playbackRate: { value: 1 },
-        connect: () => {},
-        start(at: number, offset: number) {
-          Object.assign(entry, { id: (this.buffer as { id: string }).id, at, offset });
-          played.push(entry);
-        },
-        stop(at = 0) {
-          entry.stop = at;
-        },
-      };
+  const ctx = { currentTime: 0 };
+  const bus = () => ({ setVolume: () => {}, record: () => {}, close: () => {} });
+  const out = {
+    clock: ctx,
+    bus,
+    play: (clip: SoundClip, _bus: SoundBus, { atSec, offsetSec = 0 }: PlayOptions): SoundVoice => {
+      const entry: (typeof played)[number] = { id: (clip as unknown as { id: string }).id, at: atSec, offset: offsetSec };
+      played.push(entry);
+      return { onended: null, stop: (at = 0) => void (entry.stop = at) };
     },
-  };
-  return { ctx, played };
+  } as unknown as SoundOutput;
+  return { ctx, out, played };
 }
 
 const { notes, sound } = parseBms(BMS);
-const buffers = new Map(['01', '02', 'AA'].map((id) => [id, { id, duration: id === 'AA' ? 10 : 0.5 } as unknown as AudioBuffer]));
+const buffers = new Map(['01', '02', 'AA'].map((id) => [id, { id, duration: id === 'AA' ? 10 : 0.5 } as unknown as SoundClip]));
 const setup = (options = press) => {
-  const { ctx, played } = fakeContext();
-  const mixer = new BmsMixer(ctx as unknown as BaseAudioContext, { bgm: sound.bgm, keys: sound.keys, buffers }, notes, options);
+  const { ctx, out, played } = fakeContext();
+  const mixer = new BmsMixer(out, { bgm: sound.bgm, keys: sound.keys, buffers }, notes, options);
   const clock = (startMs = 0, rate = 1): MixerClock => ({ rate, secAt: (ms) => (ms - startMs) / 1000 / rate });
   return { ctx, played, mixer, clock };
 };
@@ -79,7 +71,7 @@ describe('BMS の音の読み取り', () => {
 });
 
 describe('音のファイル探し', () => {
-  const file = (name: string) => ({ name }) as File;
+  const file = (name: string) => ({ name }) as SongFile;
   const sounds = new Map([
     ['lib/song', [file('KICK.ogg'), file('kick.mp3'), file('snare.wav')]],
     ['lib/song/sound', [file('bgm.ogg')]],

@@ -18,7 +18,8 @@ import type { ChartData, ChartSource, CountermeasureLaunchSpec } from '../engine
 import { takeMenuInput } from '../menuInput';
 import type { MenuMove } from '../menuInput';
 import { DomainContext, useAbility } from '../useAbility';
-import { BmsFolderButton } from './BmsFolderButton';
+import { FilePick } from './FilePick';
+import { requestLibrary } from '../engine/bms/library';
 import { BmsRadar } from './BmsRadar';
 import { CHART_COLORS } from './chartColors';
 import { LAMP_COLORS } from './LampBar';
@@ -131,7 +132,7 @@ function Browser({ domain, onDomain, runs, practiceRuns, onPlay, onLaunchSpec }:
       <div className="home-stack">
         {domains}
         <p className="panel-sub">まだ譜面がありません。BMS のフォルダを解析すると、ここに並びます。難易度表と記録は「BMS 選曲」から取り込めます。</p>
-        <div><BmsFolderButton /></div>
+        <div><FilePick look="btn-sm btn-primary" label="BMS フォルダを解析する" folder onPick={(files) => requestLibrary('scan', files)} /></div>
       </div>
     );
   }
