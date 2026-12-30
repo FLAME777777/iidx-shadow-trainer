@@ -4,22 +4,26 @@ mod key_sounds;
 mod pads;
 mod settings;
 mod songs;
+mod window;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 
 use key_sounds::{KeySounds, Lanes, Plan, PlanClock, Presses};
 use pads::Pads;
 use serde::{Deserialize, Serialize};
+use settings::Settings;
 use shadow_core::clock::now_sec;
 use shadow_core::input::{Change, Input, InputEvent, is_in_front};
 use shadow_core::mixer::{Clip, Command, Play};
+use shadow_core::single::claim;
 use shadow_core::sound::{Mode, Player, Sound, default_device_id};
-use settings::Settings;
 use songs::Songs;
 use tauri::ipc::{Channel, InvokeBody, Request};
-use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use window::Keeper;
 
 /// 画面へ送る知らせ
 #[derive(Clone, Serialize)]
@@ -47,6 +51,8 @@ enum Message {
         axes: u8,
         at_sec: f64,
     },
+    /// 窓を閉じようとしている
+    Closing,
 }
 
 #[derive(Default)]
@@ -294,6 +300,18 @@ fn data_folder(app: &tauri::App) -> tauri::Result<PathBuf> {
     std::env::var_os("SHADOW_TRAINER_DATA").map_or_else(|| app.path().app_local_data_dir(), |v| Ok(v.into()))
 }
 
+/// 遊んでいる途中なら、画面が記録を残してから閉じる。画面が固まっていても、待つのは3秒まで
+fn ask_to_close(window: WebviewWindow) {
+    let app = window.state::<App>();
+    let asked = app.live.read().is_ok_and(|live| live.channel.as_ref().is_some_and(|c| c.send(Message::Closing).is_ok()));
+    std::thread::spawn(move || {
+        if asked {
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        let _ = window::window_quit(window);
+    });
+}
+
 fn main() {
     let live = Arc::new(RwLock::new(Live::default()));
     let pads = Arc::new(Mutex::new(Pads::default()));
@@ -302,16 +320,39 @@ fn main() {
         .manage(app)
         .setup(move |app| {
             let data = data_folder(app)?;
+            let Some(first) = claim(&data) else { std::process::exit(0) };
+            let keeper = Keeper::new(&data);
             app.manage(Settings::open(&data));
             app.manage(Songs::open(&data));
             // 窓の部品もキーボードの Raw Input を登録する。1つのアプリに登録先は1つだけで、後から登録したほうが残る
             app.manage(Input::start(handler(live, pads))?);
-            let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("desktop.html".into())).title("Shadow Trainer").inner_size(1280.0, 720.0).data_directory(data);
-            if std::env::var_os("SHADOW_TRAINER_ASIDE").is_some() {
+            let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("desktop.html".into()))
+                .title("Shadow Trainer")
+                .inner_size(1280.0, 720.0)
+                .data_directory(data);
+            let aside = std::env::var_os("SHADOW_TRAINER_ASIDE").is_some();
+            if aside {
                 // 自動の検証が、PC を使っている人の邪魔をしないように、画面の外で開く
                 window = window.focused(false).skip_taskbar(true).position(-20_000.0, 0.0);
             }
-            window.build()?;
+            // 大きさと場所が決まるまで見せない
+            let window = window.visible(false).build()?;
+            if !aside {
+                keeper.restore(&window)?;
+            }
+            app.manage(keeper);
+            window.show()?;
+            let handle = window.clone();
+            window.on_window_event(move |event| {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    ask_to_close(handle.clone());
+                }
+            });
+            first.listen(move || {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            });
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("songs", |context, request, responder| {
@@ -336,7 +377,9 @@ fn main() {
             songs::song_folder_pick,
             songs::song_folder_forget,
             songs::song_scan,
-            songs::song_names
+            songs::song_names,
+            window::window_fullscreen,
+            window::window_quit
         ])
         .run(tauri::generate_context!())
         .expect("窓を開けませんでした");

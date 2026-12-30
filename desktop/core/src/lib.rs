@@ -4,6 +4,7 @@ pub mod clock;
 pub mod files;
 pub mod input;
 pub mod mixer;
+pub mod single;
 pub mod sound;
 
 /// 音の機器を使うスレッドの、最初に1回だけ呼ぶ

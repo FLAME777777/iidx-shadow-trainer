@@ -8,9 +8,10 @@ type Message =
   | { kind: 'key'; scan: number; down: boolean; atSec: number }
   | { kind: 'button'; button: number; down: boolean; atSec: number }
   | { kind: 'axis'; axis: number; value: number; atSec: number }
-  | { kind: 'pad'; name: string | null; buttons: number; axes: number; atSec: number };
+  | { kind: 'pad'; name: string | null; buttons: number; axes: number; atSec: number }
+  | { kind: 'closing' };
 
-type PadMessage = Exclude<Message, { kind: 'key' }>;
+type PadMessage = Exclude<Message, { kind: 'key' | 'closing' }>;
 
 /** コントローラーの今の状態に、届いた変化を1つ重ねる */
 export function applyPad(pad: PadState | null, m: PadMessage, atMs: number): PadState | null {
@@ -25,7 +26,7 @@ export function applyPad(pad: PadState | null, m: PadMessage, atMs: number): Pad
 }
 
 /** キーボードとコントローラーを Rust から受け取る。時刻は、Windows が受け取った瞬間のもの */
-export async function openNativeInput(clock: NativeClock): Promise<InputPort> {
+export async function openNativeInput(clock: NativeClock, closing: () => void): Promise<InputPort> {
   let pad: PadState | null = null;
   const waiting: { message: PadMessage; atMs: number }[] = [];
   const listeners = new Set<KeyHandlers>();
@@ -53,6 +54,7 @@ export async function openNativeInput(clock: NativeClock): Promise<InputPort> {
 
   const channel = new Channel<Message>();
   channel.onmessage = (m) => {
+    if (m.kind === 'closing') return closing();
     const atMs = clock.toPerfMs(m.atSec);
     if (m.kind !== 'key') return void waiting.push({ message: m, atMs });
     const code = CODE_OF.get(m.scan);

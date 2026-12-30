@@ -24,6 +24,7 @@ import type { PlacementProcessor } from './engine/generator';
 import { ArenaStandings } from './components/ArenaStandings';
 import { useArena } from './useArena';
 import { input } from './platform/input';
+import { onClosing } from './platform/closing';
 import { soundDevice } from './platform/sound';
 import { FrameLog } from './engine/frameLog';
 import { HoldMenu } from './engine/holdMenu';
@@ -499,6 +500,7 @@ export default function App() {
   const actionsRef = useRef(actions);
   actionsRef.current = actions;
 
+  useEffect(() => onClosing(() => actionsRef.current.pausePlayback()), []);
   // 音の出力先が変わるときは、時計が途切れる
   useEffect(() => soundDevice()?.onInterrupt(() => actionsRef.current.pausePlayback()), []);
 

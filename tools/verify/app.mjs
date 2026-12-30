@@ -6,6 +6,9 @@ process.setMaxListeners(0);
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const EXE = process.env.APP_EXE ?? 'desktop/target/release/shadow-trainer.exe';
 
+/** 入力の知らせの通り道に割り込み、届いた順に番号を付け直す */
+const HOOK = `(()=>{const o=window.fetch;window.fetch=(url,init)=>{if(/\\/listen$/.test(String(url?.url??url))&&typeof init?.body==='string'){const t=window.__TAURI_INTERNALS__;let n=0;let to;window.NATIVE=message=>t.runCallback(to,{index:n++,message});const mine=t.transformCallback(({message})=>NATIVE(message));init={...init,body:init.body.replace(/__CHANNEL__:(\\d+)/,(_,id)=>(to=Number(id),'__CHANNEL__:'+mine))}}return o(url,init)}})()`;
+
 export async function openApp(data, { port = 9480 + Math.floor(Math.random() * 400), aside = true, args = [] } = {}) {
   const env = { ...process.env, SHADOW_TRAINER_DATA: path.resolve(data), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --autoplay-policy=no-user-gesture-required` };
   if (aside) env.SHADOW_TRAINER_ASIDE = '1';
@@ -16,7 +19,7 @@ export async function openApp(data, { port = 9480 + Math.floor(Math.random() * 4
   for (let i = 0; i < 100 && !page; i++) {
     await sleep(100);
     try {
-      page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((x) => x.type === 'page');
+      page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((x) => x.type === 'page' && x.url.includes('desktop.html'));
     } catch {
       // まだ開いていない
     }
@@ -34,6 +37,17 @@ export async function openApp(data, { port = 9480 + Math.floor(Math.random() * 4
   };
   const send = (method, params = {}) => new Promise((r) => (waiting.set(++id, r), ws.send(JSON.stringify({ id, method, params }))));
   await send('Runtime.enable');
+  await send('Page.enable');
+  // Rust から届くのと同じ形で、打鍵を画面に渡せるようにする。window.NATIVE({ kind: 'key', scan: 0x2c, down: true, atSec })
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: HOOK });
+  // 空のページから移る途中で読み直すと、空のままになる
+  for (let i = 0; i < 100; i++) {
+    const at = await send('Runtime.evaluate', { expression: `location.href.includes('desktop.html')&&document.readyState==='complete'` });
+    if (at?.result?.value === true) break;
+    await sleep(50);
+  }
+  await send('Page.reload');
+  await sleep(500);
   /** 画面の中で動かす。invoke と sleep が使える */
   const run = async (code) => {
     let r;

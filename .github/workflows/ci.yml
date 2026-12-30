@@ -37,3 +37,16 @@ jobs:
         working-directory: desktop
       - run: cargo test --locked
         working-directory: desktop
+
+  # 作ったインストーラーは、どこにも置かない。入れて、消して、記録が残ることだけを確かめる
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run build:installer
+      - run: ./tools/verify/installer.ps1
