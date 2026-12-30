@@ -21,7 +21,7 @@ import { LAMP_COLORS, LampBar } from './LampBar';
 import { SongPractice } from './SongPractice';
 import { TraitTagList } from './ChartTraits';
 import { storage } from '../platform/storage';
-import { FilePick } from './FilePick';
+import { FolderPick, SongFolderList } from './SongFolderList';
 
 const MAX_ROWS = 300;
 const FOLDER_GROUPS = [...new Set(FOLDERS.map((f) => f.group))];
@@ -247,13 +247,12 @@ export function BmsSelectView({ onPlay, runs, onOpenRun }: BmsSelectViewProps) {
         <span className="panel-sub">選んだ譜面を、そのまま練習できます（音のファイルがあれば、曲とキー音が鳴ります）</span>
       </div>
       <div className="bms-tools">
-        <FilePick
+        <FolderPick
           look="btn-primary"
           label="BMS フォルダを読み込む"
-          folder
           onPick={(files) => {
             const charts = files.filter((f) => isBmsFileName(f.name));
-            if (charts.length > 0) requestLibrary('scan', charts);
+            if (charts.length > 0) void requestLibrary('scan', charts);
             void addBmsFiles(files);
           }}
         />
@@ -271,6 +270,7 @@ export function BmsSelectView({ onPlay, runs, onOpenRun }: BmsSelectViewProps) {
         )}
         {progress && <span className="panel-sub" role="status">{progress}</span>}
       </div>
+      <SongFolderList />
       <BmsTablePanel {...bmsTables} />
       <BmsPlayImport playCount={library?.plays.length ?? 0} />
       <div className="mode-pills" role="group" aria-label="並べる譜面">

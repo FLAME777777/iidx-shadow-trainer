@@ -5,8 +5,8 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 
 use windows::Win32::Devices::HumanInterfaceDevice::{
-    HIDP_BUTTON_CAPS, HIDP_CAPS, HIDP_STATUS_SUCCESS, HIDP_VALUE_CAPS, HidD_GetProductString, HidP_GetButtonCaps, HidP_GetCaps,
-    HidP_GetUsageValue, HidP_GetUsages, HidP_GetValueCaps, HidP_Input, PHIDP_PREPARSED_DATA,
+    HIDP_BUTTON_CAPS, HIDP_CAPS, HIDP_STATUS_SUCCESS, HIDP_VALUE_CAPS, HidD_GetProductString, HidP_GetButtonCaps, HidP_GetCaps, HidP_GetUsageValue,
+    HidP_GetUsages, HidP_GetValueCaps, HidP_Input, PHIDP_PREPARSED_DATA,
 };
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
@@ -17,9 +17,9 @@ use windows::Win32::UI::Input::{
     RIDEV_INPUTSINK, RIDI_DEVICEINFO, RIDI_DEVICENAME, RIDI_PREPARSEDDATA, RIM_TYPEHID, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GIDC_ARRIVAL, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE,
-    MSG, PostThreadMessageW, RI_KEY_BREAK, RI_KEY_E0, RegisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_INPUT, WM_INPUT_DEVICE_CHANGE,
-    WM_QUIT, WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GIDC_ARRIVAL, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE, MSG,
+    PostThreadMessageW, RI_KEY_BREAK, RI_KEY_E0, RegisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_INPUT, WM_INPUT_DEVICE_CHANGE, WM_QUIT,
+    WNDCLASSW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -29,13 +29,31 @@ use crate::clock::now_sec;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     /// 鍵の位置の番号。拡張キーは 0x100 を足す。左右の Shift や Ctrl も区別できる
-    Key { scan: u16, down: bool },
+    Key {
+        scan: u16,
+        down: bool,
+    },
     /// ブラウザの番号と同じく、0 から
-    Button { pad: u32, button: u16, down: bool },
+    Button {
+        pad: u32,
+        button: u16,
+        down: bool,
+    },
     /// 0 が X 軸、1 が Y 軸。-1〜1 の位置
-    Axis { pad: u32, axis: u8, value: f32 },
-    PadOn { pad: u32, name: String, buttons: u16, axes: u8 },
-    PadOff { pad: u32 },
+    Axis {
+        pad: u32,
+        axis: u8,
+        value: f32,
+    },
+    PadOn {
+        pad: u32,
+        name: String,
+        buttons: u16,
+        axes: u8,
+    },
+    PadOff {
+        pad: u32,
+    },
 }
 
 #[derive(Clone, Debug)]

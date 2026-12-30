@@ -4,6 +4,42 @@ export interface SongFile {
   /** 選んだフォルダから見た場所。区切りは / */
   readonly path: string;
   arrayBuffer: () => Promise<ArrayBuffer>;
+  /** 同じ選んだフォルダの中の、ほかの場所にあるファイル。なければ、選んだときに全部渡されている */
+  readonly list?: (folder: string) => Promise<SongFile[]>;
+}
+
+/** Worker へも渡せる、読む前のファイル */
+export type ReadableFile = File | { readonly name: string; readonly url: string };
+export const bytesOf = async (file: ReadableFile): Promise<ArrayBuffer> => {
+  if (!('url' in file)) return file.arrayBuffer();
+  const response = await fetch(file.url);
+  if (!response.ok) throw new Error(`${file.name} を読めませんでした`);
+  return response.arrayBuffer();
+};
+
+export interface SongFolder {
+  id: number;
+  path: string;
+  state: 'reading' | 'ready' | 'missing';
+  charts: number;
+  /** 読めなかった譜面 */
+  broken: number;
+}
+
+/** 覚えておける曲フォルダ。ブラウザにはなく、開くたびに選ぶ */
+export interface SongFolders {
+  list: () => readonly SongFolder[];
+  subscribe: (listener: () => void) => () => void;
+  add: () => Promise<void>;
+  /** 登録だけを外す。記録とファイルは残る */
+  remove: (id: number) => Promise<void>;
+  reload: () => Promise<void>;
+}
+
+let folders: SongFolders | null = null;
+export const songFolders = (): SongFolders | null => folders;
+export function setSongFolders(next: SongFolders | null): void {
+  folders = next;
 }
 
 /** ブラウザで選んだファイルを、置き場所によらない形にする */

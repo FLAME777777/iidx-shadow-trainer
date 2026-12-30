@@ -1,3 +1,5 @@
+import { bytesOf } from '../../platform/files';
+import type { ReadableFile } from '../../platform/files';
 import type { SpeedPoint } from '../chartTraits';
 import { BMS_RADAR_VERSION, analyzeBms } from './bmsRadar';
 import { headerOf, isBmsFileName } from './bmsFile';
@@ -9,7 +11,7 @@ import { loadAnalyses, loadCharts, saveAnalyses, saveCharts, savePlays } from '.
 import type { ChartAnalysis } from './playStore';
 
 /** 譜面フォルダの解析と、プレイ記録の取り込み。時間がかかるので、画面とは別に動かす */
-export type LibraryRequest = { kind: 'scan'; files: File[] } | { kind: 'import'; files: File[] };
+export type LibraryRequest = { kind: 'scan' | 'import'; files: readonly ReadableFile[] };
 export type LibraryMessage =
   | { type: 'progress'; done: number; total: number }
   | { type: 'finished'; message: string; warnings: string[] }
@@ -35,7 +37,7 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function scan(files: readonly File[]): Promise<void> {
+async function scan(files: readonly ReadableFile[]): Promise<void> {
   const targets = files.filter((f) => isBmsFileName(f.name));
   if (targets.length === 0) throw new Error('BMS ファイル（.bms / .bme / .bml）が見つかりませんでした');
   const known = new Set((await loadCharts()).filter((c) => c.sha256).map((c) => c.md5));
@@ -45,7 +47,7 @@ async function scan(files: readonly File[]): Promise<void> {
     const charts: BmsChartInfo[] = [];
     const analyses: ChartAnalysis[] = [];
     for (const file of targets.slice(i, i + BATCH)) {
-      const bytes = new Uint8Array(await file.arrayBuffer());
+      const bytes = new Uint8Array(await bytesOf(file));
       const id = md5(bytes);
       if (known.has(id) && analyzed.has(id)) continue;
       const source = decodeBms(bytes);
@@ -72,11 +74,11 @@ async function scan(files: readonly File[]): Promise<void> {
   });
 }
 
-async function importFiles(files: readonly File[]): Promise<void> {
+async function importFiles(files: readonly ReadableFile[]): Promise<void> {
   const messages: string[] = [];
   const warnings: string[] = [];
   for (const [i, file] of files.entries()) {
-    const result = importPlayFile(file.name, new Uint8Array(await file.arrayBuffer()));
+    const result = importPlayFile(file.name, new Uint8Array(await bytesOf(file)));
     if (result.charts.length > 0) await saveCharts(result.charts);
     const { added } = await savePlays(result.plays);
     const total = result.plays.length > 0 ? `${result.plays.length} 件（新しい記録 ${added} 件）` : `${result.charts.length} 譜面`;

@@ -2,7 +2,7 @@ import { useMemo, useState, useSyncExternalStore } from 'react';
 import { addBmsFiles, bmsSongs } from '../bmsSongs';
 import { HASH_PREFIX } from '../engine/arena/protocol';
 import type { BmsSong } from '../engine/bms/bmsFile';
-import { FilePick } from './FilePick';
+import { FolderPick } from './SongFolderList';
 
 const SHOWN = 50;
 
@@ -21,7 +21,7 @@ export function BmsPicker({ shared, onPick }: { shared: readonly string[]; onPic
     <div>
       <div className="bms-tools">
         <span>BMS から選ぶ</span>
-        <FilePick label="フォルダを読み込む" folder onPick={(files) => void addBmsFiles(files)} />
+        <FolderPick label="フォルダを読み込む" onPick={(files) => void addBmsFiles(files)} />
         {songs.size > 0 && <input type="search" value={query} placeholder="曲名・アーティスト" aria-label="曲名・アーティストで絞り込み" onChange={(e) => setQuery(e.target.value)} />}
         {common.size > 0 && <label className="panel-sub"><input type="checkbox" checked={sharedOnly} onChange={(e) => setSharedOnly(e.target.checked)} /> 全員が持っている譜面だけ</label>}
       </div>

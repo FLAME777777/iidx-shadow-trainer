@@ -9,7 +9,7 @@
 | `database.ts` | 記録・画像・BMS の保存（IndexedDB） | `setDatabaseFactory` |
 | `sound.ts`（ブラウザ用は `webSound.ts`） | 音を読み込み、時刻を決めて鳴らす | `setSoundOutput` |
 | `input.ts` | キーボードとコントローラーの読み取り | `setInput` |
-| `files.ts` | ファイルの保存・読み込み・コピー | まだ1通り |
+| `files.ts` | ファイルの保存・読み込み・コピー、覚えておく曲フォルダ | 曲フォルダだけ `setSongFolders` |
 
 ファイルを選ぶ部品は `src/components/FilePick.tsx` の1つだけ。
 
@@ -28,6 +28,7 @@
 - **鍵盤の二重の届き方** — 同じ打鍵が WebView2 からも届く。再生中は Rust の分だけ、止まっている間は画面の分だけを通す（`keySources.ts`）
 - **叩いた音** — 譜面を開いたときに、レーンごとの音の表を Rust へ渡しておく。叩いた音は画面を通さずに鳴る（`desktop/app/src/key_sounds.rs`）。どの音を選ぶかは画面側と同じ規則で、`desktop/app/tests/same_as_page.json` の記録を両方のテストで突き合わせる
 - **音の出し方** — 既定は共有、選んだときだけ排他。排他を使えない機器では共有に戻し、画面に出す。機器が抜けたら再生を止めて開き直す
+- **曲フォルダ** — 登録は利用者フォルダの `song-folders.json`。起動のたびに一覧を作り、大きさと更新日時が前と違う譜面だけを読む（`songFolders.ts`）。中身は `http://songs.localhost/` から読み、登録したフォルダの外は指せない。リンク（ジャンクション）の先は読まない
 - **リプレイ** — 録画に音を入れるため、WebView2 の音で鳴らす。排他の間は、その間だけ機器を空ける
 
 XInput の機器（Xbox のコントローラーなど）は、ブラウザと PC版でボタンの番号が違うことがある。そのときは割り当て直す。

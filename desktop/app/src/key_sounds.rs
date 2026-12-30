@@ -192,7 +192,11 @@ mod tests {
     fn the_nearest_note_in_the_lane_sounds() {
         let mut plan = Plan::default();
         plan.lanes[1] = vec![(1000.0, 7), (2000.0, 8)];
-        let mut k = KeySounds { plan: Some(plan), clock: Some(PlanClock { zero_sec: 10.0, from_sec: 10.1, speed: 2.0, press_offset_ms: 0.0 }), ..Default::default() };
+        let mut k = KeySounds {
+            plan: Some(plan),
+            clock: Some(PlanClock { zero_sec: 10.0, from_sec: 10.1, speed: 2.0, press_offset_ms: 0.0 }),
+            ..Default::default()
+        };
         let at = |k: &KeySounds, sec| k.sound(1, sec).map(|(_, id, _)| id);
         assert_eq!([at(&k, 10.0), at(&k, 10.2), at(&k, 10.75), at(&k, 10.76), at(&k, 20.0)], [None, Some(7), Some(7), Some(8), Some(8)]);
         assert!(k.sound(2, 11.0).is_none());

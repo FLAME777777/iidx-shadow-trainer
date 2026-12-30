@@ -4,7 +4,7 @@ import { isBmsFileName, readBmsSong } from './engine/bms/bmsFile';
 import type { BmsSong } from './engine/bms/bmsFile';
 import type { BmsSound } from './engine/bms/bmsMixer';
 import { decodeBms, parseBms } from './engine/bms/parseBms';
-import { decodeSounds, folderOf, groupFiles, isSoundName } from './engine/bms/soundFiles';
+import { decodeSounds, folderOf, groupFiles, isSoundName, soundFolders } from './engine/bms/soundFiles';
 import type { ChartSource } from './engine/types';
 import { LiveStore } from './liveStore';
 import type { SoundOutput } from './platform/sound';
@@ -72,7 +72,12 @@ export async function loadBmsSound(md5: string, out: Pick<SoundOutput, 'decode'>
   const song = bmsSongs.get().get(md5);
   if (!song) return null;
   const { sound } = parseBms(decodeBms(new Uint8Array(await song.file.arrayBuffer())));
-  const { buffers, missing } = await decodeSounds(sound, folderOf(song.file.path), soundFiles, out, isCanceled, onProgress);
+  const folder = folderOf(song.file.path);
+  const { list } = song.file;
+  const sounds = list
+    ? new Map(await Promise.all([...soundFolders(sound.files, folder)].map(async (at) => [at, (await list(at)).filter((f) => isSoundName(f.name))] as const)))
+    : soundFiles;
+  const { buffers, missing } = await decodeSounds(sound, folder, sounds, out, isCanceled, onProgress);
   if (buffers.size === 0) return { sound: null, note: '音のファイルが見つからないので、手拍子と皿の音で流れます。' };
   return { sound: { bgm: sound.bgm, keys: sound.keys, buffers }, note: `曲とキー音が鳴ります。${missing > 0 ? `${missing} 個の音は、見つからないか読めないので鳴りません。` : ''}` };
 }

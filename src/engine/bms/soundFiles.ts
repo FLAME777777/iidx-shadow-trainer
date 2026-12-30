@@ -42,6 +42,10 @@ const splitName = (name: string): [string, string] => {
   return [name.slice(0, dot).toLowerCase(), name.slice(dot + 1).toLowerCase()];
 };
 
+/** 譜面が指す音の、置き場所 */
+export const soundFolders = (files: ReadonlyMap<string, string>, folder: string): Set<string> =>
+  new Set([...files.values()].flatMap((name) => locate(folder, name) ?? []).map(folderOf));
+
 /** 音の番号ごとに、候補のファイルを望ましい順に並べる */
 export function findSounds(files: ReadonlyMap<string, string>, folder: string, sounds: ReadonlyMap<string, readonly SongFile[]>): Map<string, SongFile[]> {
   const byFolder = new Map<string, Map<string, SongFile[]>>();

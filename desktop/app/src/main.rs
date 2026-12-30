@@ -2,8 +2,10 @@
 
 mod key_sounds;
 mod pads;
+mod songs;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 
 use key_sounds::{KeySounds, Lanes, Plan, PlanClock, Presses};
@@ -13,6 +15,7 @@ use shadow_core::clock::now_sec;
 use shadow_core::input::{Change, Input, InputEvent, is_in_front};
 use shadow_core::mixer::{Clip, Command, Play};
 use shadow_core::sound::{Mode, Player, Sound, default_device_id};
+use songs::Songs;
 use tauri::ipc::{Channel, InvokeBody, Request};
 use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 
@@ -275,6 +278,11 @@ fn sound_moved(app: State<App>) -> Done<bool> {
     Ok(slot.as_ref().is_some_and(|s| default_device_id().is_some_and(|id| id != s.opened.device_id)))
 }
 
+/// 記録などの置き場所。自動の検証では、本物と混ざらない場所に替える
+fn data_folder(app: &tauri::App) -> tauri::Result<PathBuf> {
+    std::env::var_os("SHADOW_TRAINER_DATA").map_or_else(|| app.path().app_data_dir(), |v| Ok(v.into()))
+}
+
 fn main() {
     let live = Arc::new(RwLock::new(Live::default()));
     let pads = Arc::new(Mutex::new(Pads::default()));
@@ -282,13 +290,37 @@ fn main() {
     tauri::Builder::default()
         .manage(app)
         .setup(move |app| {
+            app.manage(Songs::open(&data_folder(app)?));
             // 窓の部品もキーボードの Raw Input を登録する。1つのアプリに登録先は1つだけで、後から登録したほうが残る
             app.manage(Input::start(handler(live, pads))?);
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("desktop.html".into())).title("Shadow Trainer").inner_size(1280.0, 720.0).build()?;
+            let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("desktop.html".into())).title("Shadow Trainer").inner_size(1280.0, 720.0);
+            if std::env::var_os("SHADOW_TRAINER_ASIDE").is_some() {
+                // 自動の検証が、PC を使っている人の邪魔をしないように、画面の外で開く
+                window = window.focused(false).skip_taskbar(true).position(-20_000.0, 0.0);
+            }
+            window.build()?;
             Ok(())
         })
+        .register_asynchronous_uri_scheme_protocol("songs", |context, request, responder| {
+            let app = context.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || responder.respond(app.state::<Songs>().serve(request.uri().path())));
+        })
         .invoke_handler(tauri::generate_handler![
-            sound_open, sound_close, sound_load, sound_send, sound_moved, key_lanes, key_plan, key_clock, listen, clock
+            sound_open,
+            sound_close,
+            sound_load,
+            sound_send,
+            sound_moved,
+            key_lanes,
+            key_plan,
+            key_clock,
+            listen,
+            clock,
+            songs::song_folders,
+            songs::song_folder_pick,
+            songs::song_folder_forget,
+            songs::song_scan,
+            songs::song_names
         ])
         .run(tauri::generate_context!())
         .expect("窓を開けませんでした");
