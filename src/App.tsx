@@ -23,6 +23,9 @@ import { beatToTimeMs, computeActualDensityStats, generateChart } from './engine
 import type { PlacementProcessor } from './engine/generator';
 import { ArenaStandings } from './components/ArenaStandings';
 import { useArena } from './useArena';
+import { input } from './platform/input';
+import { onClosing } from './platform/closing';
+import { soundDevice } from './platform/sound';
 import { FrameLog } from './engine/frameLog';
 import { HoldMenu } from './engine/holdMenu';
 import { loadKeyboard, saveKeyboard } from './engine/keyboard';
@@ -57,6 +60,7 @@ import type {
 import { RANDOM_PLACEMENTS } from './components/settings/choices';
 import type { ControlTab } from './components/settings/choices';
 import { JudgePanel } from './components/settings/JudgePanel';
+import { LanePanel } from './components/settings/LanePanel';
 import { NoteLookPanel } from './components/settings/NoteLookPanel';
 import { SpeedPanel } from './components/settings/SpeedPanel';
 import { BalancePanel } from './components/settings/BalancePanel';
@@ -65,6 +69,7 @@ import { GuidePanel } from './components/settings/GuidePanel';
 import { SyncPanel } from './components/settings/SyncPanel';
 import { SharePanel } from './components/settings/SharePanel';
 import { GeneratorPanel } from './components/settings/GeneratorPanel';
+import { GaugeBox } from './components/play/GaugeBox';
 import { PlayHud } from './components/play/PlayHud';
 import { MeasurePanel } from './components/play/MeasurePanel';
 import { TheaterStrip } from './components/play/TheaterStrip';
@@ -199,7 +204,9 @@ export default function App() {
 
   const { judgeSkins, suddenMediaRef, liftMediaRef, judgeSkinsRef, suddenMedia, liftMedia, mediaError, handleUploadCoverMedia, handleClearCoverMedia, handleUploadJudgeSkin, handleClearJudgeSkin, customKeyFileName, handleImportAudio, handleDeleteCustomAudio, customScratchFileName, audioError } = useSkins({ audioRef, setSettings });
 
-  const { isResizing, fit, laneWidth, handleResizeStart } = useLaneResize({ settings, setSettings });
+  const { isResizing, fit, handleResizeStart, resetLane } = useLaneResize({ settings, setSettings, locked: isPlaying });
+  /** 1P は左から、2P は右から測る */
+  const [laneSide, freeSide] = settings.side === '2P' ? ['right', 'left'] : ['left', 'right'];
   useWarmUp({ settings, settingsRef, judgeSkins, audioRef });
 
   const bmsSoundStatus = useLiveStore(() => '');
@@ -229,6 +236,16 @@ export default function App() {
   const [keyboardMapping, setKeyboardMapping] = useState(loadKeyboard);
   const keyboardMappingRef = useRef(keyboardMapping);
   keyboardMappingRef.current = keyboardMapping;
+  useEffect(() => {
+    const { keys, scratch } = keyboardMapping.sides[settings.side];
+    const resting = connectedGamepad !== null && !keyboardMapping.always;
+    input.setLanes({
+      codes: resting ? [] : [...keys.map((code, i) => [code, i + 1] as const), ...scratch.map((code) => [code, 0] as const)],
+      buttons: mapping.keys.map((button, i) => [button, i + 1] as const).filter(([button]) => button >= 0),
+      axis: mapping.scratchAxis >= 0 ? mapping.scratchAxis : null,
+      muteButtons: [mapping.e1, mapping.e2, mapping.e4].filter((button) => button >= 0),
+    });
+  }, [keyboardMapping, settings.side, connectedGamepad, mapping]);
   const updateKeyboard = useCallback((next: KeyboardMapping) => {
     setKeyboardMapping(next);
     saveKeyboard(next);
@@ -328,7 +345,7 @@ export default function App() {
     }
   };
 
-  const { giveBackSetup, borrowSetup } = useOwnSetup({ settings, genConfig, bmsChart, targetTags, selectedPresetId, setSettings, setGenConfig, setBmsChart, setTargetTags, setSelectedPresetId, setAttempt });
+  const { giveBackSetup, borrowSetup } = useOwnSetup({ isPlaying, playedGreenRef, settings, genConfig, bmsChart, targetTags, selectedPresetId, setSettings, setGenConfig, setBmsChart, setTargetTags, setSelectedPresetId, setAttempt });
 
   const retireMatch = () => {
     if (!matchRef.current) return;
@@ -483,7 +500,11 @@ export default function App() {
   const actionsRef = useRef(actions);
   actionsRef.current = actions;
 
-  const pad: PadContext = { viewRef, overlayRef, showCalibrationModalRef, showControllerModalRef, settingsRef, actionsRef, menu, session, toJudgeMs, getAudibleChartMs, calibrationTapRef, menuRef, controlSectionRef, setConnectedGamepad };
+  useEffect(() => onClosing(() => actionsRef.current.pausePlayback()), []);
+  // 音の出力先が変わるときは、時計が途切れる
+  useEffect(() => soundDevice()?.onInterrupt(() => actionsRef.current.pausePlayback()), []);
+
+  const pad: PadContext = { viewRef, overlayRef, showCalibrationModalRef, showControllerModalRef, settingsRef, actionsRef, menu, session, toJudgeMs, getAudibleChartMs, calibrationTapRef, menuRef, controlSectionRef, setConnectedGamepad, matchRef };
   usePlayLoop({ pad, audioRef, controllerRef, frameMonitorRef, clockMapRef, diagnosticsStore, canvasRef, chartRef, loopRangeRef, liveRateRef, frameLog, setLiveJudge, setIsPlaying, startPauseRef, pendingChangesRef, bmsSoundPendingRef, liveHiSpeedRef, suddenMediaRef, liftMediaRef, judgeSkinsRef, liveBpmRef, playedGreenRef, processorRef, setInfiniteTick, lastStepUpBlockRef, setLiveRate, setCurrentMeasure, setLiveBpm, setLiveGreen });
 
   usePlayKeys({ audioRef, controllerRef, showCalibrationModalRef, showControllerModalRef, overlayRef, actionsRef, viewRef, session, toJudgeMs, getAudibleChartMs, settingsRef, matchRef, frameLog, titleRef, setMatchNotice, keyboardMappingRef, menu, setSettings });
@@ -655,7 +676,12 @@ export default function App() {
     </Live>
   );
   return (
-    <div className={`app-shell ${isResizing ? 'resizing' : ''}`}>
+    <div
+      className={`app-shell ${isResizing ? 'resizing' : ''} ${view === 'play' ? `playing ${fit.tall ? 'tall' : ''} ${fit.show.info ? '' : 'narrow'} ${fit.show.graph || fit.tall ? '' : 'short'} ${settings.side === '2P' ? 'side-2p' : ''}` : ''}`}
+      style={view === 'play' ? (fit.tall
+        ? { paddingTop: fit.canvas.top + fit.canvas.height }
+        : { [`padding-${laneSide}`]: fit.canvas.left + fit.canvas.width, [`padding-${freeSide}`]: fit.side }) : undefined}
+    >
       <header className="topbar">
         <div className="topbar-title">
           {view === 'play' && (
@@ -663,13 +689,13 @@ export default function App() {
               ← ホーム
             </button>
           )}
-          <span>{APP_NAME}</span>
+          <span>{view === 'play' && fit.tall ? (chart.source?.title ?? currentLevelMeta.shortLabel) : APP_NAME}</span>
         </div>
         <div className="topbar-actions">
           {view === 'play' ? (
             <>
               <button
-                className="btn"
+                className="btn extra"
                 onClick={() => handleLeaveToHome('analytics')}
               >
                 系統別分析
@@ -678,21 +704,21 @@ export default function App() {
                 設定 (E1 / Tab)
               </button>
               <button
-                className={`btn ${isTheaterActive ? 'btn-primary' : ''}`}
+                className={`btn extra ${isTheaterActive ? 'btn-primary' : ''}`}
                 onClick={() => setSettings((s) => ({ ...s, theaterMode: !s.theaterMode }))}
               >
                 {isTheaterActive ? '集中モード解除' : '集中モード'}
               </button>
               <button
-                className="btn"
+                className="btn extra"
                 onClick={switchSide}
               >
                 サイド: {settings.side}
               </button>
-              <button className="btn" onClick={handleOpenCalibration}>
+              <button className="btn extra" onClick={handleOpenCalibration}>
                 オフセット校正
               </button>
-              <button className="btn" onClick={() => setShowControllerModal(true)}>
+              <button className="btn extra" onClick={() => setShowControllerModal(true)}>
                 フェニワン設定
               </button>
               {settings.judgeEnabled && (
@@ -764,8 +790,9 @@ export default function App() {
           }`}
         >
           <ArenaStandings arena={arena} notice={matchNotice} onRetire={pausePlayback} onReturn={() => handleLeaveToHome('arena')} />
-          <section className="play-section" style={{ [settings.side === '2P' ? 'paddingRight' : 'paddingLeft']: fit.edge }}>
+          <section className="play-section">
             <PlayHud
+              show={fit.show}
               bpmStore={bpmStore}
               liveRate={liveRate}
               settings={settings}
@@ -785,22 +812,31 @@ export default function App() {
               loopEndMeasure={loopEndMeasure}
             />
 
-            <div className="canvas-frame" style={{ width: laneWidth }}>
+            <div className="canvas-frame" style={{ [laneSide]: fit.canvas.left, top: fit.canvas.top, width: fit.canvas.width, height: fit.canvas.height }}>
               <canvas ref={canvasRef} className="playfield-canvas" />
               {(isGenerating || isPreparing) && (
                 <div className="chart-busy" role="status">{isGenerating ? '譜面を生成中…' : '準備中…'}</div>
               )}
             </div>
-            {settings.judgeEnabled && settings.scoreGraphEnabled && !chart.config.infinite && (
+            {settings.judgeEnabled && !fit.tall && (
+              <div className="gauge-below" style={{ [laneSide]: fit.canvas.left + fit.canvas.width * fit.lane.outer, top: fit.canvas.height, width: fit.canvas.width * (1 - fit.lane.outer - fit.lane.inner) }}>
+                <GaugeBox judgeStore={judgeStore} gaugeType={settings.gaugeType} />
+              </div>
+            )}
+            {settings.judgeEnabled && fit.tall && <div className="hud-box gauge-tall"><GaugeBox judgeStore={judgeStore} gaugeType={settings.gaugeType} /></div>}
+            {settings.judgeEnabled && settings.scoreGraphEnabled && fit.show.graph && !chart.config.infinite && (
               <ScorePace store={judgeStore} best={bestRun} target={settings.scoreTarget} nowMs={() => audioRef.current?.getCurrentTimeMs() ?? 0} />
             )}
 
-            <div
-              className={`resize-handle ${isResizing ? 'active' : ''}`}
-              title="左右にドラッグしてレーン幅を調整（ダブルクリックで、画面に合わせた幅に戻す）"
-              onPointerDown={handleResizeStart}
-              onDoubleClick={() => setSettings((s) => ({ ...s, laneAuto: true }))}
-            />
+            {!fit.tall && !isPlaying && (
+              <div
+                className={`resize-handle ${isResizing ? 'active' : ''}`}
+                style={{ [laneSide]: fit.canvas.left + fit.canvas.width - 5 }}
+                title="左右にドラッグしてレーンの幅を調整（ダブルクリックで、本家の幅に戻す）"
+                onPointerDown={handleResizeStart}
+                onDoubleClick={resetLane}
+              />
+            )}
           </section>
 
           {/* 右パネルと同じ場所に出す。レーンの上に挿入するとレーンが動いてしまう */}
@@ -818,8 +854,8 @@ export default function App() {
               measureStore={measureStore}
             />
           )}
-          {settings.bestLaneEnabled && startAt === null && <BestLane record={bestOfSong} settings={settings} nowMs={() => audioRef.current?.getCurrentTimeMs() ?? 0} />}
-          <OpponentLane arena={arena} settings={settings} nowMs={() => audioRef.current?.getCurrentTimeMs() ?? 0} />
+          {settings.bestLaneEnabled && !fit.tall && startAt === null && <BestLane record={bestOfSong} settings={settings} nowMs={() => audioRef.current?.getCurrentTimeMs() ?? 0} />}
+          {!fit.tall && <OpponentLane arena={arena} settings={settings} nowMs={() => audioRef.current?.getCurrentTimeMs() ?? 0} />}
           <section className="control-section" ref={controlSectionRef}>
             <MeasurePanel
               actualDensity={actualDensity}
@@ -921,6 +957,8 @@ export default function App() {
                   continuousStore={continuousStore}
                   setContinuousPlaySec={setContinuousPlaySec}
                 />
+
+                <LanePanel settings={settings} setSettings={setSettings} locked={isPlaying} />
 
                 <NoteLookPanel
                   settings={settings}

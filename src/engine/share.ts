@@ -3,6 +3,7 @@ import { isJudgeTiming } from './judge';
 import { ACCEPTED_SHARE_PREFIXES, SHARE_PREFIX, storageKey } from './identity';
 import { sanitizeArrange } from './arrange';
 import { normalizeKeyLanes } from './keyLanes';
+import { LANE_PCT, clampLanePct, migrateLane } from './lanePresets';
 import {
   DENSITY_RANGE,
   GENERATOR_VERSION,
@@ -31,6 +32,8 @@ import type {
   JackMode,
   JudgeStyle,
   KeySoundPreset,
+  LaneBase,
+  LanePreset,
   MixableMode,
   NoteColors,
   PlacementOption,
@@ -112,16 +115,24 @@ export const COLOR_PALETTES: Record<Exclude<ColorPalettePreset, 'custom'>, NoteC
   },
 };
 
+const VALID_LANE_BASES: LaneBase[] = ['ac', 'beatoraja', 'lr2'];
+const VALID_LANE_PRESETS: LanePreset[] = [...VALID_LANE_BASES, 'custom'];
+/** 高さから決まる 16:9 の画面の幅。前の版の px の幅を割合に直すのに使う */
+const screenWidth16x9 = (): number => ((typeof window === 'undefined' ? 0 : window.innerHeight) * 16) / 9 || 1920;
+/** 既定を 0 にする前の LIFT。前の版の設定に値がなければ、これを使う */
+const OLD_LIFT = 100;
+
 export const DEFAULT_PLAY_SETTINGS: PlaySettings = {
   side: '1P',
-  laneWidth: 360,
-  laneAuto: true,
+  lanePreset: 'ac',
+  laneBase: 'ac',
+  laneWidthPct: 22.55,
   keyBeamLength: 25,
   startDelaySec: 1.5,
   greenNumber: 280,
   suddenPlus: 250,
   suddenEnabled: true,
-  lift: 100,
+  lift: 0,
   fhs: true,
   hsStep: 0.5,
   placement: 'regular',
@@ -495,16 +506,23 @@ export function loadPlaySettings(): PlaySettings {
       ? (obj.placement as PlacementOption)
       : d.placement;
 
+    const lane = obj.lanePreset === undefined
+      ? migrateLane(obj as { laneAuto?: unknown; laneWidth?: unknown }, screenWidth16x9())
+      : {
+          lanePreset: VALID_LANE_PRESETS.includes(obj.lanePreset as LanePreset) ? (obj.lanePreset as LanePreset) : d.lanePreset,
+          laneBase: VALID_LANE_BASES.includes(obj.laneBase as LaneBase) ? (obj.laneBase as LaneBase) : d.laneBase,
+          laneWidthPct: clampLanePct(clampNum(obj.laneWidthPct, LANE_PCT.min, LANE_PCT.max, d.laneWidthPct)),
+        };
+
     return {
       side: obj.side === '2P' ? '2P' : '1P',
-      laneWidth: Math.round(clampNum(obj.laneWidth, 220, 720, d.laneWidth)),
-      laneAuto: obj.laneAuto !== false,
+      ...lane,
       keyBeamLength: Math.round(clampNum(obj.keyBeamLength, 0, 100, d.keyBeamLength)),
       startDelaySec: Number(clampNum(obj.startDelaySec, 0, 4, d.startDelaySec).toFixed(1)),
       greenNumber: Math.round(clampNum(obj.greenNumber, GREEN_MIN, GREEN_MAX, d.greenNumber)),
       suddenPlus: Math.round(clampNum(obj.suddenPlus, 0, 850, d.suddenPlus)),
       suddenEnabled: obj.suddenEnabled === undefined ? d.suddenEnabled : Boolean(obj.suddenEnabled),
-      lift: Math.round(clampNum(obj.lift, 0, 500, d.lift)),
+      lift: Math.round(clampNum(obj.lift, 0, 500, obj.lanePreset === undefined ? OLD_LIFT : d.lift)),
       fhs: obj.fhs === undefined ? d.fhs : Boolean(obj.fhs),
       hsStep: obj.hsStep === 0.25 ? 0.25 : 0.5,
       placement,

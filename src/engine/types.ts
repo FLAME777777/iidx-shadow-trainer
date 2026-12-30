@@ -352,11 +352,16 @@ export interface ChartData {
 /** スコアグラフの目標 */
 export type ScoreTarget = 'AAA' | 'AA' | 'A';
 
+export type LaneBase = 'ac' | 'beatoraja' | 'lr2';
+export type LanePreset = LaneBase | 'custom';
+
 export interface PlaySettings {
   side: PlaySide;
-  laneWidth: number;
-  /** レーンの幅を、画面の大きさから決める。幅をドラッグで変えると切れる */
-  laneAuto: boolean;
+  lanePreset: LanePreset;
+  /** 自分で調整するときの、幅のほか（位置・高さ・鍵の比）の元 */
+  laneBase: LaneBase;
+  /** 自分で調整するときの幅。16:9 の画面の幅に対する % */
+  laneWidthPct: number;
   keyBeamLength: number;
   startDelaySec: number;
   greenNumber: number;

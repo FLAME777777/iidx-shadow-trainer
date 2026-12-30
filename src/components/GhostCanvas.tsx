@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { JudgeEngine } from '../engine/judge';
 import { computeEffectiveWhite, renderPlayfield, startHiSpeed } from '../engine/renderer';
 import type { ChartData, PlaySettings } from '../engine/types';
+import { currentFit } from '../frameFit';
 
 /** 自分のレーンの描画を妨げないよう、横のレーンは2コマに1回だけ描く */
 const FRAME_SKIP = 2;
@@ -58,7 +59,7 @@ export function GhostCanvas({ chart, createPlayer, settings, nowMs }: GhostCanva
       // 見やすさは自分の設定のまま。演出は、自分のレーンの邪魔にならないように切る
       const view: PlaySettings = { ...live.current.settings, bombLevel: 'off', fullComboEffect: false, showEarlyLateMs: false };
       const hs = startHiSpeed(chart, 1, view.greenNumber, computeEffectiveWhite(view));
-      renderPlayfield(ctx, box.width, box.height, chart, view, hs, Math.max(0, ms), 1, 0, player.activeLanes, null, null, player.judge.getSnapshot(), null, now, null);
+      renderPlayfield(ctx, box.width, box.height, chart, view, hs, Math.max(0, ms), 1, 0, player.activeLanes, null, null, player.judge.getSnapshot(), null, now, null, currentFit(view).lane);
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);

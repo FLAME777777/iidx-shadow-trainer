@@ -26,7 +26,7 @@
 - ライバルとの比較と、打鍵から採点し直して確かめる挑戦状（`docs/versus.md`）
 - 同じ譜面を同じ時刻に始めるアリーナ（`docs/arena.md`）。これだけは中継サーバーが要る
 - 課題曲とルールを決めて開くカジュアル大会（`docs/tournament.md`）。ファイルを渡し合う
-- PC版は試作の段階（`desktop/`、`docs/desktop-latency.md`）
+- PC版（Windows 10・11）は開発中。`npm run build:installer` でインストーラーを作れる（`docs/platform.md`）
 
 ## 開発・テストコマンド
 ```powershell

@@ -7,7 +7,7 @@ import type { ChartSource, PlaySettings } from './engine/types';
 import type { LiveStore } from './liveStore';
 
 /** 最後に読んだ1譜面分。リプレイを開いたときに、読み直さずに済む */
-let last: { md5: string; sound: BmsSound | null; note: string } | null = null;
+let last: { bank: object; md5: string; sound: BmsSound | null; note: string } | null = null;
 
 /** 音を読む譜面。合成した練習譜面には、もとの曲の音が合わない */
 export const soundOf = (source: ChartSource | undefined): string | undefined => (source?.practiceOf ? undefined : source?.md5);
@@ -20,10 +20,10 @@ export function useBmsSound(
   status: LiveStore<string>,
   pending?: RefObject<boolean>
 ): void {
-  const { bmsSoundEnabled: enabled, bmsKeyMode: keyMode, bmsBgmVolume: bgmVolume, bmsKeyVolume: keyVolume } = settings;
+  const { bmsSoundEnabled: enabled, bmsKeyMode: keyMode, bmsBgmVolume: bgmVolume, bmsKeyVolume: keyVolume, judgeOffsetMs: pressOffsetMs } = settings;
   useEffect(() => {
-    engineRef.current?.setBmsOptions({ keyMode, bgmVolume, keyVolume });
-  }, [engineRef, keyMode, bgmVolume, keyVolume]);
+    engineRef.current?.setBmsOptions({ keyMode, bgmVolume, keyVolume, pressOffsetMs });
+  }, [engineRef, keyMode, bgmVolume, keyVolume, pressOffsetMs]);
 
   useEffect(() => {
     const engine = engineRef.current;
@@ -36,16 +36,17 @@ export function useBmsSound(
       status.set(loaded.note);
       engine.setBmsSound(loaded.sound);
     };
-    if (last?.md5 === md5 && last.sound) done(last);
+    const out = engine.ensureOutput();
+    if (last?.md5 === md5 && last.bank === out.bank && last.sound) done(last);
     else {
       last = null;
       if (pending) pending.current = true;
       status.set('音を読み込み中…');
-      loadBmsSound(md5, engine.ensureOutput(), () => canceled, (text) => !canceled && status.set(text))
+      loadBmsSound(md5, out, () => canceled, (text) => !canceled && status.set(text))
         .catch(() => null)
         .then((loaded) => {
           if (canceled) return;
-          if (loaded) last = { md5, ...loaded };
+          if (loaded) last = { bank: out.bank, md5, ...loaded };
           done(loaded ?? { sound: null, note: '音を読めなかったので、手拍子と皿の音で流れます。' });
           if (pending) pending.current = false;
         });

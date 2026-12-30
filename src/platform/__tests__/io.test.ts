@@ -37,6 +37,10 @@ describe('打鍵の入口', () => {
   it('差し替えた入口の、コントローラーとキーを使う', () => {
     let press: ((e: KeyPress) => void) | undefined;
     setInput({
+      exact: true,
+      eachChange: () => {},
+      setPlaying: () => {},
+      setLanes: () => {},
       pads: () => [{ id: 'PC版のコントローラー', axes: [0], buttons: [{ pressed: true }], timestamp: 5 }],
       listenKeys: ({ down }) => {
         press = down;
@@ -63,6 +67,7 @@ describe('音の出口', () => {
   it('差し替えた出口で、作った音も BMS の音も鳴る', async () => {
     const played: string[] = [];
     const out = {
+      bank: {},
       clock: { currentTime: 0 },
       sampleRate: 1000,
       closed: false,

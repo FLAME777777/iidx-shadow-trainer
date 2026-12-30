@@ -10,7 +10,7 @@ import { sanitizeGeneratorConfig } from './share';
 import type { ChartSource } from './types';
 
 // 書き出し形式は JSON Lines（1行目が見出し、以降は1プレイ1行）。件数が増えても1行ずつ処理できる。
-const FORMAT = `${STORAGE_NAMESPACE}/runs`;
+export const RUNS_FORMAT = `${STORAGE_NAMESPACE}/runs`;
 
 /** 記録として受け付ける譜面時刻の上限（24時間）。異常な値で再生処理が終わらなくなるのを防ぐ。 */
 const MAX_CHART_MS = 24 * 60 * 60 * 1000;
@@ -124,10 +124,9 @@ export function parseBundle(raw: unknown): RunBundle {
   return bundle;
 }
 
-export async function exportRuns(): Promise<Blob> {
-  const parts: string[] = [
-    `${JSON.stringify({ format: FORMAT, version: RUN_SCHEMA_VERSION, exportedAt: new Date().toISOString() })}\n`,
-  ];
+/** 1プレイ1行。前の版では、この前に RUNS_FORMAT の見出しだけを付けて書き出していた */
+export async function exportRunLines(): Promise<string[]> {
+  const parts: string[] = [];
   for (const run of await loadRuns()) {
     if (run.kind === 'legacy') {
       parts.push(`${JSON.stringify({ type: 'legacy', entry: run.entry })}\n`);
@@ -136,7 +135,7 @@ export async function exportRuns(): Promise<Blob> {
     const bundle = await loadRunBundle(run);
     if (bundle) parts.push(`${serializeBundle(bundle)}\n`);
   }
-  return new Blob(parts, { type: 'application/x-ndjson' });
+  return parts;
 }
 
 export interface ImportReport {
@@ -146,17 +145,7 @@ export interface ImportReport {
 }
 
 /** 既にある記録は上書きしない。読めない行は飛ばして件数だけ返す。 */
-export async function importRuns(text: string): Promise<ImportReport> {
-  const [head, ...lines] = text.split('\n').filter((l) => l.trim() !== '');
-  let header: unknown = null;
-  try {
-    header = JSON.parse(head ?? '');
-  } catch {
-    // 下で形式エラーにする
-  }
-  if (!isObject(header) || header.format !== FORMAT) {
-    throw new Error('プレイ記録のバックアップファイルではありません。');
-  }
+export async function importRunLines(lines: readonly string[]): Promise<ImportReport> {
   const known = new Set((await loadRuns()).map((r) => r.id));
   const report: ImportReport = { added: 0, skipped: 0, rejected: 0 };
   for (const line of lines) {

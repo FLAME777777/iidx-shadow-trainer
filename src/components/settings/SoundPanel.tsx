@@ -3,6 +3,7 @@ import type { HandclapEngine } from '../../engine/audio';
 import type { KeySoundPreset, PlaySettings, ScratchSoundPreset } from '../../engine/types';
 import { BmsSoundSettings } from '../BmsSoundSettings';
 import { FilePick } from '../FilePick';
+import { SoundDevicePicker } from '../SoundDevicePicker';
 import { InlineNumberInput } from '../InlineNumberInput';
 
 interface SoundPanelProps {
@@ -30,8 +31,9 @@ export function SoundPanel({
   return (
     <div className="panel">
       <div className="panel-header">
-        <h2 className="panel-title">サウンド設定（カスタム音源はブラウザへ永続保存）</h2>
+        <h2 className="panel-title">サウンド設定（カスタム音源は保存される）</h2>
       </div>
+      <SoundDevicePicker />
       <div className="sound-row">
         <label className="toggle-chip">
           <input

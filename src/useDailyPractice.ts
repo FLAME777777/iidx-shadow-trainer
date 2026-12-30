@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { storageKey } from './engine/identity';
 import { useLiveStore } from './liveStore';
 import type { LiveStore } from './liveStore';
+import { onClosing } from './platform/closing';
 import { storage } from './platform/storage';
 
 /** 今日の練習時間（秒）と打鍵の数 */
@@ -68,7 +69,9 @@ export function useDailyPractice(): LiveStore<DailyPractice> {
       timer ??= window.setTimeout(save, 1000);
     });
     window.addEventListener('pagehide', flush);
+    const forget = onClosing(flush);
     return () => {
+      forget();
       unsubscribe();
       window.removeEventListener('pagehide', flush);
       flush();

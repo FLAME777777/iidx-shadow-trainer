@@ -1,122 +1,126 @@
 #![windows_subsystem = "windows"]
 
+mod key_sounds;
+mod pads;
+mod settings;
+mod songs;
+mod window;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 
+use key_sounds::{KeySounds, Lanes, Plan, PlanClock, Presses};
+use pads::Pads;
 use serde::{Deserialize, Serialize};
+use settings::Settings;
 use shadow_core::clock::now_sec;
-use shadow_core::input::{Control, Input, InputEvent, is_in_front};
-use shadow_core::mixer::Command;
-use shadow_core::sound::{Mode, Player, Sound};
+use shadow_core::input::{Change, Input, InputEvent, is_in_front};
+use shadow_core::mixer::{Clip, Command, Play};
+use shadow_core::single::claim;
+use shadow_core::sound::{Mode, Player, Sound, default_device_id};
+use songs::Songs;
 use tauri::ipc::{Channel, InvokeBody, Request};
-use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use window::Keeper;
 
-/// どの入力が、どのレーンか。皿は両方向とも 0
-#[derive(Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Mapping {
-    /// 仮想キー番号とレーン
-    keys: Vec<(u16, u8)>,
-    /// ボタン番号とレーン
-    buttons: Vec<(u16, u8)>,
-    axis: Option<u8>,
-}
-
+/// 画面へ送る知らせ
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 enum Message {
-    Lane {
-        lane: u8,
+    Key {
+        scan: u16,
         down: bool,
         at_sec: f64,
     },
-    /// レーンに使っていない入力も、割り当ての確認に使えるように送る
-    Other {
-        name: String,
+    Button {
+        button: u16,
         down: bool,
         at_sec: f64,
     },
+    Axis {
+        axis: u8,
+        value: f32,
+        at_sec: f64,
+    },
+    /// 使うコントローラーが変わった。名前がなければ、つながっていない
+    Pad {
+        name: Option<String>,
+        buttons: u16,
+        axes: u8,
+        at_sec: f64,
+    },
+    /// 窓を閉じようとしている
+    Closing,
 }
 
 #[derive(Default)]
 struct Live {
-    mapping: Mapping,
+    keys: KeySounds,
     player: Option<Player>,
-    /// レーンごとに、今叩いたら鳴る音
-    sounds: [Option<(usize, f32)>; 8],
     channel: Option<Channel<Message>>,
 }
 
 struct App {
     live: Arc<RwLock<Live>>,
+    pads: Arc<Mutex<Pads>>,
     sound: Mutex<Option<Sound>>,
+    /// 機器を開き直したときに、入れ直す
+    clips: Mutex<HashMap<usize, Clip>>,
+    /// 音を混ぜるスレッドの中で片付けが走らないよう、少しの間だけ持っておく
+    retired: Mutex<Vec<(f64, Clip)>>,
 }
 
-/// 皿を、向きが変わったら押し直しとして扱う
-#[derive(Default)]
-struct Scratch {
-    last: Option<f32>,
-    direction: i8,
-    moved_sec: f64,
+const RETIRE_SEC: f64 = 2.0;
+
+type Done<T = ()> = Result<T, String>;
+fn text(e: impl ToString) -> String {
+    e.to_string()
 }
 
-/// これより小さい動きは、揺れとみなす
-const AXIS_NOISE: f32 = 0.004;
-/// これだけ動かなければ、離したとみなす
-const SCRATCH_REST_SEC: f64 = 0.1;
-
-impl Scratch {
-    fn turn(&mut self, value: f32, at_sec: f64) -> bool {
-        let Some(last) = self.last else {
-            self.last = Some(value);
-            return false;
-        };
-        let mut delta = value - last;
-        // 端から端へ回り込む
-        if delta.abs() > 1.0 {
-            delta -= 2.0 * delta.signum();
-        }
-        if delta.abs() < AXIS_NOISE {
-            return false;
-        }
-        self.last = Some(value);
-        let direction = delta.signum() as i8;
-        let pressed = direction != self.direction || at_sec - self.moved_sec > SCRATCH_REST_SEC;
-        (self.direction, self.moved_sec) = (direction, at_sec);
-        pressed
-    }
+fn pad_message(pads: &Pads, at_sec: f64) -> Message {
+    let pad = pads.current();
+    Message::Pad { name: pad.map(|p| p.name.clone()), buttons: pad.map_or(0, |p| p.buttons), axes: pad.map_or(0, |p| p.axes), at_sec }
 }
 
-fn handler(live: Arc<RwLock<Live>>) -> impl FnMut(InputEvent) + Send + 'static {
-    let mut scratch = Scratch::default();
-    move |event| {
-        let Ok(live) = live.read() else { return };
-        // 離したことは、窓が裏に回った後でも伝える
-        if event.down && !is_in_front() {
+fn handler(live: Arc<RwLock<Live>>, pads: Arc<Mutex<Pads>>) -> impl FnMut(InputEvent) + Send + 'static {
+    let mut presses = Presses::default();
+    move |InputEvent { change, at_sec }| {
+        let (Ok(live), Ok(mut pads)) = (live.read(), pads.lock()) else { return };
+        // 離したことと抜き差しは、窓が裏に回った後でも伝える
+        let starts = matches!(change, Change::Key { down: true, .. } | Change::Button { down: true, .. } | Change::Axis { .. });
+        if starts && !is_in_front() {
             return;
         }
-        let find = |table: &[(u16, u8)], n: u16| table.iter().find(|(k, _)| *k == n).map(|(_, lane)| *lane);
-        let lane = match event.control {
-            Control::Key(vk) => find(&live.mapping.keys, vk),
-            Control::Button(b) => find(&live.mapping.buttons, b),
-            Control::Axis(axis, value) => {
-                if live.mapping.axis != Some(axis) || !scratch.turn(value, event.at_sec) {
-                    return;
-                }
-                Some(0)
+        let send = |message| {
+            if let Some(channel) = &live.channel {
+                let _ = channel.send(message);
             }
         };
-        // 音を先に。画面へ伝えるのは後でよい
-        if event.down
-            && let Some(lane) = lane
-            && let (Some(player), Some(Some((id, gain)))) = (&live.player, live.sounds.get(lane as usize))
-        {
-            player.press(*id, *gain, event.at_sec);
+        if pads.note(&change) {
+            presses = Presses::default();
+            // 残った機器に替わる前に、抜けたことを伝える。再生は、そこで止まる
+            if matches!(change, Change::PadOff { .. }) && pads.current().is_some() {
+                send(Message::Pad { name: None, buttons: 0, axes: 0, at_sec });
+            }
+            send(pad_message(&pads, at_sec));
         }
-        if let Some(channel) = &live.channel {
-            let _ = channel.send(match lane {
-                Some(lane) => Message::Lane { lane, down: event.down, at_sec: event.at_sec },
-                None => Message::Other { name: format!("{:?}", event.control), down: event.down, at_sec: event.at_sec },
-            });
+        if !pads.uses(&change) {
+            return;
+        }
+        // 音を先に。画面へ伝えるのは後でよい
+        if let Some(lane) = presses.press(&live.keys.lanes, &change, at_sec)
+            && let Some(player) = &live.player
+            && let Some((plan, clip, speed)) = player.heard_at(at_sec).and_then(|heard| live.keys.sound(lane, heard))
+        {
+            player.press(clip, plan.bus, plan.gain, speed, at_sec);
+        }
+        match change {
+            Change::Key { scan, down } => send(Message::Key { scan, down, at_sec }),
+            Change::Button { button, down, .. } => send(Message::Button { button, down, at_sec }),
+            Change::Axis { axis, value, .. } => send(Message::Axis { axis, value, at_sec }),
+            Change::PadOn { .. } | Change::PadOff { .. } => {}
         }
     }
 }
@@ -124,73 +128,137 @@ fn handler(live: Arc<RwLock<Live>>) -> impl FnMut(InputEvent) + Send + 'static {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SoundInfo {
-    mode: String,
+    mode: &'static str,
     device: String,
     rate: u32,
-    period: u32,
-    buffer: u32,
-    bits: u16,
+    /// 今書いた音が聞こえるまでの、並んでいる量（秒）
+    lead_sec: f64,
 }
 
 #[tauri::command]
-fn sound_open(app: State<App>, mode: &str) -> Result<SoundInfo, String> {
-    let mode = match mode {
-        "exclusive" => Mode::Exclusive,
-        "sharedLow" => Mode::SharedLow,
-        _ => Mode::Shared,
-    };
-    let mut slot = app.sound.lock().map_err(|e| e.to_string())?;
-    if let Ok(mut live) = app.live.write() {
-        live.player = None;
-    }
+fn sound_open(app: State<App>, mode: &str) -> Done<SoundInfo> {
+    let mode = if mode == "exclusive" { Mode::Exclusive } else { Mode::SharedLow };
+    let mut slot = app.sound.lock().map_err(text)?;
+    app.live.write().map_err(text)?.player = None;
     // 占有したまま、同じ機器を開き直すことはできない
     *slot = None;
     let sound = Sound::open(mode, None)?;
-    if let Ok(mut live) = app.live.write() {
-        live.player = Some(sound.player());
+    let player = sound.player();
+    for (&id, clip) in app.clips.lock().map_err(text)?.iter() {
+        player.send(Command::Load { id, clip: clip.clone() });
     }
-    let o = sound.opened.clone();
+    app.live.write().map_err(text)?.player = Some(player);
+    let o = &sound.opened;
+    let info = SoundInfo {
+        mode: if o.mode == Mode::Exclusive { "exclusive" } else { "shared" },
+        device: o.device.clone(),
+        rate: o.rate,
+        lead_sec: 2.0 * o.period as f64 / o.rate as f64,
+    };
     *slot = Some(sound);
-    Ok(SoundInfo { mode: format!("{:?}", o.mode), device: o.device, rate: o.rate, period: o.period, buffer: o.buffer, bits: o.bits })
+    Ok(info)
+}
+
+/// 占有をやめて、ほかのアプリやリプレイの音を通す
+#[tauri::command]
+fn sound_close(app: State<App>) -> Done {
+    app.live.write().map_err(text)?.player = None;
+    *app.sound.lock().map_err(text)? = None;
+    Ok(())
 }
 
 /// 音を1つ覚える。中身は、左右の順の f32 をそのまま並べたもの
 #[tauri::command]
-fn sound_load(app: State<App>, request: Request) -> Result<(), String> {
-    let id = request.headers().get("sound-id").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).ok_or("sound-id")?;
-    let InvokeBody::Raw(bytes) = request.body() else { return Err("body".into()) };
+fn sound_load(app: State<App>, request: Request) -> Done {
+    let number = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<usize>().ok());
+    let (Some(id), Some(rate)) = (number("sound-id"), number("sound-rate")) else { return Err("音の番号がない".into()) };
+    let InvokeBody::Raw(bytes) = request.body() else { return Err("音の中身がない".into()) };
     let samples: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
-    send(&app, Command::Load { id, sample: samples.into() })
+    let clip = Clip { samples: samples.into(), rate: rate as u32 };
+    app.clips.lock().map_err(text)?.insert(id, clip.clone());
+    // 開いていなければ、開いたときに入る
+    if let Some(player) = &app.live.read().map_err(text)?.player {
+        player.send(Command::Load { id, clip });
+    }
+    Ok(())
 }
 
-fn send(app: &State<App>, command: Command) -> Result<(), String> {
-    let live = app.live.read().map_err(|e| e.to_string())?;
-    let sent = live.player.as_ref().is_some_and(|p| p.send(command));
-    if sent { Ok(()) } else { Err("音が開いていない".into()) }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+enum Order {
+    Play { voice: u32, clip: usize, bus: u32, gain: f32, at_sec: f64, speed: f64, offset_sec: f64 },
+    Stop { voice: u32, at_sec: Option<f64> },
+    Gain { bus: u32, gain: f32 },
+    Unload { clip: usize },
 }
 
 /// `at_sec` は、`clock` の heard と同じ目盛り
 #[tauri::command]
-fn sound_play(app: State<App>, id: usize, gain: f32, at_sec: f64) -> Result<(), String> {
-    let rate = app.sound.lock().map_err(|e| e.to_string())?.as_ref().ok_or("音が開いていない")?.opened.rate;
-    send(&app, Command::Play { id, gain, at: Some((at_sec * rate as f64).max(0.0) as u64), pressed_sec: None })
-}
-
-#[tauri::command]
-fn sound_stop(app: State<App>) -> Result<(), String> {
-    send(&app, Command::StopAll)
-}
-
-#[tauri::command]
-fn set_lanes(app: State<App>, mapping: Mapping, sounds: [Option<(usize, f32)>; 8]) -> Result<(), String> {
-    let mut live = app.live.write().map_err(|e| e.to_string())?;
-    (live.mapping, live.sounds) = (mapping, sounds);
+fn sound_send(app: State<App>, orders: Vec<Order>) -> Done {
+    let slot = app.sound.lock().map_err(text)?;
+    let frame = |sec: f64| (sec * slot.as_ref().map_or(0, |s| s.opened.rate) as f64).round().max(0.0) as u64;
+    let player = slot.as_ref().map(Sound::player);
+    for order in orders {
+        let command = match order {
+            Order::Play { voice, clip, bus, gain, at_sec, speed, offset_sec } => {
+                Command::Play(Play { voice, clip, bus, gain, at: Some(frame(at_sec)), speed, offset_sec, pressed_sec: None })
+            }
+            Order::Stop { voice, at_sec } => Command::Stop { voice, at: at_sec.map(frame) },
+            Order::Gain { bus, gain } => {
+                if let Some(plan) = &mut app.live.write().map_err(text)?.keys.plan
+                    && plan.bus == bus
+                {
+                    plan.gain = gain;
+                }
+                Command::Gain { bus, gain }
+            }
+            Order::Unload { clip } => {
+                let mut retired = app.retired.lock().map_err(text)?;
+                let now = now_sec();
+                retired.retain(|(at, _)| now - at < RETIRE_SEC);
+                retired.extend(app.clips.lock().map_err(text)?.remove(&clip).map(|c| (now, c)));
+                Command::Unload { id: clip }
+            }
+        };
+        if let Some(player) = &player {
+            player.send(command);
+        }
+    }
     Ok(())
 }
 
 #[tauri::command]
-fn listen(app: State<App>, channel: Channel<Message>) -> Result<(), String> {
-    app.live.write().map_err(|e| e.to_string())?.channel = Some(channel);
+fn key_lanes(app: State<App>, lanes: Lanes) -> Done {
+    app.live.write().map_err(text)?.keys.lanes = lanes;
+    Ok(())
+}
+
+#[tauri::command]
+fn key_plan(app: State<App>, plan: Option<Plan>) -> Done {
+    app.live.write().map_err(text)?.keys.plan = plan;
+    Ok(())
+}
+
+#[tauri::command]
+fn key_clock(app: State<App>, clock: Option<PlanClock>) -> Done {
+    app.live.write().map_err(text)?.keys.clock = clock;
+    Ok(())
+}
+
+/// 画面が開くたびに、前の画面が残した音と割り当てを捨てる
+#[tauri::command]
+fn begin(app: State<App>) -> Done {
+    *app.live.write().map_err(text)? = Live::default();
+    *app.sound.lock().map_err(text)? = None;
+    app.clips.lock().map_err(text)?.clear();
+    Ok(())
+}
+
+#[tauri::command]
+fn listen(app: State<App>, channel: Channel<Message>) -> Done {
+    // 先につないであった機器は、ここで伝える
+    let _ = channel.send(pad_message(&*app.pads.lock().map_err(text)?, now_sec()));
+    app.live.write().map_err(text)?.channel = Some(channel);
     Ok(())
 }
 
@@ -199,76 +267,135 @@ fn listen(app: State<App>, channel: Channel<Message>) -> Result<(), String> {
 struct Clock {
     now_sec: f64,
     heard_sec: Option<f64>,
+    /// 叩いてから鳴るまでの見積もり（秒）
     latencies: Vec<f32>,
     glitches: u64,
+    /// 出力先が消えた
+    lost: bool,
 }
 
 #[tauri::command]
-fn clock(app: State<App>) -> Result<Clock, String> {
-    let slot = app.sound.lock().map_err(|e| e.to_string())?;
+fn clock(app: State<App>) -> Done<Clock> {
+    let slot = app.sound.lock().map_err(text)?;
     let now_sec = now_sec();
     let sound = slot.as_ref();
     Ok(Clock {
         now_sec,
-        heard_sec: sound.and_then(|s| s.heard_at(now_sec)),
+        heard_sec: sound.and_then(|s| s.player().heard_at(now_sec)),
         latencies: sound.map(Sound::take_latencies).unwrap_or_default(),
         glitches: sound.map(Sound::glitches).unwrap_or_default(),
+        lost: sound.is_some_and(Sound::lost),
     })
 }
 
-/// 測った結果を、実行ファイルの隣に残す
+/// Windows で選ばれている出力が、開いている機器と違うか
 #[tauri::command]
-fn save_report(text: String) -> Result<String, String> {
-    let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("reports"))).ok_or("保存先がない")?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
-    let path = dir.join(format!("report-{secs}.json"));
-    std::fs::write(&path, text).map_err(|e| e.to_string())?;
-    Ok(path.display().to_string())
+fn sound_moved(app: State<App>) -> Done<bool> {
+    let slot = app.sound.lock().map_err(text)?;
+    Ok(slot.as_ref().is_some_and(|s| default_device_id().is_some_and(|id| id != s.opened.device_id)))
+}
+
+/// 記録などの置き場所。自動の検証では、本物と混ざらない場所に替える
+fn data_folder(app: &tauri::App) -> tauri::Result<PathBuf> {
+    std::env::var_os("SHADOW_TRAINER_DATA").map_or_else(|| app.path().app_local_data_dir(), |v| Ok(v.into()))
+}
+
+/// 遊んでいる途中なら、画面が記録を残してから閉じる。画面が固まっていても、待つのは3秒まで
+fn ask_to_close(window: WebviewWindow) {
+    let app = window.state::<App>();
+    let asked = app.live.read().is_ok_and(|live| live.channel.as_ref().is_some_and(|c| c.send(Message::Closing).is_ok()));
+    std::thread::spawn(move || {
+        if asked {
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        let _ = window::window_quit(window);
+    });
 }
 
 fn main() {
     let live = Arc::new(RwLock::new(Live::default()));
+    let pads = Arc::new(Mutex::new(Pads::default()));
+    let app = App { live: live.clone(), pads: pads.clone(), sound: Mutex::default(), clips: Mutex::default(), retired: Mutex::default() };
     tauri::Builder::default()
-        .manage(App { live: live.clone(), sound: Mutex::new(None) })
+        .manage(app)
         .setup(move |app| {
+            let data = data_folder(app)?;
+            let Some(first) = claim(&data) else { std::process::exit(0) };
+            let keeper = Keeper::new(&data);
+            app.manage(Settings::open(&data));
+            app.manage(Songs::open(&data));
             // 窓の部品もキーボードの Raw Input を登録する。1つのアプリに登録先は1つだけで、後から登録したほうが残る
-            app.manage(Input::start(handler(live))?);
-            // 測るときは、`shadow-trainer mode=exclusive measures=400` のように渡す
-            let query = std::env::args().skip(1).filter(|a| a.chars().all(|c| c.is_ascii_alphanumeric() || c == '=')).collect::<Vec<_>>().join("&");
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App(format!("desktop.html?{query}").into()))
-                .title("Shadow Trainer Prototype")
+            app.manage(Input::start(handler(live, pads))?);
+            let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("desktop.html".into()))
+                .title("Shadow Trainer")
                 .inner_size(1280.0, 720.0)
-                .build()?;
+                .data_directory(data);
+            let aside = std::env::var_os("SHADOW_TRAINER_ASIDE").is_some();
+            if aside {
+                // 自動の検証が、PC を使っている人の邪魔をしないように、画面の外で開く
+                window = window.focused(false).skip_taskbar(true).position(-20_000.0, 0.0);
+            }
+            // 大きさと場所が決まるまで見せない
+            let window = window.visible(false).build()?;
+            if !aside {
+                keeper.restore(&window)?;
+            }
+            app.manage(keeper);
+            window.show()?;
+            let handle = window.clone();
+            window.on_window_event(move |event| {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    ask_to_close(handle.clone());
+                }
+            });
+            first.listen(move || {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![sound_open, sound_load, sound_play, sound_stop, set_lanes, listen, clock, save_report])
+        .register_asynchronous_uri_scheme_protocol("songs", |context, request, responder| {
+            let app = context.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || responder.respond(app.state::<Songs>().serve(request.uri().path())));
+        })
+        .invoke_handler(tauri::generate_handler![
+            begin,
+            settings::settings_load,
+            settings::settings_save,
+            sound_open,
+            sound_close,
+            sound_load,
+            sound_send,
+            sound_moved,
+            key_lanes,
+            key_plan,
+            key_clock,
+            listen,
+            clock,
+            songs::song_folders,
+            songs::song_folder_pick,
+            songs::song_folder_forget,
+            songs::song_scan,
+            songs::song_names,
+            window::window_fullscreen,
+            window::window_quit
+        ])
         .run(tauri::generate_context!())
         .expect("窓を開けませんでした");
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Scratch;
-
-    #[test]
-    fn a_turn_is_one_press_until_it_reverses_or_rests() {
-        let mut s = Scratch::default();
-        let presses: Vec<bool> = [(0.0, 0.0), (0.02, 0.01), (0.04, 0.02), (0.02, 0.03), (0.0, 0.04), (-0.02, 0.3)].map(|(v, t)| s.turn(v, t)).into();
-        assert_eq!(presses, [false, true, false, true, false, true]);
-    }
-
-    #[test]
-    fn going_past_the_end_keeps_the_same_direction() {
-        let mut s = Scratch::default();
-        s.turn(0.95, 0.0);
-        assert!(s.turn(0.99, 0.01));
-        assert!(!s.turn(-0.97, 0.02));
-    }
+    use super::*;
 
     #[test]
     fn messages_use_the_names_the_page_reads() {
-        let text = serde_json::to_string(&crate::Message::Lane { lane: 2, down: true, at_sec: 1.5 }).unwrap();
-        assert_eq!(text, r#"{"kind":"lane","lane":2,"down":true,"atSec":1.5}"#);
+        let json = |m| serde_json::to_string(&m).unwrap();
+        assert_eq!(json(Message::Key { scan: 0x2c, down: true, at_sec: 1.5 }), r#"{"kind":"key","scan":44,"down":true,"atSec":1.5}"#);
+        assert_eq!(json(pad_message(&Pads::default(), 1.0)), r#"{"kind":"pad","name":null,"buttons":0,"axes":0,"atSec":1.0}"#);
+        let order = r#"{"kind":"play","voice":1,"clip":2,"bus":3,"gain":0.5,"atSec":1.0,"speed":1.0,"offsetSec":0}"#;
+        assert!(matches!(serde_json::from_str(order), Ok(Order::Play { clip: 2, .. })));
+        assert!(matches!(serde_json::from_str(r#"{"kind":"stop","voice":1,"atSec":null}"#), Ok(Order::Stop { at_sec: None, .. })));
     }
 }

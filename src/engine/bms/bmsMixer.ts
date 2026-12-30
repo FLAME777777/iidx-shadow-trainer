@@ -15,6 +15,8 @@ export interface BmsSoundOptions {
   keyMode: 'press' | 'auto';
   bgmVolume: number;
   keyVolume: number;
+  /** 判定のずれの補正。叩いた時刻に、いちばん近いノーツを選ぶのに使う */
+  pressOffsetMs: number;
 }
 
 interface TimedSound {
@@ -27,6 +29,9 @@ interface TimedSound {
 export interface MixerClock {
   secAt: (chartMs: number) => number;
   rate: number;
+  /** 譜面の 0 が聞こえる時刻と、始まる時刻。音のずれの補正は含まない */
+  zeroSec: number;
+  fromSec: number;
 }
 
 /** 終わりの余韻を鳴らす長さの上限 */
@@ -63,6 +68,13 @@ export class BmsMixer {
       const id = sound.keys.get(n.id);
       if (id !== undefined) this.lanes[n.l].push({ timeMs: n.timeMs, id });
     }
+    out.keys?.plan({
+      bus: this.keys,
+      lanes: this.lanes.map((lane) => lane.flatMap(({ timeMs, id }) => {
+        const clip = sound.buffers.get(id);
+        return clip ? [{ timeMs, clip }] : [];
+      })),
+    });
     this.events = [...sound.bgm.map((b): TimedSound => ({ ...b, key: false })), ...keys].sort((a, b) => a.timeMs - b.timeMs);
   }
 
@@ -78,9 +90,16 @@ export class BmsMixer {
     this.keys.setVolume(options.keyVolume);
   }
 
+  /** 叩いた音を出口に任せているときに、譜面との時刻の対応を伝える */
+  syncKeys(clock: MixerClock): void {
+    const { keyMode, pressOffsetMs } = this.options;
+    this.out.keys?.clock(keyMode === 'press' ? { zeroSec: clock.zeroSec, fromSec: clock.fromSec, speed: clock.rate, pressOffsetMs } : null);
+  }
+
   /** 途中から始める。前に鳴り始めて、まだ続いているはずの音も、続きから鳴らす */
   rewind(chartMs: number, clock: MixerClock): void {
     this.stopAll();
+    this.syncKeys(clock);
     this.next = this.events.findIndex((e) => e.timeMs >= chartMs);
     if (this.next < 0) this.next = this.events.length;
     const ringing = new Map<string, TimedSound>();
@@ -105,7 +124,8 @@ export class BmsMixer {
 
   /** 叩いた瞬間のキー音。空打ちでも鳴るように、そのレーンでいちばん近いノーツの音を使う */
   press(lane: number, chartMs: number, rate: number): void {
-    if (this.options.keyMode !== 'press') return;
+    // 出口がレーンの音を知っていれば、もう鳴っている
+    if (this.options.keyMode !== 'press' || this.out.keys) return;
     const near = this.lanes[lane].reduce<{ timeMs: number; id: string } | null>(
       (best, n) => (best && Math.abs(best.timeMs - chartMs) <= Math.abs(n.timeMs - chartMs) ? best : n),
       null
@@ -115,11 +135,13 @@ export class BmsMixer {
 
   /** 譜面が終わったあと、残りの BGM を余韻として流す */
   playTail(clock: MixerClock): void {
+    this.out.keys?.clock(null);
     this.schedule(this.out.clock.currentTime + TAIL_SEC, clock);
     for (const node of this.live.values()) node.stop(this.out.clock.currentTime + TAIL_SEC);
   }
 
   stopAll(): void {
+    this.out.keys?.clock(null);
     for (const node of this.nodes) node.stop();
     this.nodes.clear();
     this.live.clear();
@@ -127,6 +149,7 @@ export class BmsMixer {
 
   dispose(): void {
     this.stopAll();
+    this.out.keys?.plan(null);
     this.bgm.close();
     this.keys.close();
   }

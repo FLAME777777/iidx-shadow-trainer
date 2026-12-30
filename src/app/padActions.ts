@@ -6,7 +6,7 @@ import type { HoldMenu } from '../engine/holdMenu';
 import type { PlaySession } from '../engine/playSession';
 import type { PlaySettings } from '../engine/types';
 import { pressMenu, turnMenu } from '../menuInput';
-import type { PlayActions } from './playActions';
+import type { LiveMatch, PlayActions } from './playActions';
 
 export interface PadContext {
   viewRef: RefObject<'home' | 'play'>;
@@ -19,6 +19,7 @@ export interface PadContext {
   menuRef: RefObject<HTMLElement | null>;
   controlSectionRef: RefObject<HTMLElement | null>;
   menu: HoldMenu;
+  matchRef: RefObject<LiveMatch | null>;
   session: PlaySession;
   setConnectedGamepad: (name: string | null) => void;
   toJudgeMs: (audibleChartMs: number) => number;
@@ -82,7 +83,11 @@ export function padActions(c: PadContext, engine: HandclapEngine, controller: Co
       if (onPlay()) actions.rerollChart();
       else if (playView()) actions.retryFromResult('shuffled');
     },
-    onConnectionChange: (name) => c.setConnectedGamepad(name),
+    onConnectionChange: (name) => {
+      c.setConnectedGamepad(name);
+      // 抜けたまま流れ続けると、残りが全部見逃しになる。対戦は止められない
+      if (name === null && engine.isPlaying() && !c.matchRef.current) actions.pausePlayback();
+    },
     onCaptureComplete: (target, index) => actions.handleCaptureComplete(target, index),
     onLaneInput: (lane, kind, perfTimeMs, frameDeltaMs, deviceTimeMs) => {
       const pressed = kind === 'press';

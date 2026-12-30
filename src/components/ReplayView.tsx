@@ -3,7 +3,7 @@ import { HandclapEngine } from '../engine/audio';
 import { chartFromNotes } from '../engine/chartFromNotes';
 import { beatToTimeMs } from '../engine/generator';
 import { loadCustomSoundFile } from '../engine/mediaStore';
-import { useFrameFit } from '../frameFit';
+import { currentFit, usePlayFit } from '../frameFit';
 import { computeEffectiveWhite, renderPlayfield, startHiSpeed } from '../engine/renderer';
 import { ReplayPlayer } from '../engine/replay';
 import { fileStamp } from '../engine/resultImage';
@@ -32,7 +32,7 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
   const { record } = bundle;
   const chart = useMemo(() => chartFromNotes({ config: record.config, source: record.source, ...bundle.chart }), [bundle, record]);
   const [player] = useState(() => new ReplayPlayer(bundle));
-  const [engine] = useState(() => new HandclapEngine());
+  const [engine] = useState(() => new HandclapEngine(true));
   const startMs = record.start.kind === 'start' ? 0 : record.start.chartMs;
   const endMs = record.outcome === 'full' || record.outcome === 'partial' ? chart.totalDurationMs : Math.min(chart.totalDurationMs, (record.finalWatermarkMs ?? 0) + 1000);
   const engineRef = useRef<HandclapEngine | null>(engine);
@@ -44,7 +44,7 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
   const [error, setError] = useState<string | null>(null);
   const timeStore = useLiveStore(() => startMs);
   const judgeStore = useLiveStore<JudgeLiveSnapshot>(() => player.judge.getSnapshot());
-  const fit = useFrameFit();
+  const fit = usePlayFit(settings);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const view = useRef({ settings, suddenMedia, liftMedia, judgeSkins, rate });
@@ -86,7 +86,7 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
       if (engine.isPlaying() && engine.getCountdownMs() <= 0) player.advance(ms - record.settings.judgeOffsetMs, now, (lane, at) => engine.pressKeySound(lane, at));
       const judge = player.judge.getSnapshot();
       const hs = startHiSpeed(chart, v.rate, v.settings.greenNumber, computeEffectiveWhite(v.settings));
-      renderPlayfield(ctx, box.width, box.height, chart, v.settings, hs, ms, v.rate, engine.getCountdownMs(), player.activeLanes, v.suddenMedia, v.liftMedia, judge, v.judgeSkins, now, judge.fullComboAtPerfMs);
+      renderPlayfield(ctx, box.width, box.height, chart, v.settings, hs, ms, v.rate, engine.getCountdownMs(), player.activeLanes, v.suddenMedia, v.liftMedia, judge, v.judgeSkins, now, judge.fullComboAtPerfMs, currentFit(v.settings).lane);
       if (now - lastHud > 80) {
         lastHud = now;
         timeStore.set(ms);
@@ -155,7 +155,7 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
   return (
     <div className="modal-backdrop replay-backdrop">
       <div className="replay-view" role="dialog" aria-label="リプレイ">
-        <div className="replay-stage" style={{ width: settings.laneAuto ? fit.laneWidth : settings.laneWidth }}><canvas ref={canvasRef} /></div>
+        <div className="replay-stage" style={{ aspectRatio: `${fit.canvas.width} / ${fit.canvas.height}` }}><canvas ref={canvasRef} /></div>
         <div className="replay-side">
           <div className="panel-header">
             <h2 className="panel-title">リプレイ</h2>

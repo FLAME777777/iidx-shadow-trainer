@@ -7,6 +7,9 @@ publish.workspace = true
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 shadow-core = { path = "../core" }
+percent-encoding = "2"
+rfd = { version = "0.17", default-features = false }
+serde_json = "1"
 tauri = { version = "2", features = [] }
 
 [build-dependencies]
@@ -14,6 +17,3 @@ tauri-build = { version = "2", features = [] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
-
-[dev-dependencies]
-serde_json = "1"

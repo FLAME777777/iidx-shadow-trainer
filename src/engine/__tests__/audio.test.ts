@@ -88,14 +88,14 @@ describe('音の鳴らし方（出入口を分ける前後で変わらない）'
       keys: new Map([[1, 'K'], [4, 'K'], [6, 'B']]),
       buffers: new Map([['A', buffer('A', 10)], ['B', buffer('B', 2)], ['K', buffer('K', 0.4)]]),
     };
-    engine.setBmsOptions({ keyMode: 'press', bgmVolume: 0.3, keyVolume: 0.8 });
+    engine.setBmsOptions({ keyMode: 'press', bgmVolume: 0.3, keyVolume: 0.8, pressOffsetMs: 0 });
     engine.setBmsSound(sound);
     engine.captureAudio();
     engine.start(notes, 0);
     engine.pressKeySound(1, 5);
     at(0.6);
     engine.pressKeySound(7, 880);
-    engine.setBmsOptions({ keyMode: 'auto', bgmVolume: 0.2, keyVolume: 0.5 });
+    engine.setBmsOptions({ keyMode: 'auto', bgmVolume: 0.2, keyVolume: 0.5, pressOffsetMs: 0 });
     at(1.15);
     engine.finish();
     expect(audio.take()).toMatchSnapshot();

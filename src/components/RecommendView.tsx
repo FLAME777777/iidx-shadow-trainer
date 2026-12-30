@@ -13,7 +13,7 @@ import type { CountermeasureLaunchSpec } from '../engine/types';
 import { DomainContext, useAbility } from '../useAbility';
 import { useLibraryStatus } from '../useBmsLibrary';
 import { AbilityPanel } from './AbilityPanel';
-import { FilePick } from './FilePick';
+import { FolderPick } from './SongFolderList';
 import { requestLibrary } from '../engine/bms/library';
 import { BmsPlayImport } from './BmsPlayImport';
 import { IidxImport } from './IidxImport';
@@ -213,7 +213,7 @@ function Recommend({ domain, onLaunchSpec, runs }: { runs: readonly RunRecord[];
       )}
       {isBms ? <BmsPlayImport /> : <IidxImport analyzed={counts?.analyzed ?? 0} />}
       {isBms && <div className="bms-tools">
-        <FilePick look="btn-sm btn-primary" label="BMS フォルダを解析する" folder onPick={(files) => requestLibrary('scan', files)} />
+        <FolderPick look="btn-sm btn-primary" label="BMS フォルダを解析する" onPick={(files) => void requestLibrary('scan', files)} />
         <label className="panel-sub">
           <input type="checkbox" checked={includeMissing} onChange={(e) => setIncludeMissing(e.target.checked)} /> 手元にない譜面も出す
         </label>

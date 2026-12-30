@@ -14,7 +14,7 @@ export function BmsPlayImport({ playCount }: { playCount?: number }) {
         まとめて選べます。ファイルは端末の外に送りません。何度取り込んでも、同じ記録は増えません。
       </p>
       <div className="bms-tools">
-        <FilePick look="btn-sm btn-primary" label="記録ファイルを選ぶ" accept=".db" multiple onPick={(files) => requestLibrary('import', files)} />
+        <FilePick look="btn-sm btn-primary" label="記録ファイルを選ぶ" accept=".db" multiple onPick={(files) => void requestLibrary('import', files)} />
         {(playCount ?? 0) > 0 && (
           <button
             className="btn btn-sm btn-danger"

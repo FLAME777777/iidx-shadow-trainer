@@ -1,3 +1,4 @@
+import type { LaneGeometry } from './lanePresets';
 import { DEFAULT_GENERATOR_CONFIG } from './share';
 import { JudgeEngine } from './judge';
 import { FULL_COMBO_MS } from './fullCombo';
@@ -69,6 +70,7 @@ function sampleChart(): ChartData {
 export function createWarmUpSteps(
   width: number,
   height: number,
+  geometry: LaneGeometry,
   dpr: number,
   settings: PlaySettings,
   judgeSkins: Partial<Record<JudgeKind, JudgeSkinAsset>>
@@ -101,7 +103,8 @@ export function createWarmUpSteps(
         ctx, width, height, chart, look, 3, NOW_MS, 1, scene === 1 ? 900 : 0,
         lanes, null, null, snapshot, judgeSkins, age,
         // 演出のないコマも、描いておく
-        scene % 2 ? null : age - (scene / 16) * FULL_COMBO_MS
+        scene % 2 ? null : age - (scene / 16) * FULL_COMBO_MS,
+        geometry
       );
     }
     // 写しを取ると、ためた描画が GPU で実行される

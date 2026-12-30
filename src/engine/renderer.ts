@@ -1,11 +1,10 @@
-import { RAIL_W, drawFrame, drawFramePressed, frameBaseHeight } from './frameSkin';
+import { RAIL_W, drawFrame, drawFramePressed } from './frameSkin';
 import { drawFullCombo, showingFullCombo } from './fullCombo';
 import { drawNoteCap, thicknessScale } from './noteDesign';
 import { timeMsToBeatAndBpm } from './generator';
 import {
   BOMB_MS,
   LANE_SKIN,
-  LANE_WEIGHTS,
   drawBomb,
   drawCnBody,
   drawHoldGlow,
@@ -21,6 +20,7 @@ import {
   noteThickness,
 } from './playfieldSkin';
 import type { NoteKind } from './playfieldSkin';
+import type { LaneGeometry } from './lanePresets';
 import type {
   ChartData,
   CoverMediaAsset,
@@ -134,34 +134,32 @@ export function renderPlayfield(
   settings: PlaySettings,
   currentHiSpeed: number,
   currentTimeMs: number,
-  playbackRate = 1.0,
-  countdownMs = 0,
-  activeLanes?: boolean[],
-  suddenMedia: CoverMediaAsset | null = null,
-  liftMedia: CoverMediaAsset | null = null,
-  judgeState: JudgeLiveSnapshot | null = null,
-  judgeSkins: Partial<Record<JudgeKind, JudgeSkinAsset>> | null = null,
-  nowPerfMs = 0,
-  fullComboAtPerfMs: number | null = null,
-  /** 台座の高さ。なければ、全体の高さから決める */
-  baseHeight = frameBaseHeight(fullHeight)
+  playbackRate: number,
+  countdownMs: number,
+  activeLanes: boolean[] | undefined,
+  suddenMedia: CoverMediaAsset | null,
+  liftMedia: CoverMediaAsset | null,
+  judgeState: JudgeLiveSnapshot | null,
+  judgeSkins: Partial<Record<JudgeKind, JudgeSkinAsset>> | null,
+  nowPerfMs: number,
+  fullComboAtPerfMs: number | null,
+  geometry: LaneGeometry
 ): { currentBeat: number; currentBpm: number; effectiveGreen: number } {
   const colors = settings.colors;
 
   ctx.fillStyle = LANE_SKIN.outside;
   ctx.fillRect(0, 0, width, fullHeight);
-  // 台座の分だけレーンを短くする。流れる速さは割合で決まるので、緑数字は変わらない
-  const height = fullHeight - (settings.frameEnabled ? baseHeight : 0);
+  // 流れる速さはレーンの高さに対する割合で決まるので、レーンの形を変えても緑数字は変わらない
+  const height = fullHeight * geometry.bottom;
 
   const is2P = settings.side === '2P';
-  const gutterLeft = is2P ? 12 : 40;
-  const gutterRight = is2P ? 40 : 12;
-  const playWidth = Math.max(120, width - gutterLeft - gutterRight);
+  const gutterLeft = width * (is2P ? geometry.inner : geometry.outer);
+  const playWidth = width * (1 - geometry.inner - geometry.outer);
 
   const laneOrder = is2P ? [1, 2, 3, 4, 5, 6, 7, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
   const laneUnitWeight = (lane: number): number => {
-    if (lane === 0) return LANE_WEIGHTS.scratch;
-    return lane % 2 === 1 ? LANE_WEIGHTS.white : LANE_WEIGHTS.blue;
+    if (lane === 0) return geometry.keys.scratch;
+    return lane % 2 === 1 ? geometry.keys.white : geometry.keys.blue;
   };
   const totalUnits = laneOrder.reduce((sum, l) => sum + laneUnitWeight(l), 0);
   const unitW = playWidth / totalUnits;
@@ -322,7 +320,7 @@ export function renderPlayfield(
   }
 
   /** 判定ラインと判定文字は、ノーツの太さの設定によらない */
-  const baseNoteH = noteThickness(fullHeight, unitW * LANE_WEIGHTS.white);
+  const baseNoteH = noteThickness(fullHeight, unitW * geometry.keys.white);
   const noteH = Math.max(3, Math.round(baseNoteH * thicknessScale(settings.noteThickness)));
   drawJudgeLine(ctx, colors.judgeLine, gutterLeft, judgeY, playWidth, baseNoteH);
   const padX = 0.5;

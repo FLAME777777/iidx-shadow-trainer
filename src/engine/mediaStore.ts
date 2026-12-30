@@ -11,6 +11,9 @@ const JUDGE_SKIN_STORE = 'judgeSkins';
 
 export const ALL_JUDGE_KINDS: JudgeKind[] = ['PGREAT', 'GREAT', 'GOOD', 'BAD', 'POOR'];
 
+export type MediaStoreName = 'covers' | 'sounds' | 'judgeSkins';
+export type MediaRow = StoredCoverRecord | StoredSoundRecord | StoredJudgeSkinRecord;
+
 interface StoredCoverRecord {
   slot: 'sudden' | 'lift';
   kind: 'image' | 'video';
@@ -92,6 +95,34 @@ function createJudgeSkinAsset(
     };
     img.src = objectUrl;
   });
+}
+
+/** 書き出しと読み込みのために、保存した形のまま受け渡す */
+export async function loadMediaRows(store: MediaStoreName): Promise<MediaRow[]> {
+  const db = await openMediaDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = db.transaction(store).objectStore(store).getAll() as IDBRequest<MediaRow[]>;
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function putMediaRows(store: MediaStoreName, rows: readonly MediaRow[]): Promise<void> {
+  const db = await openMediaDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(store, 'readwrite');
+      for (const row of rows) tx.objectStore(store).put(row);
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error('保存に失敗しました。'));
+    });
+  } finally {
+    db.close();
+  }
 }
 
 export async function saveCoverMedia(

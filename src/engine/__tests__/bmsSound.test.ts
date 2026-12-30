@@ -20,7 +20,7 @@ const BMS = `#BPM 120
 #00201:01
 #00211:01`;
 
-const press: BmsSoundOptions = { keyMode: 'press', bgmVolume: 0.5, keyVolume: 0.5 };
+const press: BmsSoundOptions = { keyMode: 'press', bgmVolume: 0.5, keyVolume: 0.5, pressOffsetMs: 0 };
 
 /** 鳴らした音を記録するだけの、偽の音声出力 */
 function fakeContext() {
@@ -44,7 +44,7 @@ const buffers = new Map(['01', '02', 'AA'].map((id) => [id, { id, duration: id =
 const setup = (options = press) => {
   const { ctx, out, played } = fakeContext();
   const mixer = new BmsMixer(out, { bgm: sound.bgm, keys: sound.keys, buffers }, notes, options);
-  const clock = (startMs = 0, rate = 1): MixerClock => ({ rate, secAt: (ms) => (ms - startMs) / 1000 / rate });
+  const clock = (startMs = 0, rate = 1): MixerClock => ({ rate, zeroSec: -startMs / 1000 / rate, fromSec: 0, secAt: (ms) => (ms - startMs) / 1000 / rate });
   return { ctx, played, mixer, clock };
 };
 
