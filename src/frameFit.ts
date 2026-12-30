@@ -13,7 +13,7 @@ export interface FrameFit { laneWidth: number; edge: number }
 export function fitFrame(width: number, height: number): FrameFit {
   const frame = Math.min(width, (height * 16) / 9);
   return {
-    laneWidth: Math.round(Math.min(720, Math.max(260, frame * REFERENCE.width + GUTTERS.outer + GUTTERS.inner))),
+    laneWidth: Math.round(Math.max(260, frame * REFERENCE.width + GUTTERS.outer + GUTTERS.inner)),
     edge: Math.round(Math.max(0, frame * REFERENCE.left - GUTTERS.outer - 1)),
   };
 }
@@ -31,3 +31,10 @@ export function useFrameFit(): FrameFit {
   const [w, h] = useSyncExternalStore(subscribe, size).split('x').map(Number);
   return fitFrame(w, h);
 }
+
+/**
+ * プレイ画面のキャンバスの描き先。ふつうの合成を通すと、打鍵してから画面が変わるまでが数コマ延びる
+ * （docs/desktop-latency.md）。同じキャンバスには、必ずこれで取る
+ */
+export const playContext = (canvas: HTMLCanvasElement): CanvasRenderingContext2D | null =>
+  canvas.getContext('2d', { desynchronized: true, alpha: false });

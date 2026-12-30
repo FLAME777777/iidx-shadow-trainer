@@ -3,6 +3,7 @@ import { generateChart } from '../engine/generator';
 import { JudgeEngine } from '../engine/judge';
 import { computeEffectiveWhite, renderPlayfield, startHiSpeed } from '../engine/renderer';
 import { DEFAULT_GENERATOR_CONFIG, DEFAULT_PLAY_SETTINGS } from '../engine/share';
+import { baseHeightAt, fitFrame, playContext } from '../frameFit';
 import { createBrowserHost } from './browserHost';
 import type { Host, SoundMode } from './host';
 import { createNativeHost, saveReport } from './nativeHost';
@@ -18,7 +19,7 @@ const host: Host = inApp ? createNativeHost() : createBrowserHost();
 const canvas = document.querySelector<HTMLCanvasElement>('#lane')!;
 const panel = document.querySelector<HTMLElement>('#panel')!;
 document.body.style.cssText = 'margin:0;background:#0b0f17;color:#e2e8f0;font:14px/1.7 system-ui;display:flex;height:100vh;overflow:hidden';
-canvas.style.cssText = 'width:480px;height:100vh;flex:none';
+canvas.style.cssText = 'height:100vh;flex:none';
 panel.style.cssText = 'padding:24px;overflow:auto;flex:1';
 
 /** 打鍵で白くする四角。画面の取り込みで見つけやすいように、レーンと同じ絵の中に描く */
@@ -92,10 +93,14 @@ let shownAt = 0;
 function frame(nowMs: number): void {
   requestAnimationFrame(frame);
   const began = performance.now();
+  // レーンの幅と判定ラインの高さは、窓の大きさから Web 版と同じ割合で決める
+  const fit = fitFrame(window.innerWidth, window.innerHeight);
+  canvas.style.width = `${fit.laneWidth}px`;
+  canvas.style.marginLeft = `${fit.edge}px`;
   const box = canvas.getBoundingClientRect();
   const [w, h] = [Math.floor(box.width * devicePixelRatio), Math.floor(box.height * devicePixelRatio)];
   if (canvas.width !== w || canvas.height !== h) [canvas.width, canvas.height] = [w, h];
-  const ctx = canvas.getContext('2d', { desynchronized: query.get('direct') !== '0', alpha: false })!;
+  const ctx = query.get('direct') === '0' ? canvas.getContext('2d')! : playContext(canvas)!;
   ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
   const chartMs = chartMsAt(began);
   if (chartMs !== null) {
@@ -104,7 +109,7 @@ function frame(nowMs: number): void {
     for (; nextBeat * beatMs < Math.min(chartMs + SCHEDULE_AHEAD_MS, chart.totalDurationMs); nextBeat++) if (!query.has('quiet')) host.playAt(BGM, 1, startHeardMs! + nextBeat * beatMs);
     judge.update(chartMs, nowMs);
   }
-  renderPlayfield(ctx, box.width, box.height, chart, settings, startHiSpeed(chart, 1, settings.greenNumber, computeEffectiveWhite(settings)), chartMs ?? 0, 1, 0, held, null, null, judge.getSnapshot(), null, nowMs, null);
+  renderPlayfield(ctx, box.width, box.height, chart, settings, startHiSpeed(chart, 1, settings.greenNumber, computeEffectiveWhite(settings)), chartMs ?? 0, 1, 0, held, null, null, judge.getSnapshot(), null, nowMs, null, baseHeightAt(box.bottom, box.height, window.innerHeight));
   ctx.fillStyle = held.some(Boolean) ? '#ffffff' : '#000000';
   ctx.fillRect(FLASH.x, FLASH.y, FLASH.size, FLASH.size);
   if (chartMs !== null) {

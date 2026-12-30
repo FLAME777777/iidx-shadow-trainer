@@ -130,7 +130,7 @@ import { tallied } from './engine/refitStats';
 import { analyzeGenerated, configForTraits, reseedForTraits } from './engine/traitGenerator';
 import { createWarmUpSteps } from './engine/warmUp';
 import { Live, useLiveStore } from './liveStore';
-import { baseHeightAt, fitFrame, useFrameFit } from './frameFit';
+import { baseHeightAt, fitFrame, playContext, useFrameFit } from './frameFit';
 import { useRunHistory } from './useRunHistory';
 import type { DecodedShareResult } from './engine/share';
 import type {
@@ -1567,7 +1567,7 @@ export default function App() {
           canvas.height = targetH;
         }
 
-        const ctx = canvas.getContext('2d');
+        const ctx = playContext(canvas);
         if (ctx) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           let nowPlayMs = getAudibleChartMs(perfNow);

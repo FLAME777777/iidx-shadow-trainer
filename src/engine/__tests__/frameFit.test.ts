@@ -3,7 +3,7 @@ import { GUTTERS, REFERENCE, baseHeightAt, fitFrame } from '../../frameFit';
 
 describe('レーンの置き場所', () => {
   it('16:9 の画面では、参考にした画面と同じ割合の幅になる', () => {
-    for (const [w, h] of [[1280, 720], [1920, 1080], [2400, 1350]]) {
+    for (const [w, h] of [[1280, 720], [1366, 768], [1920, 1080], [2560, 1440], [3840, 2160]]) {
       expect((fitFrame(w, h).laneWidth - GUTTERS.outer - GUTTERS.inner) / w).toBeCloseTo(REFERENCE.width, 2);
     }
     expect((fitFrame(1920, 1080).edge + GUTTERS.outer + 1) / 1920).toBeCloseTo(REFERENCE.left, 2);
