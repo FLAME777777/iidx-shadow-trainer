@@ -11,7 +11,7 @@ import type {
   JudgeTiming,
   LaneHit,
 } from './types';
-import { GAUGE_LADDER, pickGauge, startOf } from './gaugeShift';
+import { GAUGE_LADDER, fallbackOf, pickGauge, startOf } from './gaugeShift';
 import type { GaugeFloor, KeptShift, MovingShift } from './gaugeShift';
 
 /** 判定幅（ms、前後それぞれ） */
@@ -613,6 +613,8 @@ export class JudgeEngine {
       gauge: Number(this.gauge.toFixed(1)),
       gaugeDead: this.gaugeDead,
       frozen: this.isFrozen,
+      selectedGauge: this.selectedGauge,
+      fallback: fallbackOf(this.runningGauges),
       gaugeDeadAtMs: this.gaugeDeadAtMs,
       exScore: this.exScore,
       maxPossibleEx,
@@ -642,7 +644,7 @@ export class JudgeEngine {
     this.gaugeDeadAtMs = null;
     this.lastGaugeSampleMs = originMs;
     this.gaugeHistory = [{ timeMs: Math.max(0, Math.round(originMs)), gauge: this.gauge }];
-    this.runningGauges = !this.shift ? [] : GAUGE_LADDER.map((type) => {
+    this.runningGauges = GAUGE_LADDER.map((type) => {
       const value = startOf(type);
       return { type, value, deadAtMs: null, history: [{ timeMs: Math.max(0, Math.round(originMs)), gauge: value }] };
     });
@@ -771,16 +773,13 @@ export class JudgeEngine {
   }
 
   private updateGauge(judge: JudgeKind, isEmptyPoor: boolean, atTimeMs: number): void {
-    if (this.shift) {
-      for (const g of this.runningGauges) {
-        // なくなったゲージは戻らない
-        if (g.deadAtMs !== null) continue;
-        g.value = this.nextGauge(g.type, g.value, judge, isEmptyPoor);
-        if (g.value === 0) g.deadAtMs = Math.max(0, Math.round(atTimeMs));
-      }
-      this.shiftGauge();
-      return;
+    for (const g of this.runningGauges) {
+      // なくなったゲージは戻らない
+      if (g.deadAtMs !== null) continue;
+      g.value = this.nextGauge(g.type, g.value, judge, isEmptyPoor);
+      if (g.value === 0) g.deadAtMs = Math.max(0, Math.round(atTimeMs));
     }
+    if (this.shift) return this.shiftGauge();
     if (this.isFrozen) return;
     this.gauge = this.nextGauge(this.gaugeType, this.gauge, judge, isEmptyPoor);
     if (this.gauge === 0 && !this.gaugeDead) {

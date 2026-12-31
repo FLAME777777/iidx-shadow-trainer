@@ -220,11 +220,10 @@ START・effect・VEFX は、このアプリの E1・E2・E3。キーボードで
 
 - EASY と ASSIST EASY の減り方とクリアの％は beatoraja の7鍵の値。始まりの値と増え方は、このアプリの NORMAL と同じ（beatoraja の始まりは 20%）。本家の値が取れたら置き換える
 - **移り方**: 0になるのは HARD と EX-HARD だけ。NORMAL から下は0にならないので、「基準の％を満たすいちばん上のゲージ」を使う。どれも満たさなければ ASSIST EASY
-- **途中を飛ばすことがある**: HARD が早くなくなると、NORMAL も EASY も 80% に届いていないので、すぐ ASSIST EASY になる。その後 80% に届けば NORMAL へ**上がる**。HARD と EX-HARD へは戻らない。参考動画でも、HARD の次に ASSIST EASY が出て、続けて NORMAL へ上がり、また下がっている（T4-07 の 16分45秒〜18分）
+- **途中を飛ばすことがある**: HARD が早くなくなると、NORMAL も EASY も 80% に届いていないので、すぐ ASSIST EASY になる。その後 80% に届けば NORMAL へ**上がる**。HARD と EX-HARD へは戻らない。参考動画でも、HARD の次に ASSIST EASY が出て、続けて NORMAL へ上がり、また下がっている（T4-07 の 16分45秒〜18分）（F が確定、2026-12-31。参考動画と同じ）
 - **値の引き継ぎ**: 移る前の％は引き継がない。曲の始まりから同時に計算していた、そのゲージの値になる（AID-009 と同じ）
 - **記録**: いちばん下が ASSIST EASY だったことを記録に残す。NORMAL が下限だったころの記録は、そのときの決まりで採点し直す
 - **BMS の一覧**: EASY CLEAR は EASY、ASSIST CLEAR は ASSIST のランプになる。**能力推定**の練習の見込みでは、NORMAL を取りにいって届かなかったプレイとして数える
-- `[UNSPECIFIED]` 途中を飛ばす動きと、上がる動き。F の例「HARD → NORMAL → EASY → ASSIST EASY」を、1段ずつしか下がらない決まりと読む案もある。その場合、次へ移るきっかけ（NORMAL は0にならない）を決める必要がある。参考動画に合わせ、beatoraja と同じにした
 - `[UNSPECIFIED]` 遊ぶ前に EASY と ASSIST EASY を選べるようにするか。選べるのは NORMAL・HARD・EX-HARD のまま
 - `[UNSPECIFIED]` ゲージの色。80% に届かない間は EASY が緑、ASSIST EASY が紫。beatoraja の色に合わせた。基準に届いた後は NORMAL と同じ赤
 - `[UNSPECIFIED]` NORMAL を選んで「下のゲージへ」にすると、始まりは 22% なので ASSIST EASY と表示される。beatoraja と同じ

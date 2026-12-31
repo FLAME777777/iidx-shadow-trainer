@@ -66,7 +66,7 @@ export class ArenaLobby {
       },
       close: () => {
         joined.leave(id);
-        if (joined.size === 0) this.rooms.delete(joined.code);
+        if (joined.people === 0) this.rooms.delete(joined.code);
       },
     };
   }

@@ -1,5 +1,5 @@
-/** 1曲ごとの得点。1位2点、2位1点、3位と4位は0点。同じ順位なら同じ点（F の決定、2026-12-31。MATCH-004） */
-const POINTS = [2, 1, 0, 0] as const;
+/** 1曲ごとの得点。1位2点、2位1点、3位から下は0点。同じ順位なら同じ点（F の決定、2026-12-31。MATCH-004） */
+const POINTS = [2, 1];
 
 export const pointsFor = (rank: number | null): number => (rank === null ? 0 : (POINTS[rank - 1] ?? 0));
 

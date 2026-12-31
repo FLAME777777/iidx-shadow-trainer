@@ -1,13 +1,16 @@
 import { GENERATOR_VERSION, JUDGE_VERSION } from '../limits';
 import type { ChartSource, GaugeType, GeneratorConfig, JudgeTiming, MatchShift, PlacementOption, SelectGauge } from '../types';
-import type { GaugeRates } from '../versus/gaugeRates';
+import type { ClearRates, Stage } from '../versus/clearRates';
 
 /** 話し方が変わったら上げる。サーバーとアプリで違うと、入室を断る */
-export const ARENA_PROTOCOL = 4;
+export const ARENA_PROTOCOL = 5;
 export const versionsText = `${ARENA_PROTOCOL}/${GENERATOR_VERSION}/${JUDGE_VERSION}`;
 
-/** IIDX のアリーナと同じ4人（F の決定、2026-12-31） */
-export const MAX_PLAYERS = 4;
+/** 部屋の人数。部屋主が選ぶ。初めは IIDX のアリーナと同じ4人（MATCH-004） */
+export const ROOM_SIZES = [4, 8, 16] as const;
+export type RoomSize = (typeof ROOM_SIZES)[number];
+/** 1試合の曲数を自分で決めるときの上限 */
+export const MAX_SONG_COUNT = 32;
 /** 途中経過と打鍵を送る間隔。順位もこの間隔で配る */
 export const PROGRESS_MS = 500;
 /** 相手のレーンを、自分の時刻からどれだけ遅らせて見せるか。まとめて届く打鍵と、通信の遅れを待つ */
@@ -52,6 +55,8 @@ export interface Progress {
   gaugeType: GaugeType;
   gauge: number;
   dead: boolean;
+  /** 今の時点で達成している段階 */
+  stage: Stage;
 }
 
 /** 曲の直前に、参加者が自分で決めるもの */
@@ -73,11 +78,13 @@ export interface ArenaPlayer {
   chartHash: string | null;
   /** この曲の順位 */
   rank: number | null;
-  /** 順位に使う点数。EX スコアにゲージの倍率を掛けたものの100倍 */
+  /** 順位に使う点数。EX スコアに倍率を掛けたものの1000倍 */
   score: number | null;
   /** この曲で取った点。曲が終わるまでは null */
   points: number | null;
-  /** この部屋での合計点と、その順位。1曲も終わっていなければ順位はない */
+  /** この試合で、自分の選んだ曲を遊んだ回数 */
+  picks: number;
+  /** この試合での合計点と、その順位。1曲も終わっていなければ順位はない */
   total: number;
   place: number | null;
   progress: Progress | null;
@@ -98,10 +105,16 @@ export interface RoomView {
   /** サーバーの時計での開始時刻 */
   startAt: number | null;
   players: ArenaPlayer[];
-  /** 部屋主が決めた、ゲージごとの倍率 */
-  rates: GaugeRates;
-  /** 合計点に入っている曲数 */
+  size: RoomSize;
+  /** 部屋主が決めた、段階ごとの倍率。ratesOn が false なら使わない */
+  ratesOn: boolean;
+  rates: ClearRates;
+  /** この試合で終わった曲数と、予定の曲数。songCount が null なら、全員が1曲ずつ選ぶまで続く（MATCH-005） */
   songs: number;
+  songTotal: number;
+  songCount: number | null;
+  /** 次の（対戦中なら、今の）曲を選ぶ人 */
+  pickerId: string;
   /** 所持譜面を知らせた人数と、その全員が持っている譜面 */
   library: { players: number; count: number; shared: string[] };
 }
@@ -115,9 +128,11 @@ export type ClientMessage =
   | { type: 'ready'; chartHash: string | null; options: PlayerOptions }
   | { type: 'library'; hashes: string[] }
   /** 部屋主が、始める前に倍率を決める。変えると、全員の準備完了を取り消す */
-  | { type: 'rates'; rates: GaugeRates }
-  /** 部屋主が、合計点を0に戻す */
-  | { type: 'reset-points' }
+  | { type: 'rates'; on: boolean; rates: ClearRates }
+  | { type: 'size'; size: number }
+  | { type: 'song-count'; count: number | null }
+  /** 部屋主が、試合を途中でやめて最初から始める */
+  | { type: 'restart' }
   | { type: 'start' }
   | { type: 'progress'; progress: Progress; events?: number[] }
   | { type: 'result'; run: unknown }

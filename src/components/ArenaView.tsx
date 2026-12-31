@@ -1,17 +1,17 @@
 import { useState, useSyncExternalStore } from 'react';
 import { bmsSongs, loadOwnChart, sourceOfSong } from '../bmsSongs';
-import { ARENA_PLACEMENTS, HASH_PREFIX, MAX_PLAYERS } from '../engine/arena/protocol';
+import { ARENA_PLACEMENTS, HASH_PREFIX, MAX_SONG_COUNT, ROOM_SIZES } from '../engine/arena/protocol';
 import type { ArenaChart, PlayerOptions, RoomChart } from '../engine/arena/protocol';
 import type { BmsSong } from '../engine/bms/bmsFile';
 import { storageKey } from '../engine/identity';
 import type { PlacementOption, PlaySettings, SavedChartItem } from '../engine/types';
 import { cleanName, loadProfile, saveProfile } from '../engine/versus/profile';
-import { isPlain } from '../engine/versus/gaugeRates';
 import type { Arena } from '../useArena';
 import { StandingsTable } from './ArenaStandings';
 import { BmsPicker } from './BmsPicker';
 import { PLACEMENT_LABELS } from './placementOptions';
-import { GaugeRatesEditor, ratesText } from './GaugeRatesEditor';
+import { ClearRatesEditor, ratesText } from './ClearRatesEditor';
+import { InlineNumberInput } from './InlineNumberInput';
 import { MatchGauge } from './MatchGauge';
 import type { MatchGaugeChoice } from './MatchGauge';
 import { GAUGE_LABELS, MATCH_SHIFT_LABELS, TIMING_LABELS } from './ruleLabels';
@@ -50,7 +50,7 @@ function Entrance({ arena: { client, state } }: { arena: Arena }) {
   const busy = state.status === 'connecting';
   return (
     <>
-      <p className="panel-sub">部屋主が選んだ譜面を、全員が同じ時刻に始めて EX スコアを競います。BMS は、持っていない人にだけ譜面の中身（ノーツの並び）が届きます。生成した譜面は、全員が手元で同じものを作ります。</p>
+      <p className="panel-sub">1人ずつ順番に選んだ譜面を、全員が同じ時刻に始めて EX スコアを競います。BMS は、持っていない人にだけ譜面の中身（ノーツの並び）が届きます。生成した譜面は、全員が手元で同じものを作ります。</p>
       <div className="bms-tools">
         <label className="panel-sub">名前 <input type="text" maxLength={24} value={player.name} onChange={(e) => setPlayer({ ...player, name: e.target.value })} /></label>
         <label className="panel-sub">中継サーバー <input type="text" value={server} onChange={(e) => setServer(e.target.value)} /></label>
@@ -108,6 +108,9 @@ export function ArenaView({ arena, current, savedCharts, settings }: ArenaViewPr
   };
   const me = room?.players.find((p) => p.id === myId);
   const isHost = room?.hostId === myId;
+  const isPicker = room?.pickerId === myId;
+  const picker = room?.players.find((p) => p.id === room.pickerId)?.name;
+  const over = room ? room.songs >= room.songTotal : false;
   const everyoneReady = room?.players.every((p) => p.state === 'ready');
   const chart = room?.chart;
   const { chartStatus } = state;
@@ -137,16 +140,16 @@ export function ArenaView({ arena, current, savedCharts, settings }: ArenaViewPr
         <>
           <div className="bms-tools">
             <span>部屋番号 <strong className="arena-code">{room.code}</strong></span>
-            <span className="panel-sub">{room.players.length} / {MAX_PLAYERS} 人</span>
+            <span className="panel-sub">{room.players.length} / {room.size} 人</span>
             <button className="btn btn-sm" onClick={() => client.disconnect()}>部屋を出る</button>
           </div>
 
           {room.phase !== 'lobby' ? (
             <>
-              <h3 className="folder-heading">{room.phase === 'result' ? '結果' : '対戦中'}</h3>
+              <h3 className="folder-heading">{room.phase !== 'result' ? `対戦中（${room.songs + 1}/${room.songTotal}曲目）` : over ? '最終結果' : `結果（${room.songs}/${room.songTotal}曲）`}</h3>
               <StandingsTable room={room} myId={myId} />
-              <p className="panel-sub">成績は、サーバーが打鍵から採点し直して確かめたものです。確かめられない成績には、順位を付けません。順位は{isPlain(room.rates) ? ' EX スコア' : `、EX スコアにゲージの倍率（${ratesText(room.rates)}）を掛けた点数`}だけで決め、同点なら同じ順位です。</p>
-              {room.phase === 'result' && (isHost ? <button className="btn btn-sm btn-primary" onClick={() => client.send({ type: 'lobby' })}>次の対戦へ</button> : <p className="panel-sub">部屋主が次の対戦へ進めるのを待っています。</p>)}
+              <p className="panel-sub">成績は、サーバーが打鍵から採点し直して確かめたものです。確かめられない成績には、順位を付けません。順位は{room.ratesOn ? `、EX スコアに倍率（${ratesText(room.rates)}）を掛けた点数` : ' EX スコア'}だけで決め、同点なら同じ順位です。</p>
+              {room.phase === 'result' && (isHost ? <button className="btn btn-sm btn-primary" onClick={() => client.send({ type: 'lobby' })}>{over ? '次の試合へ' : '次の曲へ'}</button> : <p className="panel-sub">部屋主が次へ進めるのを待っています。</p>)}
             </>
           ) : (
             <>
@@ -158,18 +161,34 @@ export function ArenaView({ arena, current, savedCharts, settings }: ArenaViewPr
                 ))}
               </ul>
               <p className="panel-sub">
-                曲ごとに1位は2点、2位は1点、3位と4位は0点です。同じ順位なら同じ点が入り、最終的な順位は合計点で決まります。{room.songs > 0 && `いまは ${room.songs}曲の合計です。`}
-                {isHost && room.songs > 0 && <button className="btn btn-sm" onClick={() => client.send({ type: 'reset-points' })}>合計点を0に戻す</button>}
+                曲ごとに1位は2点、2位は1点、3位から下は0点です。同じ順位なら同じ点が入り、全曲の合計点で順位が決まります。{room.songs > 0 && (over ? '全員が選び終えたので、これが最終結果です。次に始めると、新しい試合になります。' : `いまは ${room.songs}/${room.songTotal}曲の合計です。`)}
+                {isHost && room.songs > 0 && <button className="btn btn-sm" onClick={() => client.send({ type: 'restart' })}>試合を最初からやり直す</button>}
               </p>
               <h3 className="folder-heading">対戦の条件</h3>
-              {isHost ? <GaugeRatesEditor rates={room.rates} onChange={(rates) => client.send({ type: 'rates', rates })} /> : <p className="panel-sub">ゲージごとの倍率: {ratesText(room.rates)}</p>}
-              <h3 className="folder-heading">対戦する譜面</h3>
+              {isHost ? (
+                <>
+                  <div className="bms-tools" role="group" aria-label="部屋の人数">
+                    <span className="panel-sub">部屋の人数</span>
+                    {ROOM_SIZES.map((n) => <button key={n} className={`pill ${n === room.size ? 'active' : ''}`} aria-pressed={n === room.size} disabled={n < room.players.length} onClick={() => client.send({ type: 'size', size: n })}>{n}人</button>)}
+                  </div>
+                  <div className="bms-tools" role="group" aria-label="1試合の曲数">
+                    <span className="panel-sub">1試合の曲数</span>
+                    <button className={`pill ${room.songCount === null ? 'active' : ''}`} aria-pressed={room.songCount === null} onClick={() => client.send({ type: 'song-count', count: null })}>人数分（1人1曲ずつ選ぶ）</button>
+                    <button className={`pill ${room.songCount !== null ? 'active' : ''}`} aria-pressed={room.songCount !== null} onClick={() => client.send({ type: 'song-count', count: Math.max(room.songs + 1, room.songTotal) })}>決めた曲数</button>
+                    {room.songCount !== null && <InlineNumberInput value={room.songCount} min={room.songs + 1} max={MAX_SONG_COUNT} unit="曲" onChange={(count) => client.send({ type: 'song-count', count })} />}
+                  </div>
+                  <ClearRatesEditor on={room.ratesOn} rates={room.rates} onChange={(on, rates) => client.send({ type: 'rates', on, rates })} />
+                </>
+              ) : (
+                <p className="panel-sub">1試合 {room.songTotal}曲{room.songCount === null && '（人数分。1人1曲ずつ選ぶ）'} ／ 倍率: {ratesText(room.ratesOn ? room.rates : null)}</p>
+              )}
+              <h3 className="folder-heading">{over ? 1 : room.songs + 1}曲目の譜面（{isPicker ? 'あなた' : picker}が選ぶ番）</h3>
               {chart ? (
                 <ChartLine chart={chart} status={chartStatus} />
               ) : (
-                <p className="panel-sub">{isHost ? '下から譜面を選んでください。' : '部屋主が譜面を選ぶのを待っています。'}</p>
+                <p className="panel-sub">{isPicker ? '下から譜面を選んでください。' : `${picker} が譜面を選ぶのを待っています。${isHost ? '代わりに下から選ぶこともできます。' : ''}`}</p>
               )}
-              {isHost && (
+              {(isPicker || isHost) && (
                 <div className="bms-tools">
                   <button className="btn btn-sm" onClick={() => propose(current)}>今のトレーニング設定の譜面にする</button>
                   {savedCharts.length > 0 && (
@@ -187,7 +206,7 @@ export function ArenaView({ arena, current, savedCharts, settings }: ArenaViewPr
                   )}
                 </div>
               )}
-              {isHost && <BmsPicker shared={room.library.shared} onPick={(song) => void proposeBms(song)} />}
+              {(isPicker || isHost) && <BmsPicker shared={room.library.shared} onPick={(song) => void proposeBms(song)} />}
               <div className="bms-tools" role="group" aria-label="自分の配置">
                 <span className="panel-sub">自分の配置</span>
                 {ARENA_PLACEMENTS.map((p) => (
@@ -197,7 +216,7 @@ export function ArenaView({ arena, current, savedCharts, settings }: ArenaViewPr
               <MatchGauge value={gauge} disabled={me?.state === 'ready'} onChange={setGauge} />
               <p className="panel-sub">同じ配置を選んだ人どうしは、RANDOM や S-RAN でも同じ並びになります。並びは部屋が対戦ごとに決めます。アシスト扱いになる配置（H-RAN、ALL-SCR、皿抜きなど）は選べません。</p>
               <div className="bms-tools">
-                <button className="btn btn-sm btn-primary" disabled={!usable} onClick={() => attempt(() => client.ready(me?.state !== 'ready', { placement, ...gauge }))}>
+                <button className="btn btn-sm btn-primary" disabled={!usable || !chart} onClick={() => attempt(() => client.ready(me?.state !== 'ready', { placement, ...gauge }))}>
                   {me?.state === 'ready' ? '準備を取り消す' : '準備完了'}
                 </button>
                 {isHost && <button className="btn btn-sm btn-primary" disabled={!everyoneReady} onClick={() => client.send({ type: 'start' })}>対戦を始める</button>}

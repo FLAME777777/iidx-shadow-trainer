@@ -1,4 +1,5 @@
 import type { GaugeFloor, KeptShift } from './gaugeShift';
+import type { Stage } from './versus/clearRates';
 import type { JudgeWindows } from './judge';
 import type {
   BpmSegment,
@@ -98,6 +99,8 @@ export interface RunRecord {
   gaugeShift?: KeptShift;
   /** under と best が下がる、いちばん下。NORMAL より下がなかったころの記録にはなく、normal とみなす */
   gaugeFloor?: GaugeFloor;
+  /** 達成した段階（MATCH-002）。大会の自己ベスト選びに使う。受け取った側は、打鍵から求め直す */
+  stage?: Stage;
   /** 使った判定幅。選べるようになる前の記録にはなく、normal とみなす */
   judgeTiming?: { id: JudgeTiming; windows: JudgeWindows };
   initialRate: number;

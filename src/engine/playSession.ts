@@ -1,6 +1,7 @@
 import { computeChartHash } from './chartHash';
 import { isBmsCn } from './cnBms';
 import { keepsShift } from './gaugeShift';
+import { stageOf } from './versus/clearRates';
 import { InputLog } from './inputLog';
 import { JUDGE_TIMINGS, JudgeEngine } from './judge';
 import { GENERATOR_VERSION, JUDGE_VERSION, PLACEMENT_VERSION } from './limits';
@@ -285,6 +286,7 @@ export class PlaySession {
       gamepadId: run.env.gamepadId,
       estimatedHz: run.env.estimatedHz,
       digest: buildDigest(this.judge),
+      stage: stageOf(this.judge.getSnapshot(), outcome === 'full'),
       entry: this.buildEntry(run, chart, outcome),
     };
     this.onRun({
