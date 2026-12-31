@@ -3,7 +3,8 @@ import { storageKey } from '../identity';
 import { GENERATOR_VERSION } from '../limits';
 import type { RunRecord } from '../runTypes';
 import { ABILITY_VERSION } from './settings';
-import type { ClearLamp, GaugeType, GeneratorConfig } from '../types';
+import { isSelectGauge } from '../gaugeShift';
+import type { ClearLamp, GeneratorConfig, SelectGauge } from '../types';
 import type { Domain } from './domains';
 import type { Practice, PracticeStage } from './practice';
 import { storage } from '../../platform/storage';
@@ -21,15 +22,15 @@ export interface PracticeEntry {
   chart: string;
   model: string;
   /** アプリにあるゲージごとの、取れる見込み */
-  chances: Record<GaugeType, number>;
+  chances: Record<SelectGauge, number>;
 }
 
 const KEY = storageKey('practice-log');
 const MAX = 500;
 
-export const GAUGE_LAMPS: Record<GaugeType, TargetLamp> = { normal: 'CLEAR', hard: 'HARD', 'ex-hard': 'EX-HARD' };
-const ORDER: readonly ClearLamp[] = ['FAILED', 'CLEAR', 'HARD CLEAR', 'EX-HARD CLEAR', 'FULL COMBO'];
-const NEEDED: Record<GaugeType, ClearLamp> = { normal: 'CLEAR', hard: 'HARD CLEAR', 'ex-hard': 'EX-HARD CLEAR' };
+export const GAUGE_LAMPS: Record<SelectGauge, TargetLamp> = { normal: 'CLEAR', hard: 'HARD', 'ex-hard': 'EX-HARD' };
+const ORDER: readonly ClearLamp[] = ['FAILED', 'ASSIST CLEAR', 'EASY CLEAR', 'CLEAR', 'HARD CLEAR', 'EX-HARD CLEAR', 'FULL COMBO'];
+const NEEDED: Record<SelectGauge, ClearLamp> = { normal: 'CLEAR', hard: 'HARD CLEAR', 'ex-hard': 'EX-HARD CLEAR' };
 
 /** 設定は項目の順番が変わりうるので、並べ替えてから鍵にする */
 const chartKey = (config: GeneratorConfig, generator: string): string =>
@@ -81,7 +82,8 @@ export function checkPractices(entries: readonly PracticeEntry[], runs: readonly
     if (!run || run.startedAt < e.at || seen.has(e.chart)) continue;
     seen.add(e.chart);
     const check = checks.get(e.stage)!;
-    const gauge = run.entry.gaugeType;
+    // NORMAL より下まで移ったプレイは、NORMAL を取りにいって届かなかったものとして数える
+    const gauge = isSelectGauge(run.entry.gaugeType) ? run.entry.gaugeType : 'normal';
     check.attempts++;
     check.expected += e.chances[gauge];
     if (ORDER.indexOf(run.entry.clearLamp) >= ORDER.indexOf(NEEDED[gauge])) check.cleared++;

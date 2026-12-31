@@ -1,9 +1,9 @@
-import { MATCH_SHIFTS } from '../engine/gaugeShift';
-import type { GaugeType, MatchShift } from '../engine/types';
+import { MATCH_SHIFTS, SELECT_GAUGES } from '../engine/gaugeShift';
+import type { MatchShift, SelectGauge } from '../engine/types';
 import { GAUGE_LABELS, MATCH_SHIFT_LABELS } from './ruleLabels';
 
 export interface MatchGaugeChoice {
-  gaugeType: GaugeType;
+  gaugeType: SelectGauge;
   gaugeShift: MatchShift;
 }
 
@@ -14,16 +14,20 @@ export function MatchGauge({ value, disabled = false, onChange }: { value: Match
     <>
       <div className="bms-tools" role="group" aria-label="自分のゲージ">
         <span className="panel-sub">自分のゲージ</span>
-        {(['normal', 'hard', 'ex-hard'] as const).map((g) => (
+        {SELECT_GAUGES.map((g) => (
           <button key={g} className={`pill ${g === gaugeType ? 'active' : ''}`} aria-pressed={g === gaugeType} disabled={disabled} onClick={() => onChange({ gaugeType: g, gaugeShift })}>{GAUGE_LABELS[g]}</button>
         ))}
       </div>
       <div className="bms-tools" role="group" aria-label="ゲージがなくなったら">
         <span className="panel-sub">ゲージがなくなったら</span>
         {MATCH_SHIFTS.map((s) => (
-          <button key={s} className={`pill ${s === gaugeShift ? 'active' : ''}`} aria-pressed={s === gaugeShift} disabled={disabled || gaugeType === 'normal'} onClick={() => onChange({ gaugeType, gaugeShift: s })}>{MATCH_SHIFT_LABELS[s]}</button>
+          <button key={s} className={`pill ${s === gaugeShift ? 'active' : ''}`} aria-pressed={s === gaugeShift} disabled={disabled} onClick={() => onChange({ gaugeType, gaugeShift: s })}>{MATCH_SHIFT_LABELS[s]}</button>
         ))}
-        {gaugeType === 'normal' && <span className="panel-sub">NORMAL は、なくなりません</span>}
+        <span className="panel-sub">
+          {gaugeShift === 'under'
+            ? 'EX-HARD → HARD → NORMAL → EASY → ASSIST EASY のうち、選んだゲージから下で、クリアできるいちばん上のものになります'
+            : gaugeType === 'normal' && 'NORMAL はなくならないので、最後まで反応します'}
+        </span>
       </div>
     </>
   );

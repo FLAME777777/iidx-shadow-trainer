@@ -11,8 +11,8 @@ import type {
   JudgeTiming,
   LaneHit,
 } from './types';
-import { GAUGE_LADDER, pickGauge } from './gaugeShift';
-import type { KeptShift, MovingShift } from './gaugeShift';
+import { GAUGE_LADDER, pickGauge, startOf } from './gaugeShift';
+import type { GaugeFloor, KeptShift, MovingShift } from './gaugeShift';
 
 /** 判定幅（ms、前後それぞれ） */
 export interface JudgeWindow {
@@ -111,6 +111,16 @@ interface HellNote {
 
 const HELL_TICK_BEATS = 0.25;
 
+/**
+ * 0にならないゲージの減り方。easy と assist-easy は beatoraja（SEVENKEYS）の値で、本家の値が取れたら置き換える（AID-011）。
+ * 増え方と始まりの値は、どれも normal と同じ。
+ */
+const GROOVE_DAMAGE: Readonly<Partial<Record<GaugeType, { bad: number; miss: number; emptyPoor: number }>>> = {
+  'assist-easy': { bad: 1.5, miss: 3, emptyPoor: 0.5 },
+  easy: { bad: 1.5, miss: 4.5, emptyPoor: 1 },
+  normal: { bad: 4, miss: 6, emptyPoor: 2 },
+};
+
 export class JudgeEngine {
   private readonly emptyPoorAnywhere: boolean;
 
@@ -131,6 +141,7 @@ export class JudgeEngine {
 
   /** 選んだゲージ。自動の切り替えがなければ、gaugeType と同じ */
   private selectedGauge: GaugeType = 'normal';
+  private gaugeFloor: GaugeFloor = 'assist-easy';
   private shift: MovingShift | null = null;
   /** ゲージがなくなったら、ノーツを反応させない */
   private freezes = false;
@@ -173,8 +184,10 @@ export class JudgeEngine {
     notes: ChartNote[],
     gaugeType: GaugeType,
     windows: JudgeWindows = JUDGE_TIMINGS.normal,
-    shift: KeptShift | null = null
+    shift: KeptShift | null = null,
+    floor: GaugeFloor = 'assist-easy'
   ): void {
+    this.gaugeFloor = floor;
     this.windows = windows;
     this.freezes = shift === 'freeze';
     this.shift = shift === 'freeze' ? null : shift;
@@ -294,7 +307,7 @@ export class JudgeEngine {
     if (this.shift) return this.shiftGauge();
     this.gaugeType = gaugeType;
     if (this.judgedCount === 0) {
-      this.gauge = gaugeType === 'normal' ? 22 : 100;
+      this.gauge = startOf(gaugeType);
       this.gaugeDead = false;
       this.gaugeDeadAtMs = null;
       this.gaugeHistory = [{ timeMs: 0, gauge: this.gauge }];
@@ -624,13 +637,13 @@ export class JudgeEngine {
 
   private resetMetricsOnly(originMs: number): void {
     this.gaugeType = this.selectedGauge;
-    this.gauge = this.gaugeType === 'normal' ? 22 : 100;
+    this.gauge = startOf(this.gaugeType);
     this.gaugeDead = false;
     this.gaugeDeadAtMs = null;
     this.lastGaugeSampleMs = originMs;
     this.gaugeHistory = [{ timeMs: Math.max(0, Math.round(originMs)), gauge: this.gauge }];
     this.runningGauges = !this.shift ? [] : GAUGE_LADDER.map((type) => {
-      const value = type === 'normal' ? 22 : 100;
+      const value = startOf(type);
       return { type, value, deadAtMs: null, history: [{ timeMs: Math.max(0, Math.round(originMs)), gauge: value }] };
     });
     this.shiftGauge();
@@ -786,13 +799,14 @@ export class JudgeEngine {
   private nextGauge(type: GaugeType, now: number, judge: JudgeKind, isEmptyPoor: boolean): number {
     const n = Math.max(100, this.totalJudgements);
     let gauge = now;
-    if (type === 'normal') {
+    const damage = GROOVE_DAMAGE[type];
+    if (damage) {
       const gain = Math.max(0.16, Math.min(1.5, (260 + 0.16 * n) / n));
       if (judge === 'PGREAT' || judge === 'GREAT') gauge += gain;
       else if (judge === 'GOOD') gauge += gain * 0.5;
-      else if (judge === 'BAD') gauge -= 4.0;
-      else if (isEmptyPoor) gauge -= 2.0;
-      else gauge -= 6.0;
+      else if (judge === 'BAD') gauge -= damage.bad;
+      else if (isEmptyPoor) gauge -= damage.emptyPoor;
+      else gauge -= damage.miss;
       return Math.max(2, Math.min(100, gauge));
     }
 
@@ -807,11 +821,11 @@ export class JudgeEngine {
     return Math.max(0, Math.min(100, gauge));
   }
 
-  /** ゲージの自動の切り替え。3つを同時に進めておき、使うものを選び直す */
+  /** ゲージの自動の切り替え。全部を同時に進めておき、使うものを選び直す */
   private shiftGauge(): void {
     if (!this.shift) return;
     const values = Object.fromEntries(this.runningGauges.map((g) => [g.type, g.value])) as Record<GaugeType, number>;
-    const type = pickGauge(this.shift, this.selectedGauge, values);
+    const type = pickGauge(this.shift, this.selectedGauge, values, this.gaugeFloor);
     const g = this.runningGauges.find((x) => x.type === type)!;
     this.gaugeType = type;
     this.gauge = g.value;

@@ -1,3 +1,4 @@
+import { isGaugeType } from './gaugeShift';
 import { isJudgeTiming } from './judge';
 import { MIXABLE_MODE_LABELS, applyLevelScaling } from './generator';
 import { storageKey } from './identity';
@@ -41,6 +42,8 @@ const VALID_LAMPS: ClearLamp[] = [
   'EX-HARD CLEAR',
   'HARD CLEAR',
   'CLEAR',
+  'EASY CLEAR',
+  'ASSIST CLEAR',
   'FAILED',
   'PRACTICE',
 ];
@@ -254,7 +257,7 @@ export function sanitizeHistoryEntry(item: Record<string, unknown>): PlayHistory
     ? (item.clearLamp as ClearLamp)
     : 'PRACTICE';
   const gaugeType: GaugeType =
-    item.gaugeType === 'hard' || item.gaugeType === 'ex-hard' || item.gaugeType === 'normal'
+    isGaugeType(item.gaugeType)
       ? item.gaugeType
       : 'normal';
 

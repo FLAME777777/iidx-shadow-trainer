@@ -275,6 +275,7 @@ export class PlaySession {
       outcome,
       initialGaugeType: run.initialGaugeType,
       ...(keepsShift(run.gaugeShift) ? { gaugeShift: run.gaugeShift } : {}),
+      ...(run.gaugeShift === 'under' || run.gaugeShift === 'best' ? { gaugeFloor: 'assist-easy' as const } : {}),
       judgeTiming: { id: run.judgeTiming, windows: structuredClone(JUDGE_TIMINGS[run.judgeTiming]) },
       initialRate: run.env.rate,
       initialNoteCount: run.initialNoteCount,

@@ -42,7 +42,7 @@ export function recordOfHistory(h: ChartHistory): ChartRecord {
   };
 }
 
-const APP_LAMPS: Partial<Record<string, BmsLamp>> = { FAILED: 'FAILED', CLEAR: 'CLEAR', 'HARD CLEAR': 'HARD', 'EX-HARD CLEAR': 'EX-HARD', 'FULL COMBO': 'FULL COMBO' };
+const APP_LAMPS: Partial<Record<string, BmsLamp>> = { FAILED: 'FAILED', 'ASSIST CLEAR': 'ASSIST', 'EASY CLEAR': 'EASY', CLEAR: 'CLEAR', 'HARD CLEAR': 'HARD', 'EX-HARD CLEAR': 'EX-HARD', 'FULL COMBO': 'FULL COMBO' };
 
 /** アシスト扱いの配置や、遅くしたプレイは、クリアしても ASSIST までにする。スコアにも数えない */
 const isAssisted = (r: RunRecord): boolean => !ARENA_PLACEMENTS.includes(r.placement) || r.initialRate < 1 || r.controls.some((c) => c.type === 'rate');

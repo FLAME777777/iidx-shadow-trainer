@@ -1,3 +1,4 @@
+import { GAUGE_BORDER, GAUGE_LABELS } from './gaugeShift';
 import { JUDGE_ORDER } from './playAnalysis';
 import type { PlayResultPayload, PlaySide } from './types';
 import { saveFile } from '../platform/files';
@@ -77,9 +78,10 @@ export function drawResultImage(ctx: CanvasRenderingContext2D, result: PlayResul
   });
 
   const end = Math.max(1, result.chartDurationMs);
-  card(32, 364, 560, 270, `ゲージ（${s.gaugeType.toUpperCase()} ${s.gauge.toFixed(0)}%）`);
+  card(32, 364, 560, 270, `ゲージ（${GAUGE_LABELS[s.gaugeType]} ${s.gauge.toFixed(0)}%）`);
   ctx.fillStyle = COLORS.line;
-  if (s.gaugeType === 'normal') ctx.fillRect(48, 404 + 214 * 0.2, 528, 1);
+  const border = GAUGE_BORDER[s.gaugeType];
+  if (border !== undefined) ctx.fillRect(48, 404 + 214 * (1 - border / 100), 528, 1);
   line(result.gaugeHistory.map((g) => ({ x: g.timeMs / end, y: g.gauge / 100 })), 48, 404, 528, 214, COLORS.mine);
 
   card(608, 364, 560, 270, best ? 'スコアの伸び方（青＝今回 ／ 橙の点線＝自己ベスト）' : 'スコアの伸び方');

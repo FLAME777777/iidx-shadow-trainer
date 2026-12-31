@@ -85,8 +85,8 @@ describe('ほかのゲージでの結果', () => {
   it('遊んだゲージの結果は記録と一致し、ほかのゲージはそのゲージで遊んだときと同じになる', () => {
     const [normal, hard] = [play('normal', 4), play('hard', 4)];
     const outcomes = gaugeOutcomes(normal);
-    expect(outcomes.map((o) => o.gaugeType)).toEqual(['normal', 'hard', 'ex-hard']);
-    expect(outcomes[0]).toMatchObject({ gauge: normal.record.digest.gauge, lamp: normal.record.entry.clearLamp });
-    expect(outcomes[1]).toMatchObject({ gauge: hard.record.digest.gauge, deadAtMs: hard.record.digest.gaugeDeadAtMs, lamp: hard.record.entry.clearLamp });
+    expect(outcomes.map((o) => o.gaugeType)).toEqual(['assist-easy', 'easy', 'normal', 'hard', 'ex-hard']);
+    expect(outcomes[2]).toMatchObject({ gauge: normal.record.digest.gauge, lamp: normal.record.entry.clearLamp });
+    expect(outcomes[3]).toMatchObject({ gauge: hard.record.digest.gauge, deadAtMs: hard.record.digest.gaugeDeadAtMs, lamp: hard.record.entry.clearLamp });
   });
 });

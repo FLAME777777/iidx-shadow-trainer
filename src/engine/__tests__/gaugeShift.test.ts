@@ -17,8 +17,8 @@ import type { ChartNote, GaugeShift, GaugeType } from '../types';
 
 const CHART = generateChart({ ...DEFAULT_GENERATOR_CONFIG, measures: 32, seed: 3 });
 
-/** 最初の miss 個を逃し、残りを全部 PGREAT で叩く */
-function play(shift: GaugeShift, gauge: GaugeType, miss: number) {
+/** 最初の miss 個（と、late 番目から lateMiss 個）を逃し、残りを全部 PGREAT で叩く */
+function play(shift: GaugeShift, gauge: GaugeType, miss: number, late = 0, lateMiss = 0) {
   const bundles: RunBundle[] = [];
   const s = new PlaySession(() => ({ settings: DEFAULT_PLAY_SETTINGS, rate: 1, gamepadId: null, estimatedHz: 60, appVersion: 't' }), (b) => bundles.push(b));
   s.setGaugeShift(shift);
@@ -27,7 +27,7 @@ function play(shift: GaugeShift, gauge: GaugeType, miss: number) {
   const seen: GaugeType[] = [s.judge.getSnapshot().gaugeType];
   let failedAt: number | null = null;
   CHART.notes.forEach((n, i) => {
-    if (i >= miss) s.input({ lane: n.l, kind: 'press', source: 'gamepad', chartMs: n.timeMs, perfMs: n.timeMs, quantMs: 1 }, true);
+    if (i >= miss && !(i >= late && i < late + lateMiss)) s.input({ lane: n.l, kind: 'press', source: 'gamepad', chartMs: n.timeMs, perfMs: n.timeMs, quantMs: 1 }, true);
     s.frame(n.timeMs, n.timeMs);
     const { gaugeType } = s.judge.getSnapshot();
     if (seen.at(-1) !== gaugeType) seen.push(gaugeType);
@@ -40,11 +40,18 @@ function play(shift: GaugeShift, gauge: GaugeType, miss: number) {
 
 describe('ゲージが0になったときの扱い（beatoraja の Gauge Auto Shift）', () => {
   it('選び方: under は選んだものから下、best は選んだものに関係なく、groove はすぐ NORMAL', () => {
-    const v = (normal: number, hard: number, ex: number) => ({ normal, hard, 'ex-hard': ex });
+    const v = (normal: number, hard: number, ex: number, easy = 0, assist = 0) => ({ 'assist-easy': assist, easy, normal, hard, 'ex-hard': ex });
     expect(pickGauge('under', 'ex-hard', v(90, 50, 10))).toBe('ex-hard');
     expect(pickGauge('under', 'ex-hard', v(90, 50, 0))).toBe('hard');
     expect(pickGauge('under', 'hard', v(90, 50, 10))).toBe('hard');
-    expect(pickGauge('under', 'ex-hard', v(10, 0, 0))).toBe('normal');
+    // HARD の下も、NORMAL → EASY → ASSIST EASY の順に下がり、値が戻れば上がる（AID-011）
+    expect(pickGauge('under', 'ex-hard', v(80, 0, 0, 90, 95))).toBe('normal');
+    expect(pickGauge('under', 'ex-hard', v(79.9, 0, 0, 80, 95))).toBe('easy');
+    expect(pickGauge('under', 'ex-hard', v(70, 0, 0, 79.9, 95))).toBe('assist-easy');
+    expect(pickGauge('under', 'ex-hard', v(2, 0, 0, 2, 2))).toBe('assist-easy');
+    expect(pickGauge('best', 'normal', v(2, 0, 0, 85, 90))).toBe('easy');
+    // NORMAL より下がなかったころの記録
+    expect(pickGauge('under', 'ex-hard', v(10, 0, 0, 90, 95), 'normal')).toBe('normal');
     expect(pickGauge('best', 'normal', v(22, 100, 100))).toBe('ex-hard');
     expect(pickGauge('groove', 'ex-hard', v(22, 50, 0))).toBe('normal');
     expect(pickGauge('groove', 'ex-hard', v(22, 50, 1))).toBe('ex-hard');
@@ -53,15 +60,51 @@ describe('ゲージが0になったときの扱い（beatoraja の Gauge Auto Sh
   it('EX-HARD は6回、HARD は14回以内の見逃しで0になる譜面で、設定ごとの進み方が変わる', () => {
     // 8個逃すと EX-HARD だけが、30個逃すと HARD も0になる
     expect(play('under', 'ex-hard', 8)).toMatchObject({ seen: ['ex-hard', 'hard'], lamp: 'HARD CLEAR', failedAt: null });
-    expect(play('under', 'ex-hard', 30)).toMatchObject({ seen: ['ex-hard', 'hard', 'normal'], failedAt: null });
+    expect(play('under', 'ex-hard', 30)).toMatchObject({ seen: ['ex-hard', 'hard', 'assist-easy', 'normal'], lamp: 'CLEAR', failedAt: null });
     expect(play('groove', 'ex-hard', 8).seen).toEqual(['ex-hard', 'normal']);
     expect(play('best', 'normal', 8)).toMatchObject({ seen: ['ex-hard', 'hard'], lamp: 'HARD CLEAR' });
-    expect(play('under', 'normal', 8).seen).toEqual(['normal']);
+    // NORMAL も、80% に届くまでは下のゲージになる
+    expect(play('under', 'normal', 8).seen).toEqual(['assist-easy', 'normal']);
+    // HARD がなくなり、満タンの NORMAL になった後、最後の何個かを逃すと、EASY → ASSIST EASY の順に下がる
+    const last = (n: number) => play('under', 'ex-hard', 30, CHART.notes.length - n, n).lamp;
+    expect([last(3), last(4), last(9), last(14)]).toEqual(['CLEAR', 'EASY CLEAR', 'ASSIST CLEAR', 'FAILED']);
     expect(play('continue', 'ex-hard', 8)).toMatchObject({ seen: ['ex-hard'], lamp: 'FAILED', failedAt: null });
     const end = play('end', 'ex-hard', 8);
     expect(end.failedAt).toBeGreaterThanOrEqual(5);
     expect(end.failedAt).toBeLessThan(12);
     expect(play('end', 'normal', 30).failedAt).toBeNull();
+  });
+
+  it('曲の終わりの％で、EASY CLEAR と ASSIST CLEAR が付く。減り方は ASSIST EASY < EASY < NORMAL', () => {
+    const { snapshot } = play('continue', 'normal', 0);
+    const lamp = (gaugeType: GaugeType, gauge: number) => determineClearLamp({ ...snapshot, gaugeType, gauge, counts: { ...snapshot.counts, BAD: 1 } }, true);
+    expect([lamp('easy', 80), lamp('easy', 79.9), lamp('assist-easy', 60), lamp('assist-easy', 59.9), lamp('normal', 80)]).toEqual(['EASY CLEAR', 'FAILED', 'ASSIST CLEAR', 'FAILED', 'CLEAR']);
+    const after = (gauge: GaugeType) => {
+      const judge = new JudgeEngine();
+      judge.reset(CHART.notes, gauge);
+      judge.update(CHART.notes[2].timeMs + 1000, 0);
+      const n = judge.getSnapshot().counts.POOR;
+      return [judge.getSnapshot().gauge, n];
+    };
+    const n = after('normal')[1];
+    expect(n).toBeGreaterThan(1);
+    expect([after('assist-easy')[0], after('easy')[0], after('normal')[0]]).toEqual([22 - 3 * n, 22 - 4.5 * n, 22 - 6 * n].map((v) => Math.max(2, v)));
+  });
+
+  it('NORMAL より下がなかったころの記録は、そのころのまま採点し直せる', () => {
+    const { bundle } = play('under', 'ex-hard', 30);
+    expect(bundle.record.gaugeFloor).toBe('assist-easy');
+    const { gaugeFloor: _, ...old } = bundle.record;
+    const seen = replayRun({ ...bundle, record: { ...old, finalWatermarkMs: null } }).getSnapshot().gaugeType;
+    expect(['normal']).toContain(seen);
+    const judge = new JudgeEngine();
+    judge.reset(CHART.notes, 'ex-hard', undefined, 'under', 'normal');
+    judge.update(CHART.notes[40].timeMs, 0);
+    expect(judge.getSnapshot().gaugeType).toBe('normal');
+    judge.reset(CHART.notes, 'ex-hard', undefined, 'under');
+    judge.update(CHART.notes[40].timeMs, 0);
+    expect(judge.getSnapshot().gaugeType).toBe('assist-easy');
+    expect(play('continue', 'ex-hard', 2).bundle.record.gaugeFloor).toBeUndefined();
   });
 
   it('移った後のゲージは、最初からそのゲージだったときと同じ値と推移になる', () => {
@@ -82,7 +125,7 @@ describe('ゲージが0になったときの扱い（beatoraja の Gauge Auto Sh
     const raw = JSON.parse(serializeBundle(play('under', 'hard', 8).bundle));
     raw.record.gaugeShift = 'x';
     expect(() => parseBundle(raw)).toThrow('ゲージ');
-    expect(gaugeOutcomes(play('best', 'normal', 8).bundle).map((o) => o.lamp)).toEqual(['CLEAR', 'HARD CLEAR', 'FAILED']);
+    expect(gaugeOutcomes(play('best', 'normal', 8).bundle).map((o) => o.lamp)).toEqual(['ASSIST CLEAR', 'EASY CLEAR', 'CLEAR', 'HARD CLEAR', 'FAILED']);
   });
 });
 

@@ -1,3 +1,4 @@
+import { GAUGE_LABELS, isCleared } from '../../engine/gaugeShift';
 import type { GaugeType, JudgeLiveSnapshot } from '../../engine/types';
 import { Live } from '../../liveStore';
 import type { LiveStore } from '../../liveStore';
@@ -8,9 +9,9 @@ const gaugeFillClass = (gaugeType: GaugeType, gauge: number, dead: boolean): str
     ? 'ex-hard'
     : gaugeType === 'hard'
       ? 'hard'
-      : gauge >= 80
+      : isCleared(gaugeType, gauge)
         ? 'normal-clear'
-        : 'normal-low';
+        : `${gaugeType}-low`;
 
 /** レーンの真下に出す、ゲージとスコア */
 export function GaugeBox({ judgeStore }: { judgeStore: LiveStore<JudgeLiveSnapshot> }) {
@@ -18,7 +19,7 @@ export function GaugeBox({ judgeStore }: { judgeStore: LiveStore<JudgeLiveSnapsh
     <Live store={judgeStore}>{(j) => (
       <>
         <div className="gauge-row">
-          <span className="hud-label">{j.gaugeType.toUpperCase()} {j.gaugeDead ? '(DEAD)' : ''}</span>
+          <span className="hud-label">{GAUGE_LABELS[j.gaugeType]} {j.gaugeDead ? '(DEAD)' : ''}</span>
           <strong style={{ color: j.gaugeDead ? '#f87171' : '#f8fafc' }}>{j.gauge.toFixed(0)}%</strong>
         </div>
         <div className="gauge-track">

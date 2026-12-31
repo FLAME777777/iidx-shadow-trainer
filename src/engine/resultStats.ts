@@ -1,6 +1,8 @@
+import { isCleared } from './gaugeShift';
 import type {
   ChartNote,
   ClearLamp,
+  GaugeType,
   JudgeLiveSnapshot,
   JudgeRecord,
   LaneSyncStat,
@@ -26,6 +28,8 @@ function computeMeanAndSd(values: number[]): { meanMs: number | null; sdMs: numb
   };
 }
 
+const CLEAR_LAMPS: Record<GaugeType, ClearLamp> = { 'assist-easy': 'ASSIST CLEAR', easy: 'EASY CLEAR', normal: 'CLEAR', hard: 'HARD CLEAR', 'ex-hard': 'EX-HARD CLEAR' };
+
 export function determineClearLamp(
   snapshot: JudgeLiveSnapshot,
   completed: boolean
@@ -39,13 +43,7 @@ export function determineClearLamp(
     return 'FULL COMBO';
   }
 
-  if (snapshot.gaugeType === 'normal') {
-    return snapshot.gauge >= 80 ? 'CLEAR' : 'FAILED';
-  }
-  if (snapshot.gaugeType === 'hard') {
-    return !snapshot.gaugeDead && snapshot.gauge > 0 ? 'HARD CLEAR' : 'FAILED';
-  }
-  return !snapshot.gaugeDead && snapshot.gauge > 0 ? 'EX-HARD CLEAR' : 'FAILED';
+  return !snapshot.gaugeDead && isCleared(snapshot.gaugeType, snapshot.gauge) ? CLEAR_LAMPS[snapshot.gaugeType] : 'FAILED';
 }
 
 export function buildTimingHistogram(deltasMs: number[]): TimingBin[] {

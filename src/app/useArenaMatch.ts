@@ -135,7 +135,7 @@ export function useArenaMatch({
     const id = setInterval(() => {
       if (!matchRef.current?.started) return;
       const s = session.judge.getSnapshot();
-      arenaClient.progress({ exScore: s.exScore, judged: s.judgedCount, combo: s.combo, bp: s.counts.BAD + s.counts.POOR, gauge: s.gauge, dead: s.gaugeDeadAtMs !== null });
+      arenaClient.progress({ exScore: s.exScore, judged: s.judgedCount, combo: s.combo, bp: s.counts.BAD + s.counts.POOR, gaugeType: s.gaugeType, gauge: s.gauge, dead: s.gaugeDeadAtMs !== null });
     }, PROGRESS_MS);
     return () => clearInterval(id);
   }, [arenaClient, session, startAt, matchRef]);

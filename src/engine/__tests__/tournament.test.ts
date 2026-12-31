@@ -9,6 +9,7 @@ import { DEFAULT_GENERATOR_CONFIG, DEFAULT_PLAY_SETTINGS } from '../share';
 import type { ChartData, ChartSource, GaugeShift, GaugeType, PlacementOption } from '../types';
 import { drawNumber, drawSeed, nextDraw } from '../versus/draws';
 import { bestRuns, createTournament, hasGenerated, mergeEntry, parseEntry, parseTournament, ruleProblems, serializeEntry, serializeTournament, songOf, standings } from '../versus/tournament';
+import { PLAIN_RATES } from '../versus/gaugeRates';
 import type { SongResult, TournamentEntry } from '../versus/tournament';
 
 const HOST = { id: '1'.repeat(32), name: '主催' };
@@ -200,13 +201,34 @@ describe('大会の順位', () => {
   const r = (exScore: number, bp: number, verified = true): SongResult => ({ exScore, bp, lamp: 'CLEAR', placement: 'regular', playedAt: NOW, verified, notes: [] });
   const e = (player: typeof A, ...results: (SongResult | null)[]): TournamentEntry => ({ player, results });
 
-  it('合計 EX、同点なら BP で並べ、まったく同じなら同じ順位にする', () => {
+  it('合計 EX だけで並べ、同点なら BP や曲数が違っても同じ順位にする', () => {
     const C = { id: 'c'.repeat(32), name: 'シー' };
     const D = { id: 'd'.repeat(32), name: 'ディー' };
     const table = standings([e(A, r(100, 9), r(100, 9)), e(B, r(120, 5), r(80, 5)), e(C, r(80, 5), r(120, 5)), e(D, null, null)]);
-    expect(table.map((s) => [s.player.name, s.rank])).toEqual([['ビー', 1], ['シー', 1], ['エー', 3]]);
-    // 1曲しか遊んでいない人が、BP の少なさで上になることはない
-    expect(standings([e(A, r(200, 0), null), e(B, r(100, 9), r(100, 9))])[0].player.name).toBe('ビー');
+    expect(table.map((s) => [s.player.name, s.rank])).toEqual([['エー', 1], ['ビー', 1], ['シー', 1]]);
+    expect(standings([e(A, r(200, 0), null), e(B, r(100, 9), r(100, 9)), e(C, r(199, 0), null)]).map((s) => s.rank)).toEqual([1, 1, 3]);
+  });
+
+  it('倍率を決めた大会では、終わったときのゲージの倍率を掛けて並べる', () => {
+    const rates = { ...PLAIN_RATES, 'ex-hard': 110 };
+    const on = (result: SongResult, gauge: GaugeType) => ({ ...result, gauge });
+    const table = standings([e(A, on(r(105, 0), 'normal')), e(B, on(r(100, 9), 'ex-hard'))], rates);
+    expect(table.map((s) => [s.player.name, s.rank, s.score, s.exScore])).toEqual([['ビー', 1, 11000, 100], ['エー', 2, 10500, 105]]);
+    // 端数で同点が割れない: 110 × 1.00 と 100 × 1.10
+    expect(standings([e(A, on(r(110, 0), 'normal')), e(B, on(r(100, 9), 'ex-hard'))], rates).map((s) => s.rank)).toEqual([1, 1]);
+    expect(mergeEntry([e(A, on(r(105, 0), 'normal'))], e(A, on(r(100, 9), 'ex-hard')), rates)[0].results[0]?.exScore).toBe(100);
+  });
+
+  it('倍率は大会IDに入る。使わない大会のIDと決まりは、倍率ができる前と同じ', () => {
+    const { gaugeType: _, ...rules } = RULES;
+    const make = (gaugeRates?: typeof PLAIN_RATES) => createTournament({ ...SPEC, rules: { ...rules, ...(gaugeRates ? { gaugeRates } : {}) } });
+    const weighed = make({ ...PLAIN_RATES, 'ex-hard': 110 });
+    expect(make(PLAIN_RATES)).toEqual(make());
+    expect('gaugeRates' in make().rules).toBe(false);
+    expect(weighed.id).not.toBe(make().id);
+    expect(parseTournament(serializeTournament(weighed))).toEqual(weighed);
+    expect(() => parseTournament(JSON.stringify({ ...(JSON.parse(serializeTournament(weighed)) as object), rules: make().rules }))).toThrow(/大会ID/);
+    expect(() => make({ ...PLAIN_RATES, hard: 49 })).toThrow(/倍率/);
   });
 
   it('何度送っても曲ごとのベストが残り、確かめた記録を優先する', () => {

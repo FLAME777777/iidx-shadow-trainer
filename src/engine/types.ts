@@ -78,7 +78,10 @@ export type InputSource = 'keyboard' | 'gamepad';
 export type InputEdgeKind = 'press' | 'release';
 
 export type JudgeKind = 'PGREAT' | 'GREAT' | 'GOOD' | 'BAD' | 'POOR';
-export type GaugeType = 'normal' | 'hard' | 'ex-hard';
+/** 遊ぶ前に選べるゲージ */
+export type SelectGauge = 'normal' | 'hard' | 'ex-hard';
+/** easy と assist-easy は、上のゲージから下がったときだけ使う（AID-011） */
+export type GaugeType = 'assist-easy' | 'easy' | SelectGauge;
 /** 判定幅の設定。normal は IIDX、easy は LR2 の EASY、hard は LR2 の HARD に合わせる */
 export type JudgeTiming = 'easy' | 'normal' | 'hard';
 export type NoteDesign = 'default' | 'simple' | 'pastel' | 'photon' | 'light';
@@ -408,7 +411,7 @@ export interface PlaySettings {
   metronomeOffbeatVolume: number;
   judgeEnabled: boolean;
   judgeTiming: JudgeTiming;
-  gaugeType: GaugeType;
+  gaugeType: SelectGauge;
   gaugeShift: GaugeShift;
   judgePositionPct: number;
   judgeStyle: JudgeStyle;
@@ -488,6 +491,8 @@ export type CaptureTarget =
   | 'EX-HARD CLEAR'
   | 'HARD CLEAR'
   | 'CLEAR'
+  | 'EASY CLEAR'
+  | 'ASSIST CLEAR'
   | 'FAILED'
   | 'PRACTICE';
 

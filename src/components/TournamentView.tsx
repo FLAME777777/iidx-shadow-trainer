@@ -8,6 +8,7 @@ import { loadRunBundle } from '../engine/runStore';
 import type { RunRecord } from '../engine/runTypes';
 import type { ChartData, ChartSource, JudgeTiming, PlacementOption, PlaySettings } from '../engine/types';
 import { nextDraw } from '../engine/versus/draws';
+import { PLAIN_RATES, scoreText } from '../engine/versus/gaugeRates';
 import { cleanName, loadProfile, saveProfile } from '../engine/versus/profile';
 import { loadTournaments, removeTournament, saveTournament } from '../engine/versus/rivalStore';
 import type { StoredTournament } from '../engine/versus/rivalStore';
@@ -15,6 +16,7 @@ import { DEFAULT_DAYS, MAX_SONGS, PERIOD_DAYS, bestRuns, createTournament, hasGe
 import type { TournamentSong } from '../engine/versus/tournament';
 import { BmsPicker } from './BmsPicker';
 import { FilePick } from './FilePick';
+import { GaugeRatesEditor, ratesText } from './GaugeRatesEditor';
 import { MatchGauge } from './MatchGauge';
 import type { MatchGaugeChoice } from './MatchGauge';
 import { PLACEMENT_LABELS } from './placementOptions';
@@ -68,6 +70,7 @@ function CreateForm({ settings, run, onCreated }: { settings: PlaySettings; run:
   const [judgeTiming, setTiming] = useState<JudgeTiming>(settings.judgeTiming);
   const [placements, setPlacements] = useState<PlacementOption[]>([...ARENA_PLACEMENTS]);
   const [freeOrder, setFreeOrder] = useState(false);
+  const [gaugeRates, setRates] = useState(PLAIN_RATES);
   const [songs, setSongs] = useState<TournamentSong[]>([]);
 
   const add = (song: TournamentSong) => {
@@ -85,7 +88,7 @@ function CreateForm({ settings, run, onCreated }: { settings: PlaySettings; run:
   const create = () => run(async () => {
     const host = loadProfile();
     if (host.name === '') throw new Error('先に、名前を決めてください');
-    const tournament = createTournament({ title, host, startsAt: Date.now(), days, rules: { judgeTiming, placements, freeOrder }, songs });
+    const tournament = createTournament({ title, host, startsAt: Date.now(), days, rules: { judgeTiming, placements, freeOrder, gaugeRates }, songs });
     await onCreated({ id: tournament.id, tournament, entries: [] });
     saveJson(serializeTournament(tournament), `tournament-${tournament.id}.json`);
     setTitle('');
@@ -110,6 +113,7 @@ function CreateForm({ settings, run, onCreated }: { settings: PlaySettings; run:
       />
       <Pills label="並びの指定（Random Trainer）" options={[0, 1]} text={(v) => (v ? '認める' : '認めない')} isOn={(v) => (v === 1) === freeOrder} onPick={(v) => setFreeOrder(v === 1)} />
       <div className="panel-sub">認めない大会では、RANDOM などの配置は挑戦のたびに自動で決まり、同じ配置をもう一度遊んだ記録は数えません。</div>
+      <GaugeRatesEditor rates={gaugeRates} onChange={setRates} />
       <div>課題曲（BMS、{songs.length} / {MAX_SONGS}）</div>
       <ol className="weak-retry">
         {songs.map((s) => (
@@ -130,12 +134,12 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
   onRemove: () => void;
 }) {
   const { tournament: t, entries } = stored;
-  const fixedGauge = t.rules.gaugeType;
+  const { gaugeType: fixedGauge, gaugeRates: rates } = t.rules;
   const [gauge, setGauge] = useState<MatchGaugeChoice>({ gaugeType: settings.gaugeType, gaugeShift: 'freeze' });
   const me = loadProfile();
   const best = useMemo(() => bestRuns(t, runs, me.id), [t, runs, me.id]);
   // 自分の記録は保存せず、いつも手元の履歴から出す
-  const table = standings([...entries.filter((e) => e.player.id !== me.id), ownEntry({ id: me.id, name: me.name || 'あなた' }, best)]);
+  const table = standings([...entries.filter((e) => e.player.id !== me.id), ownEntry({ id: me.id, name: me.name || 'あなた' }, best)], rates);
   const open = now >= t.startsAt && now < t.endsAt;
 
   const play = (song: TournamentSong) => run(async () => {
@@ -158,7 +162,7 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
   const receive = (file: File) => run(async () => {
     const entry = await parseEntry(await file.text(), t, baseOf);
     if (entry.player.id === me.id) return '自分の参加ファイルです。自分の記録は、読み込まなくても順位表に出ています。';
-    await onChange({ ...stored, entries: mergeEntry(entries, entry) });
+    await onChange({ ...stored, entries: mergeEntry(entries, entry, rates) });
     return entry.results.some((r) => r && !r.verified)
       ? `${entry.player.name} の記録を受け取りました。手元にない譜面は、点数を確かめていません。BMS フォルダを読み込んでから、もう一度読み込むと確かめられます。`
       : `${entry.player.name} の記録を受け取り、打鍵から採点し直して確かめました。`;
@@ -173,7 +177,7 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
         <span className="panel-sub">主催 {t.host.name} ／ {when(t.startsAt)} 〜 {when(t.endsAt)}</span>
       </div>
       <div className="panel-sub">
-        ゲージ {fixedGauge ? `${GAUGE_LABELS[fixedGauge]}（主催者が決める、前の版の大会。なくなっても最後まで反応する）` : '参加者が選ぶ'} ／ 判定幅 {TIMING_LABELS[t.rules.judgeTiming]} ／ 等倍 ／ 配置 {t.rules.placements.map((p) => PLACEMENT_LABELS[p]).join('・')}
+        ゲージ {fixedGauge ? `${GAUGE_LABELS[fixedGauge]}（主催者が決める、前の版の大会。なくなっても最後まで反応する）` : '参加者が選ぶ'} ／ {rates && `ゲージごとの倍率 ${ratesText(rates)} ／ `} 判定幅 {TIMING_LABELS[t.rules.judgeTiming]} ／ 等倍 ／ 配置 {t.rules.placements.map((p) => PLACEMENT_LABELS[p]).join('・')}
         {t.rules.freeOrder === undefined ? '（並びの指定を制限しない、前の版の大会）' : t.rules.freeOrder ? '（並びの指定を認める）' : '（並びは挑戦ごとに自動で決まる）'}
       </div>
       {!fixedGauge && <MatchGauge value={gauge} disabled={!open} onChange={setGauge} />}
@@ -189,16 +193,17 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
         <div style={{ overflowX: 'auto' }}>
           <table className="lane-table">
             <thead>
-              <tr><th>順位</th><th>名前</th><th>合計 EX</th><th>合計 BP</th>{t.songs.map((s, i) => <th key={s.chartHash}>{i + 1}曲目</th>)}<th>確認</th></tr>
+              <tr><th>順位</th><th>名前</th>{rates && <th>合計点</th>}<th>合計 EX</th><th>合計 BP</th>{t.songs.map((s, i) => <th key={s.chartHash}>{i + 1}曲目</th>)}<th>確認</th></tr>
             </thead>
             <tbody>
               {table.map((e) => (
                 <tr key={e.player.id} className={e.player.id === me.id ? 'mine' : ''}>
                   <td>{e.rank}</td>
                   <td>{e.player.name}</td>
+                  {rates && <td>{scoreText(e.score)}</td>}
                   <td>{e.exScore}</td>
                   <td>{e.bp}</td>
-                  {e.results.map((r, i) => <td key={t.songs[i].chartHash}>{r ? `${r.exScore}（${PLACEMENT_LABELS[r.placement]}${r.draw ? ` ${r.draw}回目` : ''}）` : '—'}</td>)}
+                  {e.results.map((r, i) => <td key={t.songs[i].chartHash}>{r ? `${r.exScore}（${rates && r.gauge ? `${GAUGE_LABELS[r.gauge]} ` : ''}${PLACEMENT_LABELS[r.placement]}${r.draw ? ` ${r.draw}回目` : ''}）` : '—'}</td>)}
                   <td title={e.results.flatMap((r) => r?.notes ?? []).join('、')}>{!e.verified ? '自己申告' : e.results.some((r) => r?.notes.length) ? '要確認' : '採点済み'}</td>
                 </tr>
               ))}
@@ -275,7 +280,7 @@ export function TournamentView(props: TournamentViewProps) {
         <span className="panel-sub">ファイルを渡し合って開きます。どこにも送信しません</span>
       </div>
       <p className="panel-sub">
-        開催者が大会ファイルを配り、参加者は期間中に何度でも挑戦して、参加ファイルを返します。順位は、曲ごとのベスト EX スコアの合計です。受け取った成績は、打鍵から採点し直して確かめます。
+        開催者が大会ファイルを配り、参加者は期間中に何度でも挑戦して、参加ファイルを返します。順位は、曲ごとのベスト EX スコア（主催者が倍率を決めた大会では、それを掛けた点数）の合計だけで決め、同点なら同じ順位です。受け取った成績は、打鍵から採点し直して確かめます。
       </p>
       <div className="bms-tools">
         <label className="panel-sub">

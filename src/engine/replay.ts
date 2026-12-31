@@ -62,7 +62,8 @@ export class ReplayPlayer {
       chart.notes.slice(0, record.initialNoteCount),
       record.initialGaugeType,
       windowsOf(record),
-      record.gaugeShift ?? null
+      record.gaugeShift ?? null,
+      record.gaugeFloor ?? 'normal'
     );
     if (record.start.kind !== 'start') this.engine.resetFromTime(record.start.chartMs);
     this.nextInput = 0;
