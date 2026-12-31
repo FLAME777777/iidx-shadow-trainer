@@ -11,7 +11,9 @@ import { determineClearLamp } from '../resultStats';
 import type { RunBundle, RunRecord } from '../runTypes';
 import type { ChartData, ChartSource, GaugeType, JudgeTiming, PlacementOption, SelectGauge } from '../types';
 import { drawNumber, isDrawn } from './draws';
-import { PLAIN_RATES, cleanRates, isPlain, weigh } from './gaugeRates';
+import { cleanRates, isStage, stageOf, weigh } from './clearRates';
+import type { ClearRates, Stage } from './clearRates';
+import { cleanGaugeRates } from './gaugeRates';
 import type { GaugeRates } from './gaugeRates';
 import { cleanName, isPlayerId } from './profile';
 import type { PlayerProfile } from './profile';
@@ -37,7 +39,9 @@ export interface TournamentSong {
 export interface TournamentRules {
   /** 主催者がゲージを決めていた、前の版の大会だけにある。今は、参加者が曲の直前に決める（AID-010） */
   gaugeType?: SelectGauge;
-  /** 順位を付けるときの、ゲージごとの倍率。使わない大会と、前の版の大会にはない（MATCH-002） */
+  /** 達成した段階ごとの倍率。倍率が OFF の大会にはない（MATCH-002） */
+  clearRates?: ClearRates;
+  /** 前の版（PR #95）で開いた大会だけにある、終わったときのゲージの倍率 */
   gaugeRates?: GaugeRates;
   judgeTiming: JudgeTiming;
   /** 使ってよい配置。アシスト扱いのものは、開催者も選べない */
@@ -69,6 +73,8 @@ export interface SongResult {
   exScore: number;
   bp: number;
   lamp: string;
+  /** 達成した段階。前の版で受け取った記録にはない */
+  stage?: Stage;
   /** 曲が終わったときのゲージ。前の版で受け取った記録にはない */
   gauge?: GaugeType;
   placement: PlacementOption;
@@ -94,7 +100,7 @@ const isTime = (v: unknown): v is number => typeof v === 'number' && v > 0 && v 
 
 function idOf(spec: TournamentSpec): string {
   const { title, host, startsAt, endsAt, rules, songs, generator } = spec;
-  return hash64Hex(JSON.stringify([title, host.id, host.name, startsAt, endsAt, rules.gaugeType, rules.judgeTiming, rules.placements, songs.map((s) => [s.chartHash, s.source]), generator, ...(rules.freeOrder === undefined ? [] : [rules.freeOrder]), ...(rules.gaugeRates ? [rules.gaugeRates] : [])]))
+  return hash64Hex(JSON.stringify([title, host.id, host.name, startsAt, endsAt, rules.gaugeType, rules.judgeTiming, rules.placements, songs.map((s) => [s.chartHash, s.source]), generator, ...(rules.freeOrder === undefined ? [] : [rules.freeOrder]), ...(rules.gaugeRates ? [rules.gaugeRates] : []), ...(rules.clearRates ? ['clear', rules.clearRates] : [])]))
     .slice(0, ID_LENGTH)
     .toUpperCase();
 }
@@ -107,9 +113,8 @@ function cleanSpec(raw: Record<string, unknown>): TournamentSpec {
   if (title === '') throw new Error('大会の名前を決めてください');
   if (songs.length < 1 || songs.length > MAX_SONGS) throw new Error(`課題曲は1〜${MAX_SONGS}曲にしてください`);
   if (!isTime(startsAt) || !isTime(endsAt) || endsAt <= startsAt) throw new Error('開催期間が読めません');
-  const { gaugeType, gaugeRates, judgeTiming, placements, freeOrder } = rules;
+  const { gaugeType, gaugeRates, clearRates, judgeTiming, placements, freeOrder } = rules;
   if (gaugeType !== undefined && !isSelectGauge(gaugeType)) throw new Error('ゲージの指定が読めません');
-  const rates = gaugeRates === undefined ? PLAIN_RATES : cleanRates(gaugeRates);
   if (!isJudgeTiming(judgeTiming)) throw new Error('判定幅の指定が読めません');
   const allowed = ARENA_PLACEMENTS.filter((p) => Array.isArray(placements) && placements.includes(p));
   if (allowed.length === 0) throw new Error('使ってよい配置を1つ以上選んでください');
@@ -122,7 +127,7 @@ function cleanSpec(raw: Record<string, unknown>): TournamentSpec {
   if (new Set(cleaned.map((s) => s.chartHash)).size !== cleaned.length) throw new Error('同じ譜面が2回入っています');
   return {
     title, host: { id: host.id, name: cleanName(host.name) || '名前なし' }, startsAt, endsAt,
-    rules: { ...(gaugeType === undefined ? {} : { gaugeType }), ...(isPlain(rates) ? {} : { gaugeRates: rates }), judgeTiming, placements: allowed, ...(typeof freeOrder === 'boolean' ? { freeOrder } : {}) }, songs: cleaned, generator: typeof raw.generator === 'string' ? raw.generator.slice(0, 20) : '',
+    rules: { ...(gaugeType === undefined ? {} : { gaugeType }), ...(gaugeRates === undefined ? {} : { gaugeRates: cleanGaugeRates(gaugeRates) }), ...(clearRates === undefined ? {} : { clearRates: cleanRates(clearRates) }), judgeTiming, placements: allowed, ...(typeof freeOrder === 'boolean' ? { freeOrder } : {}) }, songs: cleaned, generator: typeof raw.generator === 'string' ? raw.generator.slice(0, 20) : '',
   };
 }
 
@@ -190,7 +195,7 @@ export function ruleProblems({ rules, startsAt, endsAt }: Tournament, r: RunReco
   if (rules.gaugeType !== undefined) {
     if (r.initialGaugeType !== rules.gaugeType) out.push('ゲージが違います');
     if (r.gaugeShift !== undefined) out.push('ゲージの自動の切り替えを使っています');
-  } else if (!isSelectGauge(r.initialGaugeType) || (rules.gaugeRates && r.gaugeShift === 'under' && r.gaugeFloor !== 'assist-easy')) {
+  } else if (!isSelectGauge(r.initialGaugeType) || ((rules.gaugeRates || rules.clearRates) && r.gaugeShift === 'under' && r.gaugeFloor !== 'assist-easy')) {
     out.push('ゲージが、大会で選べるものではありません');
   } else if (r.gaugeShift === undefined ? r.digest.gaugeDeadAtMs !== null : !isMatchShift(r.gaugeShift)) {
     // ゲージがなくならなかった記録は、どの扱いでも同じ点数になる
@@ -213,8 +218,11 @@ function firstOfEachDraw(t: Tournament, song: TournamentSong, playerId: string, 
   });
 }
 
-/** 順位に使う点数の100倍 */
-const scoreOf = ({ exScore, gauge }: Pick<SongResult, 'exScore' | 'gauge'>, rates: GaugeRates = PLAIN_RATES): number => weigh(exScore, gauge ?? 'normal', rates);
+type RateRules = Pick<TournamentRules, 'gaugeRates' | 'clearRates'>;
+
+/** 順位に使う点数の1000倍 */
+const scoreOf = ({ exScore, gauge, stage }: SongResult, { gaugeRates, clearRates }: RateRules): number =>
+  gaugeRates ? exScore * gaugeRates[gauge ?? 'normal'] * 10 : weigh(exScore, stage ?? 'failed', clearRates ?? null);
 
 /** 課題曲ごとの、自分のいちばん良い記録 */
 export function bestRuns(t: Tournament, runs: readonly RunRecord[], playerId: string): (RunRecord | null)[] {
@@ -222,13 +230,13 @@ export function bestRuns(t: Tournament, runs: readonly RunRecord[], playerId: st
   return t.songs.map((song) => {
     const same = legal.filter((r) => r.source?.md5 === song.source.md5);
     const mine = firstOfEachDraw(t, song, playerId, same);
-    const score = (r: RunRecord) => scoreOf(resultOf(r, true, []), t.rules.gaugeRates);
+    const score = (r: RunRecord) => scoreOf(resultOf(r, true, []), t.rules);
     return mine.sort((a, b) => score(b) - score(a) || bpOf(a) - bpOf(b) || Date.parse(a.startedAt) - Date.parse(b.startedAt))[0] ?? null;
   });
 }
 
 const resultOf = (r: RunRecord, verified: boolean, notes: string[]): SongResult => ({
-  exScore: r.digest.exScore, bp: bpOf(r), lamp: r.entry.clearLamp, ...(isGaugeType(r.entry.gaugeType) ? { gauge: r.entry.gaugeType } : {}), placement: r.placement, playedAt: Date.parse(r.startedAt), verified, notes,
+  exScore: r.digest.exScore, bp: bpOf(r), lamp: r.entry.clearLamp, ...(isStage(r.stage) ? { stage: r.stage } : {}), ...(isGaugeType(r.entry.gaugeType) ? { gauge: r.entry.gaugeType } : {}), placement: r.placement, playedAt: Date.parse(r.startedAt), verified, notes,
 });
 
 export const ownEntry = (player: PlayerProfile, best: readonly (RunRecord | null)[]): TournamentEntry => ({ player, results: best.map((r) => r && resultOf(r, true, [])) });
@@ -264,7 +272,7 @@ export function checkRun(t: Tournament, song: TournamentSong, playerId: string, 
   if (bundle.inputs.judged.some((j) => j === 0)) problems.push('判定を切って叩いた打鍵があります');
   if (problems.length > 0) throw new Error(problems.join('、'));
   const end = replayRun(bundle).getSnapshot();
-  return { ...resultOf(bundle.record, true, check.notes), lamp: determineClearLamp(end, true), gauge: end.gaugeType, ...drawOf(t, song, playerId, bundle.record) };
+  return { ...resultOf(bundle.record, true, check.notes), lamp: determineClearLamp(end, true), stage: stageOf(end, true), gauge: end.gaugeType, ...drawOf(t, song, playerId, bundle.record) };
 }
 
 const count = (v: unknown): number => {
@@ -304,37 +312,37 @@ export async function parseEntry(text: string, t: Tournament, baseOf: BaseOf): P
   return { player: { id: player.id, name: cleanName(player.name) || '名前なし' }, results };
 }
 
-const better = (a: SongResult, b: SongResult, rates?: GaugeRates): SongResult => {
-  const gap = scoreOf(a, rates) - scoreOf(b, rates) || b.bp - a.bp;
+const better = (a: SongResult, b: SongResult, rules: RateRules): SongResult => {
+  const gap = scoreOf(a, rules) - scoreOf(b, rules) || b.bp - a.bp;
   return gap === 0 ? (a.verified ? a : b) : gap > 0 ? a : b;
 };
 
 /** 同じ人の記録は、曲ごとに良い方を残す。確かめた記録があれば、確かめていないものは使わない */
-export function mergeEntry(entries: readonly TournamentEntry[], next: TournamentEntry, rates?: GaugeRates): TournamentEntry[] {
+export function mergeEntry(entries: readonly TournamentEntry[], next: TournamentEntry, rules: RateRules = {}): TournamentEntry[] {
   const prev = entries.find((e) => e.player.id === next.player.id);
   if (!prev) return [...entries, next];
   const results = next.results.map((r, i) => {
     const old = prev.results[i];
     if (!r || !old) return r ?? old;
     if (r.verified !== old.verified) return r.verified ? r : old;
-    return better(r, old, rates);
+    return better(r, old, rules);
   });
   return entries.map((e) => (e === prev ? { player: next.player, results } : e));
 }
 
 export interface Standing extends TournamentEntry {
   rank: number;
-  /** 順位に使う点数の100倍。倍率のない大会では、合計 EX の100倍 */
+  /** 順位に使う点数の1000倍。倍率のない大会では、合計 EX の1000倍 */
   score: number;
   exScore: number;
   bp: number;
   verified: boolean;
 }
 
-/** 順位は、ゲージの倍率を掛けた EX スコアの合計だけで決める。同点なら、BP や遊んだ曲数は見ず、同じ順位にする（MATCH-003） */
-export function standings(entries: readonly TournamentEntry[], rates?: GaugeRates): Standing[] {
+/** 順位は、倍率を掛けた EX スコアの合計だけで決める。同点なら、BP や遊んだ曲数は見ず、同じ順位にする（MATCH-003） */
+export function standings(entries: readonly TournamentEntry[], rules: RateRules = {}): Standing[] {
   const sum = (e: TournamentEntry, key: 'exScore' | 'bp') => e.results.reduce((s, r) => s + (r?.[key] ?? 0), 0);
-  const score = (e: TournamentEntry) => e.results.reduce((s, r) => s + (r ? scoreOf(r, rates) : 0), 0);
+  const score = (e: TournamentEntry) => e.results.reduce((s, r) => s + (r ? scoreOf(r, rules) : 0), 0);
   const sorted = entries.filter((e) => e.results.some(Boolean)).sort((a, b) => score(b) - score(a));
   return sorted.map((e) => ({
     ...e,

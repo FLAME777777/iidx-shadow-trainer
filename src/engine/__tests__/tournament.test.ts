@@ -9,7 +9,9 @@ import { DEFAULT_GENERATOR_CONFIG, DEFAULT_PLAY_SETTINGS } from '../share';
 import type { ChartData, ChartSource, GaugeShift, GaugeType, PlacementOption } from '../types';
 import { drawNumber, drawSeed, nextDraw } from '../versus/draws';
 import { bestRuns, createTournament, hasGenerated, mergeEntry, parseEntry, parseTournament, ruleProblems, serializeEntry, serializeTournament, songOf, standings } from '../versus/tournament';
-import { PLAIN_RATES } from '../versus/gaugeRates';
+import { DEFAULT_RATES } from '../versus/clearRates';
+import type { ClearRates, Stage } from '../versus/clearRates';
+import type { GaugeRates } from '../versus/gaugeRates';
 import type { SongResult, TournamentEntry } from '../versus/tournament';
 
 const HOST = { id: '1'.repeat(32), name: '主催' };
@@ -209,26 +211,38 @@ describe('大会の順位', () => {
     expect(standings([e(A, r(200, 0), null), e(B, r(100, 9), r(100, 9)), e(C, r(199, 0), null)]).map((s) => s.rank)).toEqual([1, 1, 3]);
   });
 
-  it('倍率を決めた大会では、終わったときのゲージの倍率を掛けて並べる', () => {
-    const rates = { ...PLAIN_RATES, 'ex-hard': 110 };
-    const on = (result: SongResult, gauge: GaugeType) => ({ ...result, gauge });
-    const table = standings([e(A, on(r(105, 0), 'normal')), e(B, on(r(100, 9), 'ex-hard'))], rates);
-    expect(table.map((s) => [s.player.name, s.rank, s.score, s.exScore])).toEqual([['ビー', 1, 11000, 100], ['エー', 2, 10500, 105]]);
-    // 端数で同点が割れない: 110 × 1.00 と 100 × 1.10
-    expect(standings([e(A, on(r(110, 0), 'normal')), e(B, on(r(100, 9), 'ex-hard'))], rates).map((s) => s.rank)).toEqual([1, 1]);
-    expect(mergeEntry([e(A, on(r(105, 0), 'normal'))], e(A, on(r(100, 9), 'ex-hard')), rates)[0].results[0]?.exScore).toBe(100);
+  const OLD: GaugeRates = { 'assist-easy': 100, easy: 100, normal: 100, hard: 100, 'ex-hard': 110 };
+
+  it('倍率が ON の大会では、達成した段階の倍率を掛けて並べる。FAILED にも掛ける', () => {
+    const rules = { clearRates: { ...DEFAULT_RATES, normal: 1000, 'ex-hard': 1100 } };
+    const on = (result: SongResult, stage: Stage) => ({ ...result, stage });
+    const table = standings([e(A, on(r(105, 0), 'normal')), e(B, on(r(100, 9), 'ex-hard'))], rules);
+    expect(table.map((s) => [s.player.name, s.rank, s.score, s.exScore])).toEqual([['ビー', 1, 110000, 100], ['エー', 2, 105000, 105]]);
+    // 端数で同点が割れない: 110 × 1.000 と 100 × 1.100
+    expect(standings([e(A, on(r(110, 0), 'normal')), e(B, on(r(100, 9), 'ex-hard'))], rules).map((s) => s.rank)).toEqual([1, 1]);
+    expect(mergeEntry([e(A, on(r(105, 0), 'normal'))], e(A, on(r(100, 9), 'ex-hard')), rules)[0].results[0]?.exScore).toBe(100);
+    expect((['failed', 'assist-easy', 'easy'] as const).map((s) => standings([e(A, on(r(100, 9), s))], rules)[0].score)).toEqual([95000, 97500, 100000]);
   });
 
-  it('倍率は大会IDに入る。使わない大会のIDと決まりは、倍率ができる前と同じ', () => {
+  it('前の版で倍率を決めた大会は、終わったときのゲージの倍率のまま並べる', () => {
+    const table = standings([e(A, { ...r(105, 0), gauge: 'normal' }), e(B, { ...r(100, 9), gauge: 'ex-hard' })], { gaugeRates: OLD });
+    expect(table.map((s) => [s.player.name, s.rank, s.score])).toEqual([['ビー', 1, 110000], ['エー', 2, 105000]]);
+  });
+
+  it('倍率は大会IDに入る。OFF の大会のIDと決まりは、倍率ができる前と同じ', () => {
     const { gaugeType: _, ...rules } = RULES;
-    const make = (gaugeRates?: typeof PLAIN_RATES) => createTournament({ ...SPEC, rules: { ...rules, ...(gaugeRates ? { gaugeRates } : {}) } });
-    const weighed = make({ ...PLAIN_RATES, 'ex-hard': 110 });
-    expect(make(PLAIN_RATES)).toEqual(make());
-    expect('gaugeRates' in make().rules).toBe(false);
-    expect(weighed.id).not.toBe(make().id);
-    expect(parseTournament(serializeTournament(weighed))).toEqual(weighed);
-    expect(() => parseTournament(JSON.stringify({ ...(JSON.parse(serializeTournament(weighed)) as object), rules: make().rules }))).toThrow(/大会ID/);
-    expect(() => make({ ...PLAIN_RATES, hard: 49 })).toThrow(/倍率/);
+    const make = (more: { clearRates?: ClearRates; gaugeRates?: GaugeRates } = {}) => createTournament({ ...SPEC, rules: { ...rules, ...more } });
+    const weighed = make({ clearRates: DEFAULT_RATES });
+    const old = make({ gaugeRates: OLD });
+    expect('clearRates' in make().rules).toBe(false);
+    expect(new Set([weighed.id, old.id, make().id, make({ clearRates: { ...DEFAULT_RATES, hard: 1031 } }).id]).size).toBe(4);
+    for (const t of [weighed, old]) {
+      expect(parseTournament(serializeTournament(t))).toEqual(t);
+      expect(() => parseTournament(JSON.stringify({ ...(JSON.parse(serializeTournament(t)) as object), rules: make().rules }))).toThrow(/大会ID/);
+    }
+    expect(() => make({ clearRates: { ...DEFAULT_RATES, hard: 499 } })).toThrow(/倍率/);
+    expect(() => make({ clearRates: { ...DEFAULT_RATES, hard: 1000.5 } })).toThrow(/倍率/);
+    expect(() => make({ gaugeRates: { ...OLD, hard: 49 } })).toThrow(/倍率/);
   });
 
   it('何度送っても曲ごとのベストが残り、確かめた記録を優先する', () => {

@@ -143,6 +143,10 @@ export interface JudgeLiveSnapshot {
   gaugeDead: boolean;
   /** ゲージがなくなり、ノーツが反応しなくなっている */
   frozen: boolean;
+  /** 遊ぶ前に選んだゲージ */
+  selectedGauge: GaugeType;
+  /** 選んだゲージに届かなくても、達成している段階。扱い（AID-009・010）によらず計算する（MATCH-002） */
+  fallback: 'easy' | 'assist-easy' | null;
   gaugeDeadAtMs: number | null;
   exScore: number;
   maxPossibleEx: number;

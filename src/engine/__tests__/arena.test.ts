@@ -13,7 +13,8 @@ import { createRng } from '../prng';
 import { serializeBundle } from '../runArchive';
 import type { RunBundle } from '../runTypes';
 import { DEFAULT_GENERATOR_CONFIG, DEFAULT_PLAY_SETTINGS } from '../share';
-import { PLAIN_RATES } from '../versus/gaugeRates';
+import { DEFAULT_RATES } from '../versus/clearRates';
+import type { Stage } from '../versus/clearRates';
 import type { GaugeShift, GaugeType, MatchShift, PlacementOption, SelectGauge } from '../types';
 
 const CONFIG = { ...DEFAULT_GENERATOR_CONFIG, measures: 8, seed: 4 };
@@ -61,7 +62,9 @@ function setup(count = 2) {
     return { got, send: (m: ClientMessage) => c.receive(JSON.stringify(m)), close: c.close };
   };
   const host = join('', 'A');
-  const others = Array.from({ length: count - 1 }, (_, i) => join(host.got.room.code, 'BCDEFGH'[i]));
+  const others = [] as ReturnType<typeof join>[];
+  if (count > 4) host.send({ type: 'size', size: count > 8 ? 16 : 8 });
+  for (let i = 1; i < count; i++) others.push(join(host.got.room.code, String.fromCharCode(65 + i)));
   const all = [host, ...others];
   const start = () => {
     host.send({ type: 'chart', chart: CHART });
@@ -95,8 +98,8 @@ describe('アリーナの部屋', () => {
     start();
     const startAt = host.got.room.startAt!;
     wait(LEAD_MS + 1000);
-    host.send({ type: 'progress', progress: { exScore: 20, judged: 12, combo: 5, bp: 1, gaugeType: 'normal', gauge: 30, dead: false } });
-    b.send({ type: 'progress', progress: { exScore: 1e9, judged: 12, combo: 5, bp: 0, gaugeType: 'normal', gauge: 900, dead: false } });
+    host.send({ type: 'progress', progress: { exScore: 20, judged: 12, combo: 5, bp: 1, gaugeType: 'normal', gauge: 30, dead: false, stage: 'failed' } });
+    b.send({ type: 'progress', progress: { exScore: 1e9, judged: 12, combo: 5, bp: 0, gaugeType: 'normal', gauge: 900, dead: false, stage: 'failed' } });
     lobby.tick();
     expect(b.got.room.players.map((p) => p.rank)).toEqual([2, 1]);
     // ありえない点数は、その譜面の上限までにする
@@ -112,7 +115,7 @@ describe('アリーナの部屋', () => {
     expect(now()).toBeGreaterThan(startAt);
 
     host.send({ type: 'lobby' });
-    expect(host.got.room).toMatchObject({ phase: 'lobby', chart: { chartHash: CHART.chartHash } });
+    expect(host.got.room).toMatchObject({ phase: 'lobby', chart: null, songs: 1, pickerId: b.got.id });
   });
 
   it('書き換えた成績・別の譜面・前に遊んだ記録には、順位を付けない', () => {
@@ -186,6 +189,8 @@ describe('配置とアシスト', () => {
     host.send({ type: 'start' });
     all.forEach((p) => p.send({ type: 'retire' }));
     host.send({ type: 'lobby' });
+    wait(1000);
+    b.send({ type: 'chart', chart: CHART });
     expect(seed()).not.toBe(first);
     expect(host.got.room.players.every((p) => p.options === null && p.state === 'waiting')).toBe(true);
     wait(1);
@@ -251,11 +256,17 @@ describe('配置とアシスト', () => {
   });
 });
 
-describe('4人対戦の得点と倍率', () => {
-  const progressOf = (exScore: number, bp = 0, gaugeType: GaugeType = 'normal') => ({ type: 'progress' as const, progress: { exScore, judged: 1, combo: 0, bp, gaugeType, gauge: 50, dead: false } });
+describe('試合の得点・選曲の順番・倍率', () => {
+  const progressOf = (exScore: number, bp = 0, stage: Stage = 'failed') => ({ type: 'progress' as const, progress: { exScore, judged: 1, combo: 0, bp, gaugeType: 'normal' as const, gauge: 50, dead: false, stage } });
   const table = (room: RoomView) => room.players.map((p) => [p.rank, p.points, p.total, p.place]);
+  /** 選ぶ番の人が選ぶ */
+  const pick = (s: ReturnType<typeof setup>) => {
+    s.wait(1000);
+    s.all.find((p) => p.got.id === s.host.got.room.pickerId)!.send({ type: 'chart', chart: CHART });
+  };
   /** 全員が、決めた間引き方で1曲遊ぶ。null は棄権 */
   const song = (s: ReturnType<typeof setup>, skips: (number | null)[], shift: MatchShift = 'freeze', gauge: SelectGauge = 'normal') => {
+    if (!s.host.got.room.chart) pick(s);
     s.all.forEach((p) => p.send(s.ready('random', BASE, optionsOf('random', gauge, shift))));
     s.host.send({ type: 'start' });
     const startAt = s.host.got.room.startAt!;
@@ -280,11 +291,103 @@ describe('4人対戦の得点と倍率', () => {
     song(s, [5, 20, 20, null]);
     expect(table(s.host.got.room)).toEqual([[3, 0, 2, 2], [1, 2, 3, 1], [1, 2, 2, 2], [null, 0, 0, 4]]);
     s.host.send({ type: 'lobby' });
-    s.others[0].send({ type: 'reset-points' });
+    s.others[0].send({ type: 'restart' });
     expect(s.others[0].got.errors.at(-1)).toContain('部屋主だけ');
-    s.host.send({ type: 'reset-points' });
-    expect(s.host.got.room.songs).toBe(0);
+    s.host.send({ type: 'restart' });
+    expect(s.host.got.room).toMatchObject({ songs: 0, songTotal: 4, chart: null, pickerId: s.host.got.id });
     expect(table(s.host.got.room).map((r) => r.slice(2))).toEqual(Array(4).fill([0, null]));
+  });
+
+  it('初めは人数分の曲数で、1人1曲ずつ順番に選ぶ。全曲終わると、次は新しい試合になる', () => {
+    const s = setup(3);
+    const [b, c] = s.others;
+    expect(s.host.got.room).toMatchObject({ songs: 0, songTotal: 3, songCount: null, pickerId: s.host.got.id });
+    b.send({ type: 'chart', chart: CHART });
+    expect(b.got.errors.at(-1)).toContain('選ぶ番ではありません');
+    const pickers: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      pickers.push(s.host.got.room.pickerId);
+      song(s, [20, 9, 5]);
+      expect(s.host.got.room).toMatchObject({ phase: 'result', songs: i + 1, songTotal: 3 });
+      if (i < 2) s.host.send({ type: 'lobby' });
+    }
+    expect(pickers).toEqual([s.host, b, c].map((p) => p.got.id));
+    expect(table(s.host.got.room).map((r) => r.slice(2))).toEqual([[6, 1], [3, 2], [0, 3]]);
+    s.host.send({ type: 'lobby' });
+    expect(s.host.got.room).toMatchObject({ songs: 0, songTotal: 3, pickerId: s.host.got.id, players: [{ total: 0, picks: 0 }, { total: 0 }, { total: 0 }] });
+  });
+
+  it('選ぶ番の人の代わりに、部屋主が選べる。その人の番は終わる', () => {
+    const s = setup();
+    song(s, [20, 9]);
+    s.host.send({ type: 'lobby' });
+    expect(s.host.got.room.pickerId).toBe(s.others[0].got.id);
+    s.wait(1000);
+    s.host.send({ type: 'chart', chart: CHART });
+    song(s, [20, 9]);
+    expect(s.host.got.room).toMatchObject({ songs: 2, songTotal: 2, players: [{ picks: 1 }, { picks: 1 }] });
+  });
+
+  it('選ぶ番の人が抜けると、選んだ譜面は消えて次の人の番になり、曲数も減る', () => {
+    const s = setup(3);
+    const [b, c] = s.others;
+    song(s, [20, 9, 5]);
+    s.host.send({ type: 'lobby' });
+    pick(s);
+    expect(s.host.got.room.chart).not.toBeNull();
+    b.close();
+    expect(s.host.got.room).toMatchObject({ chart: null, pickerId: c.got.id, songs: 1, songTotal: 2 });
+    // 最後の1人も抜けると、合計点は残り、次に始めたときに新しい試合になる
+    c.close();
+    const d = s.join(s.host.got.room.code, 'D');
+    expect(s.host.got.room).toMatchObject({ songs: 1, songTotal: 2, pickerId: d.got.id });
+    d.close();
+    expect(s.host.got.room).toMatchObject({ songs: 1, songTotal: 1, players: [{ total: 2 }] });
+    s.wait(1000);
+    s.host.send({ type: 'chart', chart: CHART });
+    s.host.send(s.ready());
+    s.host.send({ type: 'start' });
+    expect(s.host.got.room).toMatchObject({ phase: 'playing', songs: 0, songTotal: 1, players: [{ total: 0 }] });
+  });
+
+  it('遊んでいる間に選んだ人が抜けても、その曲は1曲に数える', () => {
+    const s = setup(3);
+    s.start();
+    s.others[0].send({ type: 'retire' });
+    s.host.close();
+    const [b, c] = s.others;
+    expect(b.got.room).toMatchObject({ phase: 'playing', songs: 0, songTotal: 3 });
+    c.send({ type: 'retire' });
+    expect(b.got.room).toMatchObject({ phase: 'result', songs: 1, songTotal: 3 });
+  });
+
+  it('曲数は部屋主が決められ、人数より多ければ2周目に入る', () => {
+    const s = setup();
+    s.others[0].send({ type: 'song-count', count: 3 });
+    expect(s.others[0].got.errors.at(-1)).toContain('部屋主だけ');
+    s.host.send({ type: 'song-count', count: 33 });
+    expect(s.host.got.errors.at(-1)).toContain('曲数が読めません');
+    s.host.send({ type: 'song-count', count: 3 });
+    for (let i = 0; i < 2; i++) {
+      song(s, [20, 9]);
+      s.host.send({ type: 'lobby' });
+    }
+    expect(s.host.got.room).toMatchObject({ songs: 2, songTotal: 3, pickerId: s.host.got.id });
+    s.host.send({ type: 'song-count', count: 2 });
+    expect(s.host.got.errors.at(-1)).toContain('終わった曲数より多く');
+  });
+
+  it('16人で対戦できる。3位から下は0点', () => {
+    const s = setup(16);
+    expect(() => s.join(s.host.got.room.code, 'Z')).toThrow(/満員/);
+    s.host.send({ type: 'size', size: 8 });
+    expect(s.host.got.errors.at(-1)).toContain('今いる人数より少なく');
+    s.host.send({ type: 'size', size: 12 });
+    expect(s.host.got.errors.at(-1)).toContain('人数が読めません');
+    expect(s.host.got.room.songTotal).toBe(16);
+    song(s, [40, 20, ...Array.from({ length: 14 }, () => 4)]);
+    expect(s.host.got.room.players.map((p) => p.points)).toEqual([2, 1, ...Array(14).fill(0)]);
+    expect(s.host.got.room.players.every((p) => p.verified)).toBe(true);
   });
 
   it('同点なら、BP が違っても同じ順位', () => {
@@ -297,46 +400,46 @@ describe('4人対戦の得点と倍率', () => {
     expect(host.got.room.players.map((p) => p.rank)).toEqual([1, 1]);
   });
 
-  it('倍率は部屋主が始める前に決め、変えると準備を取り消す。順位は、今のゲージの倍率を掛けた点数で決まる', () => {
+  it('倍率は部屋主が始める前に決め、変えると準備を取り消す。ON のときだけ、段階の倍率を掛けた点数で順位が決まる', () => {
     const { host, others: [b], ready, wait, lobby } = setup();
-    const rates = { ...PLAIN_RATES, 'ex-hard': 110, 'assist-easy': 90 };
+    const rates = { ...DEFAULT_RATES, 'ex-hard': 1100, failed: 900, normal: 1000 };
+    expect(host.got.room).toMatchObject({ ratesOn: false, rates: DEFAULT_RATES });
     host.send({ type: 'chart', chart: CHART });
     b.send(ready());
-    b.send({ type: 'rates', rates });
+    b.send({ type: 'rates', on: true, rates });
     expect(b.got.errors.at(-1)).toContain('部屋主だけ');
-    host.send({ type: 'rates', rates: { ...rates, hard: 201 } });
+    host.send({ type: 'rates', on: true, rates: { ...rates, hard: 2001 } });
     expect(host.got.errors.at(-1)).toContain('倍率が読めません');
     expect(host.got.room.players[1].state).toBe('ready');
-    host.send({ type: 'rates', rates });
-    expect(b.got.room.rates).toEqual(rates);
+    host.send({ type: 'rates', on: true, rates });
+    expect(b.got.room).toMatchObject({ ratesOn: true, rates });
     expect(host.got.room.players[1].state).toBe('waiting');
     b.send(ready());
-    host.send({ type: 'rates', rates });
+    host.send({ type: 'rates', on: true, rates });
     expect(host.got.room.players[1].state).toBe('ready');
     host.send(ready());
     host.send({ type: 'start' });
-    host.send({ type: 'rates', rates: PLAIN_RATES });
+    host.send({ type: 'rates', on: false, rates });
     expect(host.got.errors.at(-1)).toContain('対戦中');
     wait(LEAD_MS + 1000);
     host.send(progressOf(20, 0, 'ex-hard'));
-    b.send(progressOf(21));
+    b.send(progressOf(21, 0, 'normal'));
     lobby.tick();
-    expect(host.got.room.players).toMatchObject([{ rank: 1, score: 2200 }, { rank: 2, score: 2100 }]);
-    host.send(progressOf(20, 0, 'assist-easy'));
+    expect(host.got.room.players).toMatchObject([{ rank: 1, score: 22000 }, { rank: 2, score: 21000 }]);
+    host.send(progressOf(20));
     wait(1000);
     lobby.tick();
-    expect(host.got.room.players).toMatchObject([{ rank: 2, score: 1800 }, { rank: 1 }]);
+    expect(host.got.room.players).toMatchObject([{ rank: 2, score: 18000 }, { rank: 1 }]);
   });
 
-  it('結果の倍率は、採点し直して分かった、終わったときのゲージで決まる', () => {
+  it('FAILED にも倍率を掛ける。段階は、送られた値ではなく打鍵から求め直す', () => {
     const s = setup();
-    s.host.send({ type: 'chart', chart: CHART });
-    s.host.send({ type: 'rates', rates: { ...PLAIN_RATES, 'ex-hard': 200 } });
+    s.host.send({ type: 'rates', on: true, rates: { ...DEFAULT_RATES, 'ex-hard': 2000 } });
     song(s, [3, 3], 'under', 'ex-hard');
     for (const p of s.host.got.room.players) {
       expect(p).toMatchObject({ verified: true, rank: 1, points: 2 });
-      expect(p.progress!.gaugeType).not.toBe('ex-hard');
-      expect(p.score).toBe(p.progress!.exScore * 100);
+      expect(['failed', 'assist-easy', 'easy']).toContain(p.progress!.stage);
+      expect(p.score).toBe(p.progress!.exScore * DEFAULT_RATES[p.progress!.stage]);
     }
   });
 
@@ -400,7 +503,7 @@ describe('相手のレーン', () => {
     const { host, others: [b], start, wait } = setup();
     start();
     wait(LEAD_MS + 1000);
-    const progress = { exScore: 0, judged: 0, combo: 0, bp: 0, gaugeType: 'normal', gauge: 22, dead: false } as const;
+    const progress = { exScore: 0, judged: 0, combo: 0, bp: 0, gaugeType: 'normal', gauge: 22, dead: false, stage: 'failed' } as const;
     host.send({ type: 'progress', progress, events: [1, 0, 1200, 1, 1, 1250] });
     host.send({ type: 'progress', progress, events: [9, 0, 1200] });
     expect(b.got.other).toEqual([{ type: 'inputs', id: host.got.id, events: [1, 0, 1200, 1, 1, 1250] }]);
@@ -474,7 +577,7 @@ describe('中継サーバーとの通信', () => {
       expect(Math.abs(a.msUntilStart() - b.msUntilStart())).toBeLessThan(20);
       expect(a.msUntilStart()).toBeGreaterThan(LEAD_MS - 1000);
       a.input(3, true, 100.04);
-      a.progress({ exScore: 2, judged: 1, combo: 1, bp: 0, gaugeType: 'normal', gauge: 22, dead: false });
+      a.progress({ exScore: 2, judged: 1, combo: 1, bp: 0, gaugeType: 'normal', gauge: 22, dead: false, stage: 'failed' });
       await until(() => b.inputs.size > 0);
       expect(b.inputs.get(a.getState().myId)).toEqual([3, 0, 100]);
 

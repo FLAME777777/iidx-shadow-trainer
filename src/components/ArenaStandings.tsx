@@ -1,21 +1,21 @@
 import { useEffect, useState } from 'react';
 import type { ArenaPlayer, PlayerState, RoomView } from '../engine/arena/protocol';
 import type { Arena } from '../useArena';
-import { isPlain, scoreText } from '../engine/versus/gaugeRates';
+import { rateText, scoreText } from '../engine/versus/clearRates';
 import { PLACEMENT_LABELS } from './placementOptions';
 import { GAUGE_LABELS } from './ruleLabels';
 
 const STATES: Record<PlayerState, string> = { waiting: '準備中', ready: '準備完了', playing: 'プレイ中', finished: '終了', retired: '棄権', gone: '切断' };
 
 export function StandingsTable({ room, myId }: { room: RoomView; myId: string }) {
-  const { rates, songs } = room;
-  const weighed = !isPlain(rates);
+  const { rates, songs, ratesOn: weighed } = room;
   const ended = room.phase === 'result';
-  const order = (p: ArenaPlayer) => p.rank ?? 99;
+  // 全曲終わったら、合計点の順に並べる
+  const order = (p: ArenaPlayer) => (ended && songs >= room.songTotal ? p.place : p.rank) ?? 99;
   return (
     <table className="lane-table arena-table">
       <thead>
-        <tr><th>順位</th><th>名前</th>{weighed && <th>点数</th>}<th>EX</th><th>BP</th><th>ゲージ</th>{ended && <th>得点</th>}{songs > 0 && <th>合計点（{songs}曲）</th>}</tr>
+        <tr><th>順位</th><th>名前</th>{weighed && <th>点数</th>}<th>EX</th><th>BP</th><th>ゲージ</th>{ended && <th>得点</th>}{songs > 0 && <th>合計点（{songs}/{room.songTotal}曲）</th>}</tr>
       </thead>
       <tbody>
         {[...room.players].sort((a, b) => order(a) - order(b)).map((p) => (
@@ -27,7 +27,7 @@ export function StandingsTable({ room, myId }: { room: RoomView; myId: string })
               {p.state !== 'playing' && <span className="panel-sub"> {p.state === 'finished' ? (p.verified ? (p.lamp ?? '') : '確認できず') : STATES[p.state]}</span>}
               {p.remarks.map((r) => <div key={r} className="error-text">{r}</div>)}
             </td>
-            {weighed && <td>{scoreText(p.score ?? 0)}</td>}
+            {weighed && <td>{scoreText(p.score ?? 0)}{p.progress && <span className="panel-sub"> {rateText(rates[p.progress.stage])}</span>}</td>}
             <td>{p.progress?.exScore ?? 0}</td>
             <td>{p.progress?.bp ?? 0}</td>
             <td>{p.options && <span className="panel-sub">{GAUGE_LABELS[p.progress?.gaugeType ?? p.options.gaugeType]} </span>}{p.progress ? `${Math.floor(p.progress.gauge)}%` : '—'}</td>

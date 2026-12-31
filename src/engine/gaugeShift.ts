@@ -35,3 +35,7 @@ export function pickGauge(shift: MovingShift, selected: GaugeType, values: Reado
   const top = shift === 'best' ? GAUGE_LADDER.length : GAUGE_LADDER.indexOf(selected) + 1;
   return GAUGE_LADDER.slice(GAUGE_LADDER.indexOf(floor), top).findLast((g) => isCleared(g, values[g])) ?? floor;
 }
+
+/** 選んだゲージに失敗したときの段階。NORMAL や HARD を満たしていても EASY とする（MATCH-002） */
+export const fallbackOf = (gauges: readonly { type: GaugeType; value: number }[]): 'easy' | 'assist-easy' | null =>
+  (['easy', 'assist-easy'] as const).find((type) => gauges.some((g) => g.type === type && isCleared(type, g.value))) ?? null;

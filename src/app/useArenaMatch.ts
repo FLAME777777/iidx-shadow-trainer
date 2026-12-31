@@ -8,6 +8,7 @@ import { computeChartHash } from '../engine/chartHash';
 import type { TraitTag } from '../engine/chartTraits';
 import type { PlaySession } from '../engine/playSession';
 import type { RunBundle } from '../engine/runTypes';
+import { stageOf } from '../engine/versus/clearRates';
 import type { ChartData, GeneratorConfig, PlayResultPayload, PlaySettings } from '../engine/types';
 import type { LiveMatch } from './playActions';
 
@@ -135,7 +136,7 @@ export function useArenaMatch({
     const id = setInterval(() => {
       if (!matchRef.current?.started) return;
       const s = session.judge.getSnapshot();
-      arenaClient.progress({ exScore: s.exScore, judged: s.judgedCount, combo: s.combo, bp: s.counts.BAD + s.counts.POOR, gaugeType: s.gaugeType, gauge: s.gauge, dead: s.gaugeDeadAtMs !== null });
+      arenaClient.progress({ exScore: s.exScore, judged: s.judgedCount, combo: s.combo, bp: s.counts.BAD + s.counts.POOR, gaugeType: s.gaugeType, gauge: s.gauge, dead: s.gaugeDeadAtMs !== null, stage: stageOf(s, true) });
     }, PROGRESS_MS);
     return () => clearInterval(id);
   }, [arenaClient, session, startAt, matchRef]);
