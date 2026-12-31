@@ -38,7 +38,8 @@
 - `src/engine/bms/bmsChart.ts` の `readBmsChart` がファイルから譜面だけを取り出し（音の番号は `loadBmsSound` が別に読む）、`bmsToChart` が `ChartData` にする。以後は生成した譜面と同じ道を通る。
 - STOP は、拍の進まない区間（`BpmSegment.stop`）で表す。
 - `ChartData.source` に出どころ（md5・曲名など）を持つ。これがあるプレイは、生成した譜面の分析・履歴・ライバルのカードに混ぜない。記録は選曲画面の譜面ごとに出す。
-- 読み込んだフォルダは、ページを開いている間だけ覚える（`src/bmsSongs.ts`）。ファイルは端末の外へ送らない。
+- 読み込んだフォルダは、ページを開いている間だけ覚える（`src/bmsSongs.ts`）。ファイルを端末の外へ送るのは、アリーナで自分が選んだ曲を対戦相手へ渡すときだけ（`docs/specs/song-share.md`）。
+- 配布元のリンクや保存した書庫から読み込んだ曲は、アプリの中に置く（`src/storedSongs.ts`）。
 - リプレイのために、遊んだ譜面のノーツの並びだけを端末の中（IndexedDB）に残す。
 - 音は `src/engine/bms/soundFiles.ts` が探して展開し、`bmsMixer.ts` が鳴らす。ノーツの時刻の計算に音を混ぜないので、同じ譜面の照合用の値は変わらない。
 

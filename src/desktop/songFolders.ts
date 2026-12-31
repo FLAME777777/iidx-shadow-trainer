@@ -1,4 +1,4 @@
-import { bmsSongs } from '../bmsSongs';
+import { setFolderSongs } from '../bmsSongs';
 import { readBmsSong } from '../engine/bms/bmsFile';
 import type { BmsSong } from '../engine/bms/bmsFile';
 import { STORAGE_NAMESPACE } from '../engine/identity';
@@ -59,7 +59,7 @@ export function createSongFolders(host: FolderHost, analyze: (files: ReadableFil
   const listeners = new Set<() => void>();
   const publish = (next: readonly SongFolder[]) => {
     list = next;
-    bmsSongs.set(new Map([...songs.values()].flat().map((s) => [s.md5, s])));
+    setFolderSongs(new Map([...songs.values()].flat().map((s) => [s.md5, s])));
     for (const l of listeners) l();
   };
   const patch = (id: number, change: Partial<SongFolder>) => publish(list.map((f) => (f.id === id ? { ...f, ...change } : f)));

@@ -9,9 +9,11 @@ import { openApp, sleep } from './app.mjs';
 const [, , shots = '', part] = process.argv;
 if (!part) {
   // 互いに関係しない組に分けて、同時に流す
-  const codes = await Promise.all(['play', 'stop', 'retry', 'bms', 'away', 'gauge', 'match', '11', '20', 'views'].map((p) => new Promise((r) => spawn(process.execPath, [process.argv[1], shots, p], { stdio: 'inherit' }).on('exit', r))));
+  const codes = await Promise.all(['play', 'stop', 'retry', 'bms', 'away', 'gauge', 'match', 'share', '11', '20', 'views'].map((p) => new Promise((r) => spawn(process.execPath, [process.argv[1], shots, p], { stdio: 'inherit' }).on('exit', r))));
   process.exit(codes.every((c) => c === 0) ? 0 : 1);
 }
+// 検証用の配布元は、この PC の中で動かす
+process.env.SHADOW_TRAINER_LOCAL_LINKS = '1';
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'shadow-aids-'));
 if (part === 'bms' || part === 'away' || part === 'gauge' || part === 'match') {
   // 公式の譜面は使わず、その場で作る
@@ -20,6 +22,25 @@ if (part === 'bms' || part === 'away' || part === 'gauge' || part === 'match') {
   // gauge と match は、16ノーツの短い曲
   const notes = Array.from({ length: part === 'gauge' || part === 'match' ? 4 : 40 }, (_, i) => `#${String(i + 1).padStart(3, '0')}${['18', '19', '11', '12', '13', '14', '15', '16'][i % 8]}:01010101`);
   fs.writeFileSync(path.join(songs, 'verify.bms'), ['#PLAYER 1', '#TITLE VERIFY SONG', '#ARTIST NONE', '#BPM 150', '#PLAYLEVEL 5', '#RANK 3', '#TOTAL 200', ...notes].join('\r\n'));
+  fs.writeFileSync(path.join(data, 'song-folders.json'), JSON.stringify([{ id: 1, path: songs }]));
+}
+// share の曲と音も、その場で作る
+const wav = (seconds, hz) => {
+  const n = Math.round(seconds * 44100);
+  const b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(44100, 24); b.writeUInt32LE(88200, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin((i * hz * 2 * Math.PI) / 44100) * 3000), 44 + i * 2);
+  return b;
+};
+const chart = (title, first) => ['#PLAYER 1', `#TITLE ${title}`, '#ARTIST NONE', '#BPM 150', '#PLAYLEVEL 5', '#RANK 3', '#TOTAL 200', '#WAV01 key.wav', '#WAV02 bgm.wav', '#BMP01 bg.png', '#00101:02', ...Array.from({ length: 4 }, (_, i) => `#${String(i + 1).padStart(3, '0')}${[first, '19', '11', '12'][i]}:01010101`)].join('\r\n');
+const local = path.join(data, 'songs', 'share.bms');
+if (part === 'share') {
+  const songs = path.join(data, 'songs');
+  fs.mkdirSync(songs);
+  fs.writeFileSync(local, chart('SHARE SONG', '18'));
+  fs.writeFileSync(path.join(songs, 'key.wav'), wav(0.2, 880));
+  fs.writeFileSync(path.join(songs, 'bgm.wav'), wav(120, 220));
+  fs.writeFileSync(path.join(songs, 'bg.png'), Buffer.alloc(3_000_000));
   fs.writeFileSync(path.join(data, 'song-folders.json'), JSON.stringify([{ id: 1, path: songs }]));
 }
 const failed = `!!document.querySelector('.stage-failed')`;
@@ -32,7 +53,7 @@ const canvas=()=>document.querySelector('.playfield-canvas');
 const count=(test,box)=>{const c=canvas(),x=Math.round(c.width*box[0]),y=Math.round(c.height*box[1]);const d=c.getContext('2d').getImageData(x,y,Math.round(c.width*box[2])-x,Math.round(c.height*box[3])-y).data;let n=0;for(let i=0;i<d.length;i+=4)if(test(d[i],d[i+1],d[i+2]))n++;return n};
 const green=(r,g,b)=>g>180&&r<120&&b<170;const gold=(r,g,b)=>r>200&&g>150&&g<215&&b<120;
 /* SUDDEN+ のすぐ下の、矢印が出る高さ */const ARROW=[0,0.215,1,0.25];const list=()=>{const e=document.querySelector('.hs-list');if(!e)return null;const a=e.getBoundingClientRect(),m=e.querySelector('i').getBoundingClientRect(),t=e.querySelector('.hs-list-bar > div').getBoundingClientRect(),c=canvas().getBoundingClientRect();return {gap:Math.round(Math.min(Math.abs(a.left-c.right),Math.abs(a.right-c.left))),width:a.width/innerHeight*1080,height:a.height/innerHeight*1080,inside:a.left>=0&&a.right<=innerWidth&&a.top>=0&&a.bottom<=innerHeight,at:(t.bottom-(m.top+m.bottom)/2)/t.height,now:e.querySelector('.hs-list-now b').innerText,numbers:!!e.querySelector('.hs-list-numbers')}};`;
-const app = await openApp(data, { port: 9480 + ['play', 'stop', 'retry', 'bms', 'away', 'gauge', 'match', '11', '20', 'views'].indexOf(part) });
+const app = await openApp(data, { port: 9480 + ['play', 'stop', 'retry', 'bms', 'away', 'gauge', 'match', 'share', '11', '20', 'views'].indexOf(part) });
 await app.ready();
 const run = (code) => app.run(LIB + code);
 const size = (width, height) => app.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
@@ -199,11 +220,11 @@ try {
   const server = await arena.startArenaServer(0, '127.0.0.1');
   const rival = new ArenaClient();
   try {
-    const code = await run(`await pad(0);await pad();await sleep(400);click('← ホーム');await sleep(400);all('.hub-card').find(c=>c.innerText.includes('アリーナを開く')).click();await sleep(300);const type=(e,v)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);e.dispatchEvent(new Event('input',{bubbles:true}))};const boxes=await until(()=>{const b=all('.bms-tools input[type=text]');return b.length>=3&&b});type(boxes[0],'A');type(boxes[1],'127.0.0.1:${server.port}');await sleep(100);click('部屋を作る');const code=(await until(()=>document.querySelector('.arena-code'))).innerText;(await until(()=>all('.bms-row').find(b=>b.innerText.includes('VERIFY SONG')))).click();[...document.querySelectorAll('[aria-label="部屋の人数"] button')].at(-1).click();[...document.querySelectorAll('[aria-label="倍率"] button')][0].click();await until(()=>document.querySelector('[aria-label="倍率"] label'));type(all('[aria-label="倍率"] label').find(l=>l.innerText.startsWith('EX-HARD')).querySelector('input'),'1.1');await until(()=>all('button').find(b=>b.innerText==='準備完了'&&!b.disabled));return code`);
+    const code = await run(`await pad(0);await pad();await sleep(400);click('← ホーム');await sleep(400);all('.hub-card').find(c=>c.innerText.includes('アリーナを開く')).click();await sleep(300);const type=(e,v)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);e.dispatchEvent(new Event('input',{bubbles:true}))};const boxes=await until(()=>{const b=all('.bms-tools input[type=text]');return b.length>=3&&b});type(boxes[0],'A');type(boxes[1],'127.0.0.1:${server.port}');await sleep(100);click('部屋を作る');const code=(await until(()=>document.querySelector('.arena-code'))).innerText;(await until(()=>all('.bms-row').find(b=>b.innerText.includes('VERIFY SONG')))).click();type(document.querySelector('[aria-label="部屋の人数"] input'),'5');await sleep(200);all('[aria-label="1曲ごとの得点"] button')[1].click();await until(()=>all('[aria-label="1曲ごとの得点"] label').length===5);type(document.querySelector('[aria-label="1曲ごとの得点"] input'),'5');await sleep(200);[...document.querySelectorAll('[aria-label="倍率"] button')][0].click();await until(()=>document.querySelector('[aria-label="倍率"] label'));type(all('[aria-label="倍率"] label').find(l=>l.innerText.startsWith('EX-HARD')).querySelector('input'),'1.1');await until(()=>all('button').find(b=>b.innerText==='準備完了'&&!b.disabled));return code`);
     rival.connect(`127.0.0.1:${server.port}`, code, 'B');
     const until = async (test) => { for (let i = 0; i < 100; i++) { const v = test(); if (v) return v; await sleep(100); } throw new Error(`こない: ${test}`); };
     await until(() => rival.baseChart());
-    check('アリーナの倍率と人数は、部屋主が始める前に決め、相手にも届く。曲数は人数分になる', await until(() => { const r = rival.getState().room; return r.ratesOn && r.rates['ex-hard'] === 1100 && r.size === 16 && r.songTotal === 2; }), rival.getState().room.rates);
+    check('アリーナの倍率・人数・順位ごとの得点は、部屋主が始める前に決め、相手にも届く。曲数は人数分になる', await until(() => { const r = rival.getState().room; return r.ratesOn && r.rates['ex-hard'] === 1100 && r.size === 5 && r.points.join() === '5,2,1,0,0' && r.songTotal === 2; }), [rival.getState().room.size, rival.getState().room.points, rival.getState().room.rates]);
     rival.ready(true, { placement: 'regular', gaugeType: 'hard', gaugeShift: 'under' });
     const lobby = await run(`all('button').find(b=>b.innerText==='あとで決める')?.click();await sleep(150);const one=(t)=>all('button').find(b=>b.innerText===t).click();one('EX-HARD');await sleep(100);one('準備完了');await until(()=>all('li').filter(l=>l.innerText.includes('準備完了（')).length===2);return all('li').filter(l=>l.innerText.includes('準備完了（')).map(l=>l.innerText)`);
     await shot('アリーナの準備');
@@ -215,10 +236,10 @@ try {
     rival.send({ type: 'retire' });
     const done = await run(`${toResult}await sleep(300);const row=()=>[...document.querySelectorAll('.arena-table tr')].map(r=>[...r.cells].map(c=>c.innerText));return row()`);
     const final = await until(() => rival.getState().room.phase === 'result' && rival.getState().room.players);
-    check('曲が終わると、1位に2点が入り、棄権した人は0点', final.map((p) => [p.name, p.points, p.total, p.place]).join('/') === 'A,2,2,1/B,0,0,2', [done, final.map((p) => [p.name, p.rank, p.points, p.total, p.verified, p.remarks])]);
-    const next = await run(`const go=await until(()=>all('button').find(b=>b.innerText==='部屋に戻る'));go.click();await sleep(500);const t=document.querySelector('.arena-table')?.innerText;(await until(()=>all('button').find(b=>b.innerText==='次の曲へ'))).click();await until(()=>all('li').find(l=>l.innerText.includes('合計 2点')));click('あとで決める');await sleep(200);return [t,all('li').filter(l=>l.innerText.includes('合計')).map(l=>l.innerText)]`);
+    check('曲が終わると、1位に決めた得点（5点）が入り、棄権した人は0点', final.map((p) => [p.name, p.points, p.total, p.place]).join('/') === 'A,5,5,1/B,0,0,2', [done, final.map((p) => [p.name, p.rank, p.points, p.total, p.verified, p.remarks])]);
+    const next = await run(`const go=await until(()=>all('button').find(b=>b.innerText==='部屋に戻る'));go.click();await sleep(500);const t=document.querySelector('.arena-table')?.innerText;(await until(()=>all('button').find(b=>b.innerText==='次の曲へ'))).click();await until(()=>all('li').find(l=>l.innerText.includes('合計 5点')));click('あとで決める');await sleep(200);return [t,all('li').filter(l=>l.innerText.includes('合計')).map(l=>l.innerText)]`);
     await shot('アリーナの合計点');
-    check('合計点は、次の対戦へ引き継がれる', next[1].length === 2 && next[1][0].includes('合計 2点（1位）') && next[0].includes('合計点（1/2曲）') && next[0].includes('×0.950'), next);
+    check('合計点は、次の対戦へ引き継がれる', next[1].length === 2 && next[1][0].includes('合計 5点（1位）') && next[0].includes('合計点（1/2曲）') && next[0].includes('×0.950'), next);
     const turn = await run(`return [all('h3').map(h=>h.innerText).find(t=>t.includes('曲目の譜面')),!!all('button').find(b=>b.innerText==='対戦を始める')?.disabled]`);
     check('2曲目は、もう1人が選ぶ番になる', turn[0] === '2曲目の譜面（Bが選ぶ番）' && turn[1], turn);
     rival.proposeChart({ source, judgeTiming: 'normal' }, bms.readBmsChart(new Uint8Array(bytes)).data);
@@ -229,9 +250,78 @@ try {
     // 1打も叩かないと成績が残らず、部屋は15秒待って切断とみなす
     const over = await run(`for(let i=0;i<60&&!document.querySelector('.result-page');i++){${mash}await sleep(300)}await until(()=>document.querySelector('.result-page'));(await until(()=>all('button').find(b=>b.innerText==='部屋に戻る'))).click();const h=await until(()=>all('h3').map(x=>x.innerText).find(t=>t==='最終結果'));all('button').find(b=>b.innerText==='あとで決める')?.click();await sleep(150);return [h,document.querySelector('.arena-table').innerText,!!all('button').find(b=>b.innerText==='次の試合へ')]`);
     await shot('アリーナの最終結果');
-    check('人数分の曲が終わると、最終結果になる', last && over[1].includes('合計点（2/2曲）') && over[1].includes('4点（1位）') && over[2], over);
+    check('人数分の曲が終わると、最終結果になる', last && over[1].includes('合計点（2/2曲）') && over[1].includes('10点（1位）') && over[2], over);
   } finally {
     rival.disconnect();
+    server.close();
+  }
+  } else if (part === 'share') {
+  // PC版を2つ開き、片方だけが持っている曲で対戦する。曲も配布元も、この場で作った物
+  const { execFileSync } = await import('node:child_process');
+  const http = await import('node:http');
+  const site = path.join(data, 'site');
+  fs.mkdirSync(path.join(site, '曲'), { recursive: true });
+  fs.writeFileSync(path.join(site, '曲', 'link.bme'), chart('LINK SONG', '18'));
+  fs.writeFileSync(path.join(site, '曲', 'key.wav'), wav(0.2, 880));
+  fs.writeFileSync(path.join(site, '曲', 'bgm.wav'), wav(3, 220));
+  execFileSync('C:\\Windows\\System32\\tar.exe', ['-c', '--format=7zip', '-f', 'song.7z', '曲'], { cwd: site });
+  execFileSync('C:\\Windows\\System32\\tar.exe', ['-c', '--format=zip', '-f', 'song.zip', '曲'], { cwd: site });
+  const pages = { '/page': ['text/html', Buffer.from('<html><body><a href="/files/song.7z">本体</a> <a href="https://mega.nz/file/x">予備</a> <a href="/about">説明</a></body></html>')], '/diff.bms': ['text/plain', Buffer.from(chart('LINK SONG [ANOTHER]', '13').replace('#00219', '#00218'))], '/song.zip': ['application/zip', fs.readFileSync(path.join(site, 'song.zip'))], '/files/song.7z': ['application/octet-stream', fs.readFileSync(path.join(site, 'song.7z'))] };
+  const web = http.createServer((q, a) => (pages[q.url] ? a.writeHead(200, { 'content-type': pages[q.url][0] }).end(pages[q.url][1]) : a.writeHead(404).end()));
+  await new Promise((ok) => web.listen(0, '127.0.0.1', ok));
+  const at = `http://127.0.0.1:${web.address().port}`;
+  const { runnerImport } = await import('vite');
+  const server = await (await runnerImport('./tools/arena/server.ts')).module.startArenaServer(0, '127.0.0.1');
+  const theirs = fs.mkdtempSync(path.join(os.tmpdir(), 'shadow-aids-b-'));
+  const second = await openApp(theirs, { port: 9479 });
+  try {
+    await second.ready();
+    const b = (code) => second.run(LIB + code);
+    await second.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
+    const shotB = async (name) => shots && fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from((await second.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    const type = `const type=(e,v)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);e.dispatchEvent(new Event('input',{bubbles:true}))};const one=t=>all('button').find(x=>x.innerText===t&&!x.disabled);`;
+    const enter = (name) => `${type}click('← ホーム');await sleep(400);all('.hub-card').find(c=>c.innerText.includes('アリーナを開く')).click();const boxes=await until(()=>{const b=all('.bms-tools input[type=text]');return b.length>=3&&b});click('あとで決める');type(boxes[0],'${name}');type(boxes[1],'127.0.0.1:${server.port}');await sleep(100);`;
+    await settings({ suddenEnabled: false, lift: 0 });
+    const code = await run(`${enter('A')}click('部屋を作る');const code=(await until(()=>document.querySelector('.arena-code'))).innerText;(await until(()=>all('.bms-row').find(b=>b.innerText.includes('SHARE SONG')))).click();await until(()=>one('準備完了'));return code`);
+    // 渡す側の曲が一時的に読めないと、理由が出て、準備完了にはできない
+    fs.renameSync(local, `${local}.away`);
+    const refused = await b(`${enter('B')}const box=boxes[2];type(box,'${code}');await sleep(100);all('button').find(x=>x.innerText==='入る').click();await until(()=>document.querySelector('.song-transfer .error-text'));return [document.querySelector('.song-transfer').innerText,!!one('準備完了'),!!one('音なしで遊ぶ')]`);
+    await shotB('曲を受け取れない');
+    check('渡す側が曲を読めないと、受け取る側に理由と「やり直す」「音なしで遊ぶ」が出る', refused[0].includes('受け取れませんでした') && refused[0].includes('やり直す') && !refused[1] && refused[2], refused);
+    fs.renameSync(`${local}.away`, local);
+    const got = await b(`${type}one('やり直す').click();const seen=[];await until(()=>{const t=document.querySelector('.song-transfer')?.innerText??'';if(t&&seen.at(-1)!==t)seen.push(t);return t.includes('受け取りました')},30000);return [seen,!!one('準備完了'),all('li').map(l=>l.innerText).find(t=>t.startsWith('B'))]`);
+    await shotB('曲を受け取った');
+    check('やり直すと、進み具合を見せながら受け取り、準備完了にできる。画像は渡さない', got[0].some((t) => t.includes('受け取っています')) && got[0].at(-1).includes('10.1MB') && got[1], [got[0].length, got[0].at(-1), got[2]]);
+    const mine = await run(`return await until(()=>all('li').map(l=>l.innerText).find(t=>t.startsWith('B')&&t.includes('受け取り済み')))`);
+    check('部屋の全員に、受け取り済みと見える', !!mine, mine);
+    // 音の出口へ渡した音の大きさを数える。120秒の曲は 42MB になる
+    await b(`${type}window.loaded=[];const f=window.fetch;window.fetch=(u,i)=>{if(String(u?.url??u).endsWith('/sound_load'))loaded.push(i.body.byteLength??i.body.length);return f(u,i)};one('準備完了').click()`);
+    await run(`${type}one('準備完了').click();(await until(()=>one('対戦を始める'))).click()`);
+    const sound = await b(`await until(()=>canvas()&&document.querySelector('.gauge-row'),20000);await until(()=>loaded.some(n=>n>4e7),15000);return loaded`);
+    const mash = `await pad(0,1,2,3,4,5,6);await pad();`;
+    const play = `for(let i=0;i<60&&!document.querySelector('.result-page');i++){${mash}await sleep(300)}await until(()=>document.querySelector('.result-page'));(await until(()=>all('button').find(b=>b.innerText==='部屋に戻る'))).click();return (await until(()=>all('h3').some(h=>h.innerText.startsWith('結果'))&&document.querySelector('.arena-table'))).innerText`;
+    const tables = await Promise.all([run(play), b(play)]);
+    await shotB('曲を受け取った対戦の結果');
+    check('持っていなかった人も、曲の音つきで遊べ、2人とも成績が認められる', tables.every((t) => /\+1/.test(t) && !t.includes('確認できず')), [sound, tables[1]]);
+    const kept = await b(`${type}one('部屋を出る').click();await sleep(300);click('← ホーム');await sleep(400);(await until(()=>all('button').find(b=>/^BMS 選曲$/.test(b.innerText.trim())&&b.offsetParent))).click();await sleep(300);click('あとで決める');const d=await until(()=>all('details').find(d=>d.innerText.includes('アプリの中に置いた曲')));d.open=true;await sleep(150);return [d.innerText,all('.bms-row').length]`);
+    await shotB('受け取った曲の一覧');
+    check('受け取った曲はアプリの中に残り、消せる。選曲の一覧には出ない', kept[0].includes('SHARE SONG') && kept[0].includes('消す') && kept[1] === 0, kept);
+
+    // 配布元から読み込む
+    const open = `${type}const box=()=>all('.song-link').at(-1);const load=async(u)=>{const p=box();type(p.querySelector('input[type=url]'),u);await sleep(80);[...p.querySelectorAll('button')].find(x=>x.innerText==='リンクから読み込む').click();await sleep(80);await until(()=>!p.innerText.includes('読み込んでいます'));await sleep(80);return p.innerText};`;
+    const page = await b(`${open}const d=all('details').find(d=>d.innerText.includes('保存した書庫から曲を読み込む'));d.open=true;const none=await load('${at}/none');const page=await load('${at}/page');return [none,page]`);
+    await shotB('配布ページの候補');
+    check('404 は理由と「ブラウザで開く」が出る。配布ページなら、中の書庫が候補になる', page[0].includes('HTTP 404') && page[0].includes('ブラウザで開く') && page[1].includes('本体') && page[1].includes('これを読み込む') && page[1].includes('予備') && page[1].includes('ブラウザで開いて保存する') && !page[1].includes('説明 '), page);
+    const seven = await b(`${open}[...box().querySelectorAll('button')].find(x=>x.innerText==='これを読み込む').click();const row=await until(()=>all('.bms-row').find(b=>b.innerText.includes('LINK SONG')));const diff=await load('${at}/diff.bms');const zip=await load('${at}/song.zip');return [row.innerText,diff,zip,all('.bms-row').map(x=>x.innerText)]`);
+    await shotB('リンクから読み込んだ曲');
+    check('7z と zip を開いて選曲の一覧に入る。差分だけのリンクは、前に読んだ曲の音と合わせる', seven[0].includes('LINK SONG') && seven[1].includes('1 譜面') === false && seven[1].includes('LINK SONG [ANOTHER]') && seven[2].includes('LINK SONG') && seven[3].length === 2, seven);
+    const listen = await b(`loaded.length=0;all('.bms-row').find(x=>x.innerText.includes('ANOTHER')).click();(await until(()=>all('button').find(b=>b.innerText.startsWith('この譜面を練習する')))).click();await until(()=>loaded.filter(n=>n>1e6&&n<2e6).length===1);return loaded.slice(-2)`);
+    check('リンクから読み込んだ差分が、曲の音つきで遊べる', listen.length === 2, listen);
+    check('受け取る側でも、エラーが出ない', second.errors.length === 0, second.errors);
+  } finally {
+    await second.close();
+    fs.rmSync(theirs, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    web.close();
     server.close();
   }
   } else if (part === 'bms') {

@@ -22,6 +22,8 @@ import { SongPractice } from './SongPractice';
 import { TraitTagList } from './ChartTraits';
 import { storage } from '../platform/storage';
 import { FolderPick, SongFolderList } from './SongFolderList';
+import { SongLinkPanel } from './SongLinkPanel';
+import { StoredSongList } from './StoredSongList';
 
 const MAX_ROWS = 300;
 const FOLDER_GROUPS = [...new Set(FOLDERS.map((f) => f.group))];
@@ -78,6 +80,7 @@ function MissingPanel({ entry, history }: { entry: TableEntry; history?: ChartHi
       <span className="panel-sub">この譜面は、読み込んだフォルダにありません。入手すると、レーダーを表示できます。</span>
       {entry.url && <a href={entry.url} target="_blank" rel="noreferrer noopener">曲の配布ページ</a>}
       {entry.urlDiff && <a href={entry.urlDiff} target="_blank" rel="noreferrer noopener">差分の配布ページ</a>}
+      <SongLinkPanel key={entry.md5 || entry.sha256} url={entry.url} urlDiff={entry.urlDiff} />
     </div>
   );
 }
@@ -271,6 +274,11 @@ export function BmsSelectView({ onPlay, runs, onOpenRun }: BmsSelectViewProps) {
         {progress && <span className="panel-sub" role="status">{progress}</span>}
       </div>
       <SongFolderList />
+      <details>
+        <summary>リンクや、保存した書庫から曲を読み込む</summary>
+        <SongLinkPanel />
+      </details>
+      <StoredSongList />
       <BmsTablePanel {...bmsTables} />
       <BmsPlayImport playCount={library?.plays.length ?? 0} />
       <div className="mode-pills" role="group" aria-label="並べる譜面">
@@ -344,7 +352,7 @@ export function BmsSelectView({ onPlay, runs, onOpenRun }: BmsSelectViewProps) {
               <span className="panel-sub">{s.artist}</span>
             </button>
           ))}
-          {!table && songs.length === 0 && <p className="panel-sub">フォルダを選ぶと、中の譜面がここに並びます。ファイルは端末の外に送りません。</p>}
+          {!table && songs.length === 0 && <p className="panel-sub">フォルダを選ぶと、中の譜面がここに並びます。ファイルを端末の外に送るのは、アリーナであなたが曲を選んだときに、その曲を対戦相手へ渡すときだけです。</p>}
           {listed.length > 0 && rows.length === 0 && <p className="panel-sub">このフォルダに入る譜面はありません。</p>}
           {rows.length > MAX_ROWS && <p className="panel-sub">ほか {rows.length - MAX_ROWS} 譜面。絞り込むと表示されます。</p>}
         </div>

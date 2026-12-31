@@ -25,6 +25,7 @@ export function BmsPicker({ shared, onPick }: { shared: readonly string[]; onPic
         {songs.size > 0 && <input type="search" value={query} placeholder="曲名・アーティスト" aria-label="曲名・アーティストで絞り込み" onChange={(e) => setQuery(e.target.value)} />}
         {common.size > 0 && <label className="panel-sub"><input type="checkbox" checked={sharedOnly} onChange={(e) => setSharedOnly(e.target.checked)} /> 全員が持っている譜面だけ</label>}
       </div>
+      {songs.size > 0 && <p className="hint-text">選ぶと、この曲を持っていない参加者にだけ、譜面とその譜面が鳴らす音を渡します（画像・動画・ほかの難易度は渡しません）。この対戦のためのもので、相手の選曲の一覧には入りません。</p>}
       {songs.size > 0 && (
         <div className="arena-songs">
           {found.slice(0, SHOWN).map((s) => (
