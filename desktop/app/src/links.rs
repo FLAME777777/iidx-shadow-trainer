@@ -312,14 +312,11 @@ mod tests {
     #[test]
     fn a_7z_is_unpacked_without_pictures_and_a_broken_one_is_refused() {
         let base = std::env::temp_dir().join(format!("shadow-links-{}", std::process::id()));
-        let songs = base.join("in").join("曲");
-        fs::create_dir_all(&songs).unwrap();
-        fs::write(songs.join("a.BMS"), b"#00111:01").unwrap();
-        fs::write(songs.join("k.ogg"), b"ogg").unwrap();
-        fs::write(songs.join("bg.png"), b"png").unwrap();
-        let made = Command::new("C:\\Windows\\System32\\tar.exe").current_dir(base.join("in")).args(["-c", "--format=7zip", "-f", "../a.7z", "曲"]).status().unwrap();
-        assert!(made.success());
-        let answer = unpack(&fs::read(base.join("a.7z")).unwrap(), &base.join("work")).unwrap();
+        // 自作の書庫。曲/a.BMS・曲/k.ogg・曲/bg.png が入っている。中身はどれも数文字
+        let answer = unpack(include_bytes!("../tests/data/song.7z"), &base.join("work")).unwrap_or_else(|e| {
+            let version = Command::new("C:\\Windows\\System32\\tar.exe").arg("--version").output().unwrap();
+            panic!("{e} {}", String::from_utf8_lossy(&version.stdout))
+        });
         let shown = String::from_utf8_lossy(&answer).to_string();
         assert!(shown.contains("曲/a.BMS") && shown.contains("曲/k.ogg") && !shown.contains("png"));
         assert!(unpack(b"Rar!broken", &base.join("work2")).is_err());
