@@ -8,7 +8,7 @@ import { beatToTimeMs } from '../engine/generator';
 import type { HoldMenu } from '../engine/holdMenu';
 import { canPause } from '../engine/pauseRule';
 import type { PlaySession } from '../engine/playSession';
-import type { RunBundle } from '../engine/runTypes';
+import type { RunBundle, RunOutcome } from '../engine/runTypes';
 import { StartPause } from '../engine/startPause';
 import { whenSteady } from '../engine/steadyFrames';
 import type { ChartData, JudgeLiveSnapshot, PlaySettings } from '../engine/types';
@@ -110,14 +110,18 @@ export function usePlayback({
     setIsPausing(true);
   };
 
-  /** 曲を途中で終わらせる。終わらせたら true。対戦は止められない */
-  const endSong = (): boolean => {
+  /** 曲を途中で終わらせる。全部のノーツを判定した後なら、最後まで通したことにする（beatoraja と同じ）。対戦は止められない */
+  const endSong = (): RunOutcome | null => {
     const engine = audioRef.current;
-    if (!engine?.isPlaying() || matchRef.current) return false;
-    session.stop(engine.pause());
+    if (!engine?.isPlaying() || matchRef.current) return null;
+    const atMs = engine.pause();
+    let outcome: RunOutcome = 'interrupted';
+    if (session.isOver) outcome = session.finish('end', chartRef.current.totalDurationMs, performance.now());
+    else session.stop(atMs);
+    setLiveJudge(session.judge.getSnapshot());
     engine.reset();
     setIsPlaying(false);
-    return true;
+    return outcome;
   };
 
   const pausable = () => canPause({ inMatch: matchRef.current !== null, isBms: chartRef.current.source !== undefined && chartRef.current.source.practiceOf === undefined, startKind: session.startKind });

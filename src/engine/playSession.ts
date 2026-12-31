@@ -91,6 +91,11 @@ export class PlaySession {
     return this.run?.startKind ?? null;
   }
 
+  /** 先頭から始めて、全部のノーツを判定し終えたか。無限モードは、続きが足されるので終わらない */
+  public get isOver(): boolean {
+    return this.run?.startKind === 'start' && !this.chart?.config.infinite && this.judge.allJudged();
+  }
+
   public get pressCount(): number {
     return this.log.pressCount;
   }

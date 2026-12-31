@@ -6,9 +6,9 @@ import type { PlaySettings } from '../engine/types';
 /** 再生の最中や入力の中から呼ぶ操作。描画のたびに、最新の中身へ入れ替える */
 export interface PlayActions {
   togglePlay: () => void;
-  /** 曲を途中で終わらせて、FAILED の画面へ進む */
+  /** 曲を途中で終わらせて、FAILED の画面へ進む。全部のノーツを判定した後なら、最後まで通したことにする */
   stopSong: () => void;
-  /** FAILED が出ている間の、コントローラーからのやり直し */
+  /** 「STAGE FAILED」が出ている間の、コントローラーからのやり直し */
   quickRetry: (kind: Retry) => void;
   toggleFhsMode: () => void;
   updateWhiteCover: (patch: Partial<Pick<PlaySettings, 'suddenPlus' | 'suddenEnabled' | 'lift'>>) => void;
@@ -17,6 +17,8 @@ export interface PlayActions {
   openResultModal: (outcome: RunOutcome) => void;
   bumpDailyPress: () => void;
   pausePlayback: () => void;
+  /** ほかの窓へ切り替えた */
+  leaveWindow: () => void;
   rerollChart: () => void;
   retryFromResult: (kind: 'same' | 'shuffled') => void;
   leaveOverlay: () => void;

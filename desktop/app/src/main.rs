@@ -53,6 +53,8 @@ enum Message {
     },
     /// 窓を閉じようとしている
     Closing,
+    /// ほかの窓へ切り替えた
+    Left,
 }
 
 #[derive(Default)]
@@ -312,6 +314,34 @@ fn ask_to_close(window: WebviewWindow) {
     });
 }
 
+/// 窓が前面から外れたかを数える。前面の窓がどれでもない一瞬があるので、続けて2回外れて初めて、外れたとみなす
+struct Front(u8);
+
+impl Front {
+    /// 前面から外れたと分かった、その1回だけ true
+    fn left(&mut self, in_front: bool) -> bool {
+        self.0 = if in_front { 0 } else { (self.0 + 1).min(3) };
+        self.0 == 2
+    }
+}
+
+/// 窓が前面から外れたら、画面へ知らせる。最小化しても WebView2 の画面は隠れたことにならないので、Windows に聞く
+fn watch_front(live: Arc<RwLock<Live>>) {
+    std::thread::spawn(move || {
+        // 一度も前面に出ていなければ、外れたことにしない
+        let mut front = Front(3);
+        loop {
+            std::thread::sleep(Duration::from_millis(100));
+            if front.left(is_in_front())
+                && let Ok(live) = live.read()
+                && let Some(channel) = &live.channel
+            {
+                let _ = channel.send(Message::Left);
+            }
+        }
+    });
+}
+
 fn main() {
     let live = Arc::new(RwLock::new(Live::default()));
     let pads = Arc::new(Mutex::new(Pads::default()));
@@ -323,6 +353,7 @@ fn main() {
             let Some(first) = claim(&data) else { std::process::exit(0) };
             let keeper = Keeper::new(&data);
             app.manage(Settings::open(&data));
+            watch_front(live.clone());
             app.manage(Songs::open(&data));
             // 窓の部品もキーボードの Raw Input を登録する。1つのアプリに登録先は1つだけで、後から登録したほうが残る
             app.manage(Input::start(handler(live, pads))?);
@@ -388,6 +419,13 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leaving_is_told_once_after_two_looks() {
+        let mut front = Front(3);
+        let told: Vec<bool> = [false, false, true, false, true, false, false, false, true, false, false].map(|f| front.left(f)).to_vec();
+        assert_eq!(told, [false, false, false, false, false, false, true, false, false, false, true]);
+    }
 
     #[test]
     fn messages_use_the_names_the_page_reads() {

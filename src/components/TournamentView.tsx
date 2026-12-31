@@ -1,20 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { loadOwnChart, sourceOfSong } from '../bmsSongs';
-import { chartOfSource } from '../engine/arena/chart';
 import { ARENA_PLACEMENTS } from '../engine/arena/protocol';
-import type { ArenaSource } from '../engine/arena/protocol';
 import { bmsToChart } from '../engine/bms/bmsChart';
 import type { BmsSong } from '../engine/bms/bmsFile';
-import { GENERATOR_VERSION } from '../engine/limits';
 import { loadRunBundle } from '../engine/runStore';
 import type { RunRecord } from '../engine/runTypes';
-import type { ChartData, ChartSource, GaugeType, GeneratorConfig, JudgeTiming, PlacementOption, PlaySettings, SavedChartItem } from '../engine/types';
+import type { ChartData, ChartSource, GaugeType, JudgeTiming, PlacementOption, PlaySettings } from '../engine/types';
 import { nextDraw } from '../engine/versus/draws';
 import { cleanName, loadProfile, saveProfile } from '../engine/versus/profile';
 import { loadTournaments, removeTournament, saveTournament } from '../engine/versus/rivalStore';
 import type { StoredTournament } from '../engine/versus/rivalStore';
-import { DEFAULT_DAYS, MAX_SONGS, PERIOD_DAYS, bestRuns, createTournament, mergeEntry, needsDraw, ownEntry, parseEntry, parseTournament, serializeEntry, serializeTournament, songBase, songOf, standings } from '../engine/versus/tournament';
+import { DEFAULT_DAYS, MAX_SONGS, PERIOD_DAYS, bestRuns, createTournament, hasGenerated, mergeEntry, needsDraw, ownEntry, parseEntry, parseTournament, serializeEntry, serializeTournament, songBase, songOf, standings } from '../engine/versus/tournament';
 import type { TournamentSong } from '../engine/versus/tournament';
 import { BmsPicker } from './BmsPicker';
 import { FilePick } from './FilePick';
@@ -30,24 +27,20 @@ const findOwn = async (source: ChartSource): Promise<ChartData | null> => {
 };
 const baseOf = (song: TournamentSong): Promise<ChartData | null> => songBase(song, findOwn);
 
-const songName = (source: ArenaSource): string =>
-  source.kind === 'bms' ? `${source.level ? `[${source.level}] ` : ''}${source.title}` : `生成した譜面 Lv.${source.config.level} ${source.config.bpm} BPM（Seed ${source.config.seed}）`;
+const songName = ({ level, title }: ChartSource): string => `${level ? `[${level}] ` : ''}${title}`;
 
 /** 並びを自分で決められない大会の挑戦中 */
 export interface TournamentAttempt {
   /** 挑戦している譜面。これ以外に移ったら、挑戦は終わり */
-  target: ChartData | GeneratorConfig;
+  target: ChartData;
   /** 次の配置の Seed を引く */
   draw: () => number;
 }
 
 interface TournamentViewProps {
-  /** 今のトレーニング設定 */
-  current: ArenaSource;
   settings: PlaySettings;
   runs: readonly RunRecord[];
   onPlayBms: (chart: ChartData) => void;
-  onLoadSavedChart: (item: SavedChartItem) => void;
   onUpdateSettings: (updater: (prev: PlaySettings) => PlaySettings) => void;
   onAttempt: (attempt: TournamentAttempt | null) => void;
   /** 大会の設定に切り替える前に、いまの設定を取っておく */
@@ -67,7 +60,7 @@ function Pills<T extends string | number>({ label, options, text, isOn, onPick }
   );
 }
 
-function CreateForm({ current, settings, run, onCreated }: { current: ArenaSource; settings: PlaySettings; run: Run; onCreated: (t: StoredTournament) => Promise<void> }) {
+function CreateForm({ settings, run, onCreated }: { settings: PlaySettings; run: Run; onCreated: (t: StoredTournament) => Promise<void> }) {
   const [title, setTitle] = useState('');
   const [days, setDays] = useState<number>(DEFAULT_DAYS);
   const [gaugeType, setGauge] = useState<GaugeType>(settings.gaugeType);
@@ -86,11 +79,6 @@ function CreateForm({ current, settings, run, onCreated }: { current: ArenaSourc
     const base = await findOwn(source);
     if (!base) throw new Error('この譜面を読めません');
     add(songOf(source, base));
-    return null;
-  });
-  const addCurrent = () => run(async () => {
-    if (current.kind === 'generated' && current.config.infinite) throw new Error('エンドレスの譜面は課題曲にできません');
-    add(songOf(current, chartOfSource(current)));
     return null;
   });
   const create = () => run(async () => {
@@ -122,22 +110,19 @@ function CreateForm({ current, settings, run, onCreated }: { current: ArenaSourc
       />
       <Pills label="並びの指定（Random Trainer）" options={[0, 1]} text={(v) => (v ? '認める' : '認めない')} isOn={(v) => (v === 1) === freeOrder} onPick={(v) => setFreeOrder(v === 1)} />
       <div className="panel-sub">認めない大会では、RANDOM などの配置は挑戦のたびに自動で決まり、同じ配置をもう一度遊んだ記録は数えません。</div>
-      <div>課題曲（{songs.length} / {MAX_SONGS}）</div>
+      <div>課題曲（BMS、{songs.length} / {MAX_SONGS}）</div>
       <ol className="weak-retry">
         {songs.map((s) => (
           <li key={s.chartHash}>{songName(s.source)} <button className="btn btn-sm" onClick={() => setSongs(songs.filter((x) => x !== s))}>外す</button></li>
         ))}
       </ol>
-      <div className="bms-tools">
-        <button className="btn btn-sm" onClick={() => void addCurrent()}>今のトレーニング設定の譜面を足す</button>
-      </div>
       <BmsPicker shared={[]} onPick={(s) => void addBms(s)} />
       <button className="btn btn-sm btn-primary" disabled={songs.length === 0 || title.trim() === ''} onClick={() => void create()}>大会IDを発行する</button>
     </details>
   );
 }
 
-function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, onPlayBms, onLoadSavedChart, onUpdateSettings, onAttempt, onBorrowSetup }: Omit<TournamentViewProps, 'current'> & {
+function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, onPlayBms, onUpdateSettings, onAttempt, onBorrowSetup }: TournamentViewProps & {
   stored: StoredTournament;
   now: number;
   run: Run;
@@ -150,19 +135,17 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
   // 自分の記録は保存せず、いつも手元の履歴から出す
   const table = standings([...entries.filter((e) => e.player.id !== me.id), ownEntry({ id: me.id, name: me.name || 'あなた' }, best)]);
   const open = now >= t.startsAt && now < t.endsAt;
-  const stale = t.generator !== GENERATOR_VERSION && t.songs.some((s) => s.source.kind === 'generated');
 
   const play = (song: TournamentSong) => run(async () => {
     const base = await baseOf(song);
-    if (!base) throw new Error(song.source.kind === 'bms' ? 'この譜面が手元にありません。「BMS 選曲」でフォルダを読み込んでください' : 'アプリの版が違うため、同じ譜面を作れません');
+    if (!base) throw new Error('この譜面が手元にありません。「BMS 選曲」でフォルダを読み込んでください');
     const placement = t.rules.placements.includes(settings.placement) ? settings.placement : t.rules.placements[0];
     const draw = needsDraw(t, placement) ? () => nextDraw(t.id, song.chartHash, me.id) : null;
     const seed = draw?.();
     onBorrowSetup();
     onUpdateSettings((s) => ({ ...s, placement, ...(seed === undefined ? {} : { placementSeed: seed }), gaugeType: t.rules.gaugeType, judgeTiming: t.rules.judgeTiming, playbackRate: 1, judgeEnabled: true }));
-    if (song.source.kind === 'bms') onPlayBms(base);
-    else onLoadSavedChart({ id: t.id, title: t.title, comment: '', createdAt: new Date(t.startsAt).toISOString(), config: song.source.config, placement, ...(seed === undefined ? {} : { placementSeed: seed }), playbackRate: 1 });
-    onAttempt(draw && { target: song.source.kind === 'bms' ? base : song.source.config, draw });
+    onPlayBms(base);
+    onAttempt(draw && { target: base, draw });
     return null;
   });
   const exportEntry = () => run(async () => {
@@ -191,7 +174,6 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
         ゲージ {GAUGE_LABELS[t.rules.gaugeType]} ／ 判定幅 {TIMING_LABELS[t.rules.judgeTiming]} ／ 等倍 ／ 配置 {t.rules.placements.map((p) => PLACEMENT_LABELS[p]).join('・')}
         {t.rules.freeOrder === undefined ? '（並びの指定を制限しない、前の版の大会）' : t.rules.freeOrder ? '（並びの指定を認める）' : '（並びは挑戦ごとに自動で決まる）'}
       </div>
-      {stale && <div className="error-text">この大会は、違う版のアプリで開かれました。生成した課題曲では、同じ譜面を作れないことがあります。</div>}
       <ol className="weak-retry">
         {t.songs.map((s, i) => (
           <li key={s.chartHash}>
@@ -225,6 +207,23 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
         <button className="btn btn-sm btn-primary" disabled={best.every((r) => r === null)} onClick={() => void exportEntry()}>参加ファイルを書き出す</button>
         <FilePick label="参加ファイルを読み込む" accept=".json,application/json" onPick={([f]) => void receive(f)} />
         <button className="btn btn-sm" onClick={() => saveJson(serializeTournament(t), `tournament-${t.id}.json`)}>大会ファイルを書き出す</button>
+        <button className="btn btn-sm" onClick={onRemove}>一覧から外す</button>
+      </div>
+    </section>
+  );
+}
+
+/** 生成した譜面を課題曲にした、前の版の大会。記録は消さず、外すかどうかは使う人に任せる */
+function RetiredCard({ stored: { tournament: t }, onRemove }: { stored: StoredTournament; onRemove: () => void }) {
+  return (
+    <section className="weak-card">
+      <div className="bms-tools">
+        <strong>{t.title}</strong>
+        <span className="hub-badge muted">対象外</span>
+        <span>大会ID <strong>{t.id}</strong></span>
+      </div>
+      <div className="panel-sub">生成した譜面が課題曲に入っています。大会の課題曲は BMS だけになったので、挑戦や参加ファイルのやり取りはできません。</div>
+      <div className="bms-tools">
         <button className="btn btn-sm" onClick={onRemove}>一覧から外す</button>
       </div>
     </section>
@@ -292,11 +291,14 @@ export function TournamentView(props: TournamentViewProps) {
       </div>
       {error && <div className="error-text" role="alert">{error}</div>}
       {message && <div className="panel-sub" role="status">{message}</div>}
-      <CreateForm current={props.current} settings={props.settings} run={run} onCreated={store} />
+      <CreateForm settings={props.settings} run={run} onCreated={store} />
       {stored.length === 0 && <p className="panel-sub">参加している大会はありません。</p>}
-      {stored.map((s) => (
-        <TournamentCard key={s.id} {...props} stored={s} now={now} run={run} onChange={store} onRemove={() => void removeTournament(s.id).then(refresh)} />
-      ))}
+      {stored.map((s) => {
+        const remove = () => void removeTournament(s.id).then(refresh);
+        return hasGenerated(s.tournament)
+          ? <RetiredCard key={s.id} stored={s} onRemove={remove} />
+          : <TournamentCard key={s.id} {...props} stored={s} now={now} run={run} onChange={store} onRemove={remove} />;
+      })}
     </div>
   );
 }

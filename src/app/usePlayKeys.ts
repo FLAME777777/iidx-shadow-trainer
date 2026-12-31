@@ -11,6 +11,7 @@ import type { PlaySession } from '../engine/playSession';
 import type { PlaySettings } from '../engine/types';
 import { keyMenu, pressMenu } from '../menuInput';
 import { input } from '../platform/input';
+import { onLeaving } from '../platform/leaving';
 import type { KeyPress } from '../platform/input';
 import type { LiveMatch, PlayActions } from './playActions';
 
@@ -102,7 +103,7 @@ export function usePlayKeys({
       const match = matchRef.current;
       if (document.hidden) {
         releaseAllKeyboardLanes();
-        if (!match) return actionsRef.current.pausePlayback();
+        if (!match) return;
         // 対戦は止めない。打てなかったノーツが見逃しになるだけで、得にはならない
         match.hiddenAt = performance.now();
         frameLog.pause();
@@ -183,8 +184,12 @@ export function usePlayKeys({
     const stopKeys = input.listenKeys({ down: onKeyDown, up: onKeyUp });
     window.addEventListener('blur', releaseAllKeyboardLanes);
     document.addEventListener('visibilitychange', onVisibilityChange);
+    const stopLeaving = onLeaving(() => {
+      if (!matchRef.current) actionsRef.current.leaveWindow();
+    });
     return () => {
       stopKeys();
+      stopLeaving();
       window.removeEventListener('blur', releaseAllKeyboardLanes);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };

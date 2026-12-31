@@ -39,7 +39,6 @@ export function padActions(c: PadContext, engine: HandclapEngine, controller: Co
 
   return {
     isPlaying: () => onPlay() && engine.isPlaying(),
-    isStarting: () => onPlay() && c.cancelStartRef.current !== null,
     menu: () =>
       !onPlay() || c.showControllerModalRef.current || engine.isPlaying()
         ? null
@@ -55,7 +54,10 @@ export function padActions(c: PadContext, engine: HandclapEngine, controller: Co
       else if (playView()) actions.retryFromResult('same');
     },
     onStopSong: () => {
-      if (onPlay()) actions.stopSong();
+      if (!onPlay() || c.matchRef.current) return;
+      // 押し始めに切り替わった FHS を、元に戻してから終わらせる
+      actions.toggleFhsMode();
+      actions.stopSong();
     },
     onToggleSudden: () => {
       if (onPlay()) actions.updateWhiteCover({ suddenEnabled: !c.settingsRef.current.suddenEnabled });

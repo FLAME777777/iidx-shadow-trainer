@@ -554,6 +554,10 @@ export class JudgeEngine {
     return this.states[0] !== 'skipped';
   }
 
+  public allJudged(): boolean {
+    return this.coversAllNotes() && this.totalJudgements > 0 && this.judgedCount >= this.totalJudgements;
+  }
+
   public getRecords(): readonly JudgeRecord[] {
     return this.records;
   }

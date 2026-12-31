@@ -240,7 +240,7 @@ export function HomeView({
             <div className="hub-badge">PLAY</div>
             <h2>4. カジュアル大会</h2>
             <p>
-              課題曲とルールを決めて、誰でも大会を開けます。期間中は何度でも挑戦でき、曲ごとのベストで順位が決まります。
+              BMS の課題曲とルールを決めて、誰でも大会を開けます。期間中は何度でも挑戦でき、曲ごとのベストで順位が決まります。
             </p>
             <div className="hub-cta">大会を見る →</div>
           </div>
@@ -319,11 +319,9 @@ export function HomeView({
       )}
       {tab === 'tournament' && (
         <TournamentView
-          current={arenaSpec.source}
           settings={settings}
           runs={allRuns}
           onPlayBms={onPlayBms}
-          onLoadSavedChart={onLoadSavedChart}
           onUpdateSettings={onUpdateSettings}
           onAttempt={onTournamentAttempt}
           onBorrowSetup={onBorrowSetup}
