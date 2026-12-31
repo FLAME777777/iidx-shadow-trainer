@@ -1,5 +1,5 @@
 import { NOTE_DESIGNS, NOTE_HEIGHT, oldNoteHeight } from './noteDesign';
-import { isGaugeShift } from './gaugeShift';
+import { isGaugeShift, isSelectGauge } from './gaugeShift';
 import { isJudgeTiming } from './judge';
 import { ACCEPTED_SHARE_PREFIXES, SHARE_PREFIX, storageKey } from './identity';
 import { sanitizeArrange } from './arrange';
@@ -28,7 +28,6 @@ import type {
   DifficultyLevel,
   DrillPatternId,
   GachiDivision,
-  GaugeType,
   GeneratorConfig,
   JackMode,
   JudgeStyle,
@@ -570,8 +569,8 @@ export function loadPlaySettings(): PlaySettings {
       judgeEnabled: obj.judgeEnabled === undefined ? d.judgeEnabled : Boolean(obj.judgeEnabled),
       judgeTiming: isJudgeTiming(obj.judgeTiming) ? obj.judgeTiming : d.judgeTiming,
       gaugeType:
-        obj.gaugeType === 'hard' || obj.gaugeType === 'ex-hard' || obj.gaugeType === 'normal'
-          ? (obj.gaugeType as GaugeType)
+        isSelectGauge(obj.gaugeType)
+          ? obj.gaugeType
           : d.gaugeType,
       gaugeShift: isGaugeShift(obj.gaugeShift) ? obj.gaugeShift : d.gaugeShift,
       judgePositionPct: Math.round(clampNum(obj.judgePositionPct, 10, 85, d.judgePositionPct)),

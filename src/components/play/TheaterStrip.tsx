@@ -1,3 +1,4 @@
+import { GAUGE_LABELS } from '../../engine/gaugeShift';
 import type { ReactNode } from 'react';
 import type { ChartTraits } from '../../engine/chartTraits';
 import type { DifficultyLevelMeta } from '../../engine/levels';
@@ -60,7 +61,7 @@ export function TheaterStrip({
         {settings.judgeEnabled && (
           <Live store={judgeStore}>{(liveJudge) => (
           <span className="mono-accent">
-            {liveJudge.gaugeType.toUpperCase()} {liveJudge.gauge.toFixed(0)}%
+            {GAUGE_LABELS[liveJudge.gaugeType]} {liveJudge.gauge.toFixed(0)}%
             {liveJudge.gaugeDead ? ' [DEAD]' : ''} ／ EX {liveJudge.exScore} (
             {liveJudge.djLevel}) ／{' '}
             <span className="fs-fast">F:{liveJudge.fastCount}</span>{' '}

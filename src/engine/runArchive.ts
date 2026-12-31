@@ -1,5 +1,5 @@
 import { sanitizeHistoryEntry } from './analytics';
-import { keepsShift } from './gaugeShift';
+import { isGaugeType, keepsShift } from './gaugeShift';
 import { isJudgeTiming, isJudgeWindows } from './judge';
 import { computeChartHash } from './chartHash';
 import { STORAGE_NAMESPACE } from './identity';
@@ -106,6 +106,8 @@ export function parseBundle(raw: unknown): RunBundle {
     throw new Error('判定幅が不正です。');
   }
   if (record.gaugeShift !== undefined && !keepsShift(record.gaugeShift)) throw new Error('ゲージの設定が不正です。');
+  if (record.gaugeFloor !== undefined && record.gaugeFloor !== 'normal' && record.gaugeFloor !== 'assist-easy') throw new Error('ゲージの設定が不正です。');
+  if (!isGaugeType(record.initialGaugeType)) throw new Error('ゲージの設定が不正です。');
   const times = [record.finalWatermarkMs, ...record.controls.map((c) => c.watermarkMs)];
   if (
     !isChartTime(record.start.chartMs) ||

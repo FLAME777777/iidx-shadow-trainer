@@ -5,7 +5,7 @@ import { generateChart } from '../generator';
 import { randomSeed } from '../prng';
 import { DEFAULT_GENERATOR_CONFIG } from '../share';
 import { configForTraits } from '../traitGenerator';
-import type { CountermeasureLaunchSpec, DifficultyLevel, GaugeType, GeneratorConfig } from '../types';
+import type { CountermeasureLaunchSpec, DifficultyLevel, SelectGauge, GeneratorConfig } from '../types';
 import { openLamps } from './candidates';
 import type { Candidate, Profile } from './candidates';
 import type { ChartFeatures } from './difficulty';
@@ -37,12 +37,12 @@ export interface Practice {
   chance: number;
   lamp: TargetLamp;
   /** アプリのゲージごとの見込み。遊んだあとの答え合わせに使う */
-  chances: Record<GaugeType, number>;
+  chances: Record<SelectGauge, number>;
   /** 狙った傾向が出なかった */
   missed: boolean;
 }
 
-/** アプリに EASY ゲージはないので、EASY の見込みで選ぶと、遊ぶときは表示より難しくなる */
+/** EASY ゲージは遊ぶ前に選べないので、EASY の見込みで選ぶと、遊ぶときは表示より難しくなる */
 const LAMPS_TO_AIM: readonly TargetLamp[] = ['CLEAR', 'HARD'];
 
 /** 練習で狙うのにふつうのランプのうち、いちばん確かに分かっているもので測る */

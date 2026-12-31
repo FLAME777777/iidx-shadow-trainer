@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { isSelectGauge } from '../engine/gaugeShift';
 import type { ReactNode } from 'react';
 import { askAbility } from '../engine/ability/client';
 import { difficultyLabel } from '../engine/ability/difficulty';
@@ -149,7 +150,7 @@ export function RivalView({ runs, onLoadSavedChart, onUpdateSettings }: RivalVie
   });
   const accept = (c: Challenge) => {
     // 判定幅とゲージも相手に合わせる
-    onUpdateSettings((s) => ({ ...s, judgeTiming: c.record.judgeTiming?.id ?? 'normal', gaugeType: c.record.initialGaugeType, judgeEnabled: true }));
+    onUpdateSettings((s) => ({ ...s, judgeTiming: c.record.judgeTiming?.id ?? 'normal', gaugeType: isSelectGauge(c.record.initialGaugeType) ? c.record.initialGaugeType : 'normal', judgeEnabled: true }));
     onLoadSavedChart(challengeChart(c));
   };
 

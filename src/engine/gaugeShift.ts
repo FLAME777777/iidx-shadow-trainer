@@ -1,4 +1,4 @@
-import type { GaugeShift, GaugeType, MatchShift } from './types';
+import type { GaugeShift, GaugeType, MatchShift, SelectGauge } from './types';
 
 /** ふだんの設定で選べるもの */
 export const GAUGE_SHIFTS: readonly GaugeShift[] = ['end', 'continue', 'groove', 'best', 'under'];
@@ -14,13 +14,24 @@ export type MovingShift = 'groove' | 'best' | 'under';
 export type KeptShift = MovingShift | 'freeze';
 export const keepsShift = (v: unknown): v is KeptShift => v === 'groove' || v === 'best' || isMatchShift(v);
 
-/** 下から上へ */
-export const GAUGE_LADDER: readonly GaugeType[] = ['normal', 'hard', 'ex-hard'];
-const NORMAL_BORDER = 80;
+/** 下から上へ。beatoraja の並び（AID-011） */
+export const GAUGE_LADDER: readonly GaugeType[] = ['assist-easy', 'easy', 'normal', 'hard', 'ex-hard'];
+export const GAUGE_LABELS: Record<GaugeType, string> = { 'assist-easy': 'ASSIST EASY', easy: 'EASY', normal: 'NORMAL', hard: 'HARD', 'ex-hard': 'EX-HARD' };
+export const isGaugeType = (v: unknown): v is GaugeType => GAUGE_LADDER.includes(v as GaugeType);
+export const SELECT_GAUGES: readonly SelectGauge[] = ['normal', 'hard', 'ex-hard'];
+export const isSelectGauge = (v: unknown): v is SelectGauge => SELECT_GAUGES.includes(v as SelectGauge);
 
-/** 今のゲージの値（0 はなくなったもの）から、使うゲージを選ぶ */
-export function pickGauge(shift: MovingShift, selected: GaugeType, values: Readonly<Record<GaugeType, number>>): GaugeType {
+/** 曲の終わりにこの％以上あればクリアになるゲージ。0にはならない。ないもの（HARD・EX-HARD）は、0にならなければクリア */
+export const GAUGE_BORDER: Readonly<Partial<Record<GaugeType, number>>> = { 'assist-easy': 60, easy: 80, normal: 80 };
+export const startOf = (gauge: GaugeType): number => (GAUGE_BORDER[gauge] === undefined ? 100 : 22);
+export const isCleared = (gauge: GaugeType, value: number): boolean => value > 0 && value >= (GAUGE_BORDER[gauge] ?? 0);
+
+/** いちばん下のゲージ。normal は、NORMAL より下がなかったころの記録（PR #93・#94）を再生するためのもの */
+export type GaugeFloor = 'normal' | 'assist-easy';
+
+/** 今のゲージの値（0 はなくなったもの）から、使うゲージを選ぶ。下がるだけでなく、値が基準に戻れば上がる */
+export function pickGauge(shift: MovingShift, selected: GaugeType, values: Readonly<Record<GaugeType, number>>, floor: GaugeFloor = 'assist-easy'): GaugeType {
   if (shift === 'groove') return values[selected] > 0 ? selected : 'normal';
   const top = shift === 'best' ? GAUGE_LADDER.length : GAUGE_LADDER.indexOf(selected) + 1;
-  return GAUGE_LADDER.slice(0, top).findLast((g) => values[g] >= (g === 'normal' ? NORMAL_BORDER : Number.MIN_VALUE)) ?? 'normal';
+  return GAUGE_LADDER.slice(GAUGE_LADDER.indexOf(floor), top).findLast((g) => isCleared(g, values[g])) ?? floor;
 }

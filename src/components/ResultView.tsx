@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { APP_NAME } from '../engine/identity';
+import { GAUGE_BORDER, GAUGE_LABELS } from '../engine/gaugeShift';
 import { saveResultImage } from '../engine/resultImage';
 import type { RunBundle } from '../engine/runTypes';
 import type { PlayResultPayload, PlaySide } from '../engine/types';
@@ -48,11 +49,16 @@ function formatDuration(totalSec: number): string {
   return `${m}分${String(s).padStart(2, '0')}秒`;
 }
 
+/** ゲージの％を、推移の図の縦の位置にする */
+const gaugeY = (gauge: number): number => 96 - gauge * 0.9;
+
 function lampClass(lamp: PlayResultPayload['summary']['clearLamp']): string {
   if (lamp === 'FULL COMBO') return 'lamp-fc';
   if (lamp === 'EX-HARD CLEAR') return 'lamp-exh';
   if (lamp === 'HARD CLEAR') return 'lamp-hard';
   if (lamp === 'CLEAR') return 'lamp-clear';
+  if (lamp === 'EASY CLEAR') return 'lamp-easy';
+  if (lamp === 'ASSIST CLEAR') return 'lamp-assist';
   if (lamp === 'FAILED') return 'lamp-fail';
   return 'lamp-practice';
 }
@@ -108,7 +114,7 @@ export function ResultView({
       ? gaugeHistory
           .map((pt) => {
             const x = Math.min(100, Math.max(0, (pt.timeMs / maxTimeMs) * 100));
-            const y = 96 - (Math.min(100, Math.max(0, pt.gauge)) / 100) * 90;
+            const y = gaugeY(Math.min(100, Math.max(0, pt.gauge)));
             return `${x.toFixed(2)},${y.toFixed(2)}`;
           })
           .join(' ')
@@ -119,6 +125,7 @@ export function ResultView({
       ? Math.min(100, Math.max(0, (snapshot.gaugeDeadAtMs / maxTimeMs) * 100))
       : null;
 
+  const border = GAUGE_BORDER[snapshot.gaugeType];
   const gaugeStroke =
     snapshot.gaugeType === 'ex-hard'
       ? '#facc15'
@@ -263,13 +270,13 @@ export function ResultView({
           <div className="result-card">
             <div className="panel-header" style={{ marginBottom: 6 }}>
               <span className="panel-title" style={{ fontSize: 13 }}>
-                仮想ゲージ推移（{snapshot.gaugeType.toUpperCase()}：{snapshot.gauge.toFixed(0)}%）
+                仮想ゲージ推移（{GAUGE_LABELS[snapshot.gaugeType]}：{snapshot.gauge.toFixed(0)}%）
               </span>
               <span className="panel-sub">
                 {snapshot.gaugeDead && snapshot.gaugeDeadAtMs !== null
                   ? `仮想DEAD @ ${(snapshot.gaugeDeadAtMs / 1000).toFixed(1)}秒`
-                  : snapshot.gaugeType === 'normal'
-                    ? 'クリアライン 80%'
+                  : border !== undefined
+                    ? `クリアライン ${border}%`
                     : '0になると FAILED'}
               </span>
             </div>
@@ -277,11 +284,11 @@ export function ResultView({
               <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="result-svg">
                 <line
                   x1="0"
-                  y1="24"
+                  y1={gaugeY(border ?? 80)}
                   x2="100"
-                  y2="24"
+                  y2={gaugeY(border ?? 80)}
                   stroke={
-                    snapshot.gaugeType === 'normal'
+                    border !== undefined
                       ? 'rgba(239,68,68,0.65)'
                       : 'rgba(148,163,184,0.22)'
                   }

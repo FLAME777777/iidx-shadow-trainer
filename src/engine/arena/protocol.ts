@@ -1,11 +1,13 @@
 import { GENERATOR_VERSION, JUDGE_VERSION } from '../limits';
-import type { ChartSource, GaugeType, GeneratorConfig, JudgeTiming, MatchShift, PlacementOption } from '../types';
+import type { ChartSource, GaugeType, GeneratorConfig, JudgeTiming, MatchShift, PlacementOption, SelectGauge } from '../types';
+import type { GaugeRates } from '../versus/gaugeRates';
 
 /** 話し方が変わったら上げる。サーバーとアプリで違うと、入室を断る */
-export const ARENA_PROTOCOL = 3;
+export const ARENA_PROTOCOL = 4;
 export const versionsText = `${ARENA_PROTOCOL}/${GENERATOR_VERSION}/${JUDGE_VERSION}`;
 
-export const MAX_PLAYERS = 8;
+/** IIDX のアリーナと同じ4人（F の決定、2026-12-31） */
+export const MAX_PLAYERS = 4;
 /** 途中経過と打鍵を送る間隔。順位もこの間隔で配る */
 export const PROGRESS_MS = 500;
 /** 相手のレーンを、自分の時刻からどれだけ遅らせて見せるか。まとめて届く打鍵と、通信の遅れを待つ */
@@ -46,6 +48,8 @@ export interface Progress {
   judged: number;
   combo: number;
   bp: number;
+  /** 今使っているゲージ */
+  gaugeType: GaugeType;
   gauge: number;
   dead: boolean;
 }
@@ -53,7 +57,7 @@ export interface Progress {
 /** 曲の直前に、参加者が自分で決めるもの */
 export interface PlayerOptions {
   placement: PlacementOption;
-  gaugeType: GaugeType;
+  gaugeType: SelectGauge;
   gaugeShift: MatchShift;
 }
 
@@ -67,7 +71,15 @@ export interface ArenaPlayer {
   options: PlayerOptions | null;
   /** 選んだ配置をかけた譜面のハッシュ */
   chartHash: string | null;
+  /** この曲の順位 */
   rank: number | null;
+  /** 順位に使う点数。EX スコアにゲージの倍率を掛けたものの100倍 */
+  score: number | null;
+  /** この曲で取った点。曲が終わるまでは null */
+  points: number | null;
+  /** この部屋での合計点と、その順位。1曲も終わっていなければ順位はない */
+  total: number;
+  place: number | null;
   progress: Progress | null;
   /** 打鍵から採点し直して確かめた成績。確かめるまでは null */
   verified: boolean | null;
@@ -86,6 +98,10 @@ export interface RoomView {
   /** サーバーの時計での開始時刻 */
   startAt: number | null;
   players: ArenaPlayer[];
+  /** 部屋主が決めた、ゲージごとの倍率 */
+  rates: GaugeRates;
+  /** 合計点に入っている曲数 */
+  songs: number;
   /** 所持譜面を知らせた人数と、その全員が持っている譜面 */
   library: { players: number; count: number; shared: string[] };
 }
@@ -98,6 +114,10 @@ export type ClientMessage =
   | { type: 'need' }
   | { type: 'ready'; chartHash: string | null; options: PlayerOptions }
   | { type: 'library'; hashes: string[] }
+  /** 部屋主が、始める前に倍率を決める。変えると、全員の準備完了を取り消す */
+  | { type: 'rates'; rates: GaugeRates }
+  /** 部屋主が、合計点を0に戻す */
+  | { type: 'reset-points' }
   | { type: 'start' }
   | { type: 'progress'; progress: Progress; events?: number[] }
   | { type: 'result'; run: unknown }

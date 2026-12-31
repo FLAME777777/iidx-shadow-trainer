@@ -55,7 +55,7 @@ import type { DecodedShareResult } from './engine/share';
 import type {
   ChartData,
   CountermeasureLaunchSpec,
-  GaugeType,
+  SelectGauge,
   JudgeLiveSnapshot,
   PlayResultPayload,
   PlaySettings,
@@ -103,7 +103,7 @@ import { useOwnSetup } from './app/useOwnSetup';
 const HS_LIST_W = 146;
 const HS_LIST_UP = 423;
 const TAB_NAMES: Record<ControlTab, string> = { basic: '基本', generator: '譜面・16段階Lv', display: '判定・表示・詳細', sound: 'サウンド・校正', share: '保存・共有コード' };
-const GAUGE_ORDER: { id: GaugeType; label: string }[] = [{ id: 'normal', label: 'NORMAL' }, { id: 'hard', label: 'HARD' }, { id: 'ex-hard', label: 'EX-HARD' }];
+const GAUGE_ORDER: { id: SelectGauge; label: string }[] = [{ id: 'normal', label: 'NORMAL' }, { id: 'hard', label: 'HARD' }, { id: 'ex-hard', label: 'EX-HARD' }];
 
 /** リザルトが出てから、鍵盤での移動を受け付けるまでの時間。打ち終わりの連打で閉じてしまうのを防ぐ */
 const RESULT_GUARD_MS = 1000;

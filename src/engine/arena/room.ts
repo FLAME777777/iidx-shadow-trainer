@@ -1,18 +1,24 @@
 import { computeChartHash } from '../chartHash';
-import { isMatchShift } from '../gaugeShift';
+import { isGaugeType, isMatchShift, isSelectGauge } from '../gaugeShift';
 import { JUDGE_TIMINGS, isJudgeTiming } from '../judge';
 import { randomSeed } from '../prng';
 import { parseBundle } from '../runArchive';
-import type { ChartData, GaugeType, PlacementOption } from '../types';
+import { replayRun } from '../replay';
+import { determineClearLamp } from '../resultStats';
+import type { ChartData, PlacementOption } from '../types';
+import { PLAIN_RATES, cleanRates, weigh } from '../versus/gaugeRates';
 import { verifyRun } from '../versus/verifyRun';
 import { cleanName } from '../versus/profile';
 import { chartOfSource, cleanArenaSource, placeChart, placedHash } from './chart';
 import { cleanEvents } from './ghost';
+import { placeOf, pointsFor } from './points';
 import { ARENA_PLACEMENTS, HASH_PREFIX, LEAD_MS, MAX_HASHES, MAX_PLAYERS, MAX_SHARED, PROGRESS_MS, RESULT_WAIT_MS } from './protocol';
 import type { ArenaChart, ArenaPlayer, ClientMessage, PlayerOptions, Progress, RoomChart, RoomView, ServerMessage } from './protocol';
 
 interface Seat extends ArenaPlayer {
   hashes: Set<string> | null;
+  /** 部屋を出た人。順位表には、次の対戦へ進むまで残す */
+  left: boolean;
   send: (message: ServerMessage) => void;
 }
 
@@ -22,12 +28,11 @@ export interface RoomOptions {
 }
 
 const isPlacement = (v: unknown): v is PlacementOption => ARENA_PLACEMENTS.some((p) => p === v);
-const isGaugeType = (v: unknown): v is GaugeType => v === 'normal' || v === 'hard' || v === 'ex-hard';
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 /** 参加者の選んだものを確かめて作り直す */
 function cleanOptions(raw: unknown): PlayerOptions {
   if (!isObject(raw) || !isPlacement(raw.placement)) throw new Error('この配置は、アリーナでは選べません');
-  if (!isGaugeType(raw.gaugeType) || !isMatchShift(raw.gaugeShift)) throw new Error('ゲージの指定が読めません');
+  if (!isSelectGauge(raw.gaugeType) || !isMatchShift(raw.gaugeShift)) throw new Error('ゲージの指定が読めません');
   return { placement: raw.placement, gaugeType: raw.gaugeType, gaugeShift: raw.gaugeShift };
 }
 const amount = (v: unknown, max: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(max, v)) : 0);
@@ -61,6 +66,8 @@ export class ArenaRoom {
   private base: ChartData | null = null;
   /** BMS の譜面の中身。ほしいと言われたときだけ渡し、次の譜面に変わると消える */
   private data: unknown = null;
+  private rates = PLAIN_RATES;
+  private songs = 0;
   private hashes = new Map<PlacementOption, string>();
   private chartAt = 0;
   private durationMs = 0;
@@ -77,13 +84,13 @@ export class ArenaRoom {
   }
 
   get size(): number {
-    return [...this.seats.values()].filter((s) => s.state !== 'gone').length;
+    return [...this.seats.values()].filter((s) => !s.left).length;
   }
 
   join(id: string, name: string, send: Seat['send']): void {
     if (this.phase !== 'lobby') throw new Error('対戦中の部屋です。終わってから入ってください');
     if (this.seats.size >= MAX_PLAYERS) throw new Error('満員です');
-    this.seats.set(id, { id, name: cleanName(name) || '名前なし', state: 'waiting', options: null, chartHash: null, rank: null, progress: null, verified: null, remarks: [], lamp: null, hashes: null, send });
+    this.seats.set(id, { id, name: cleanName(name) || '名前なし', state: 'waiting', options: null, chartHash: null, rank: null, score: null, points: null, total: 0, place: null, progress: null, verified: null, remarks: [], lamp: null, hashes: null, left: false, send });
     if (!this.seats.has(this.hostId)) this.hostId = id;
     send({ type: 'welcome', id });
     this.updateLibrary();
@@ -96,10 +103,11 @@ export class ArenaRoom {
     if (this.phase === 'lobby') this.seats.delete(id);
     // 対戦中に抜けた人は、順位表に残す
     else if (seat.state !== 'finished') seat.state = 'gone';
+    seat.left = true;
     seat.send = () => {};
     seat.hashes = null;
     if (this.hostId === id || !this.seats.has(this.hostId)) {
-      this.hostId = [...this.seats.values()].find((s) => s.id !== id && s.state !== 'gone')?.id ?? '';
+      this.hostId = [...this.seats.values()].find((s) => s.id !== id && !s.left)?.id ?? '';
     }
     this.updateLibrary();
     this.settle();
@@ -164,6 +172,22 @@ export class ArenaRoom {
         this.updateLibrary();
         return this.publish();
       }
+      case 'rates': {
+        this.requireHost(seat);
+        this.requireLobby();
+        const next = cleanRates(message.rates);
+        if (JSON.stringify(next) === JSON.stringify(this.rates)) return;
+        this.rates = next;
+        // 決まりが変わったので、ゲージを選び直せるようにする
+        this.unready();
+        return this.publish();
+      }
+      case 'reset-points':
+        this.requireHost(seat);
+        this.requireLobby();
+        this.songs = 0;
+        for (const s of this.seats.values()) s.total = 0;
+        return this.publish();
       case 'start': {
         this.requireHost(seat);
         this.requireLobby();
@@ -171,12 +195,12 @@ export class ArenaRoom {
         if ([...this.seats.values()].some((s) => s.state !== 'ready')) throw new Error('まだ準備のできていない人がいます');
         this.phase = 'playing';
         this.startAt = this.now() + LEAD_MS;
-        for (const s of this.seats.values()) Object.assign(s, { state: 'playing', progress: null, rank: null, verified: null, remarks: [], lamp: null });
+        for (const s of this.seats.values()) Object.assign(s, { state: 'playing', progress: null, rank: null, points: null, verified: null, remarks: [], lamp: null });
         return this.publish();
       }
       case 'progress':
         if (this.phase !== 'playing' || seat.state !== 'playing' || !isObject(message.progress)) return;
-        seat.progress = this.cleanProgress(message.progress);
+        seat.progress = this.cleanProgress(seat, message.progress);
         this.dirty = true;
         this.relay(seat, message.events);
         return;
@@ -196,7 +220,7 @@ export class ArenaRoom {
         this.phase = 'lobby';
         this.startAt = null;
         for (const s of [...this.seats.values()]) {
-          if (s.state === 'gone') this.seats.delete(s.id);
+          if (s.left || s.state === 'gone') this.seats.delete(s.id);
         }
         this.shuffle();
         return this.publish();
@@ -207,6 +231,10 @@ export class ArenaRoom {
   private shuffle(): void {
     if (this.chart) this.chart = { ...this.chart, placementSeed: this.newSeed() };
     this.hashes.clear();
+    this.unready();
+  }
+
+  private unready(): void {
     for (const s of this.seats.values()) Object.assign(s, { state: 'waiting', options: null, chartHash: null });
   }
 
@@ -232,10 +260,10 @@ export class ArenaRoom {
     if (this.phase !== 'lobby') throw new Error('対戦中はできません');
   }
 
-  private cleanProgress(raw: Record<string, unknown> | Progress): Progress {
+  private cleanProgress(seat: Seat, raw: Record<string, unknown> | Progress): Progress {
     const p = raw as Record<string, unknown>;
     const whole = (v: unknown, max: number) => Math.floor(amount(v, max));
-    return { exScore: whole(p.exScore, this.maxEx), judged: whole(p.judged, this.maxEx), combo: whole(p.combo, this.maxEx), bp: whole(p.bp, 1e6), gauge: amount(p.gauge, 100), dead: p.dead === true };
+    return { exScore: whole(p.exScore, this.maxEx), judged: whole(p.judged, this.maxEx), combo: whole(p.combo, this.maxEx), bp: whole(p.bp, 1e6), gaugeType: isGaugeType(p.gaugeType) ? p.gaugeType : seat.options!.gaugeType, gauge: amount(p.gauge, 100), dead: p.dead === true };
   }
 
   /** 送られてきた点数は使わず、打鍵から採点し直した結果を成績にする */
@@ -251,12 +279,14 @@ export class ArenaRoom {
       if (record.initialRate !== 1) problems.push('速度を変えています');
       if (record.initialGaugeType !== seat.options?.gaugeType) problems.push('ゲージが、準備完了のときと違います');
       if (record.gaugeShift !== seat.options?.gaugeShift) problems.push('ゲージがなくなったときの扱いが、準備完了のときと違います');
+      if (record.gaugeShift === 'under' && record.gaugeFloor !== 'assist-easy') problems.push('ゲージの移り方が違います');
       if (JSON.stringify(record.judgeTiming?.windows) !== JSON.stringify(JUDGE_TIMINGS[chart.judgeTiming])) problems.push('判定幅が違います');
       if (record.controls.some((c) => c.type === 'pause')) problems.push('途中で止めています');
       if (Math.abs(Date.parse(record.startedAt) - this.startAt!) > CLOCK_SLACK_MS) problems.push('この対戦の時間のプレイではありません');
       const d = record.digest;
-      seat.progress = { exScore: d.exScore, judged: d.judgedCount, combo: d.maxCombo, bp: d.counts.BAD + d.counts.POOR, gauge: d.gauge, dead: d.gaugeDeadAtMs !== null };
-      seat.lamp = record.entry.clearLamp;
+      const end = replayRun(bundle).getSnapshot();
+      seat.progress = { exScore: d.exScore, judged: d.judgedCount, combo: d.maxCombo, bp: d.counts.BAD + d.counts.POOR, gaugeType: end.gaugeType, gauge: d.gauge, dead: d.gaugeDeadAtMs !== null };
+      seat.lamp = determineClearLamp(end, record.outcome === 'full');
       seat.verified = problems.length === 0;
       seat.remarks = [...problems, ...check.notes];
     } catch (e) {
@@ -266,17 +296,26 @@ export class ArenaRoom {
   }
 
   private settle(): void {
-    if (this.phase === 'playing' && [...this.seats.values()].every((s) => s.state !== 'playing')) this.phase = 'result';
+    const seats = [...this.seats.values()];
+    if (this.phase !== 'playing' || seats.some((s) => s.state === 'playing')) return;
+    this.phase = 'result';
+    this.rank();
+    this.songs++;
+    for (const s of seats) {
+      s.points = pointsFor(s.rank);
+      s.total += s.points;
+    }
   }
 
-  /** 途中は届いた点数の順。結果では、確かめられた成績だけに順位を付ける */
+  /** 途中は届いた点数の順。結果では、確かめられた成績だけに順位を付ける。同点なら BP などは見ず、同じ順位にする（MATCH-003） */
   private rank(): void {
     const seats = [...this.seats.values()];
-    for (const s of seats) s.rank = null;
+    const totals = seats.map((s) => s.total);
+    for (const s of seats) Object.assign(s, { rank: null, score: s.progress && weigh(s.progress.exScore, s.progress.gaugeType, this.rates), place: this.songs > 0 ? placeOf(s.total, totals) : null });
     if (this.phase === 'lobby') return;
     const counted = seats.filter((s) => (s.state === 'playing' ? s.progress !== null : s.state === 'finished' && s.verified === true));
-    const ahead = (a: Seat, b: Seat) => a.progress!.exScore - b.progress!.exScore || b.progress!.bp - a.progress!.bp;
-    for (const s of counted) s.rank = 1 + counted.filter((o) => ahead(o, s) > 0).length;
+    const scores = counted.map((s) => s.score!);
+    for (const s of counted) s.rank = placeOf(s.score!, scores);
   }
 
   private updateLibrary(): void {
@@ -293,7 +332,9 @@ export class ArenaRoom {
       hostId: this.hostId,
       chart: this.chart,
       startAt: this.startAt,
-      players: [...this.seats.values()].map(({ id, name, state, options, chartHash, rank, progress, verified, remarks, lamp }) => ({ id, name, state, options, chartHash, rank, progress, verified, remarks, lamp })),
+      players: [...this.seats.values()].map(({ hashes: _hashes, left: _left, send: _send, ...player }) => player),
+      rates: this.rates,
+      songs: this.songs,
       // 対戦中は毎秒2回配るので、使わない一覧は省く
       library: this.phase === 'lobby' ? this.library : { ...this.library, shared: [] },
     };

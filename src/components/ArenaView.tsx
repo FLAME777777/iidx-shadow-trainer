@@ -6,10 +6,12 @@ import type { BmsSong } from '../engine/bms/bmsFile';
 import { storageKey } from '../engine/identity';
 import type { PlacementOption, PlaySettings, SavedChartItem } from '../engine/types';
 import { cleanName, loadProfile, saveProfile } from '../engine/versus/profile';
+import { isPlain } from '../engine/versus/gaugeRates';
 import type { Arena } from '../useArena';
 import { StandingsTable } from './ArenaStandings';
 import { BmsPicker } from './BmsPicker';
 import { PLACEMENT_LABELS } from './placementOptions';
+import { GaugeRatesEditor, ratesText } from './GaugeRatesEditor';
 import { MatchGauge } from './MatchGauge';
 import type { MatchGaugeChoice } from './MatchGauge';
 import { GAUGE_LABELS, MATCH_SHIFT_LABELS, TIMING_LABELS } from './ruleLabels';
@@ -21,7 +23,7 @@ const DEFAULT_SERVER = (import.meta.env.VITE_ARENA_URL as string | undefined) ??
 export type ArenaSpec = Omit<ArenaChart, 'chartHash'>;
 
 const optionsText = ({ placement, gaugeType, gaugeShift }: PlayerOptions): string =>
-  [PLACEMENT_LABELS[placement], GAUGE_LABELS[gaugeType], ...(gaugeType === 'normal' ? [] : [`なくなったら${MATCH_SHIFT_LABELS[gaugeShift]}`])].join('・');
+  [PLACEMENT_LABELS[placement], GAUGE_LABELS[gaugeType], ...(gaugeType === 'normal' && gaugeShift === 'freeze' ? [] : [`なくなったら${MATCH_SHIFT_LABELS[gaugeShift]}`])].join('・');
 
 interface ArenaViewProps {
   arena: Arena;
@@ -143,7 +145,7 @@ export function ArenaView({ arena, current, savedCharts, settings }: ArenaViewPr
             <>
               <h3 className="folder-heading">{room.phase === 'result' ? '結果' : '対戦中'}</h3>
               <StandingsTable room={room} myId={myId} />
-              <p className="panel-sub">成績は、サーバーが打鍵から採点し直して確かめたものです。確かめられない成績には、順位を付けません。</p>
+              <p className="panel-sub">成績は、サーバーが打鍵から採点し直して確かめたものです。確かめられない成績には、順位を付けません。順位は{isPlain(room.rates) ? ' EX スコア' : `、EX スコアにゲージの倍率（${ratesText(room.rates)}）を掛けた点数`}だけで決め、同点なら同じ順位です。</p>
               {room.phase === 'result' && (isHost ? <button className="btn btn-sm btn-primary" onClick={() => client.send({ type: 'lobby' })}>次の対戦へ</button> : <p className="panel-sub">部屋主が次の対戦へ進めるのを待っています。</p>)}
             </>
           ) : (
@@ -151,10 +153,16 @@ export function ArenaView({ arena, current, savedCharts, settings }: ArenaViewPr
               <ul className="weak-retry">
                 {room.players.map((p) => (
                   <li key={p.id}>
-                    {p.name}{p.id === room.hostId && '（部屋主）'}{p.id === myId && '（あなた）'} — {p.state === 'ready' ? `準備完了${p.options ? `（${optionsText(p.options)}）` : ''}` : '準備中'}
+                    {p.name}{p.id === room.hostId && '（部屋主）'}{p.id === myId && '（あなた）'} — {p.state === 'ready' ? `準備完了${p.options ? `（${optionsText(p.options)}）` : ''}` : '準備中'}{room.songs > 0 && `　合計 ${p.total}点（${p.place}位）`}
                   </li>
                 ))}
               </ul>
+              <p className="panel-sub">
+                曲ごとに1位は2点、2位は1点、3位と4位は0点です。同じ順位なら同じ点が入り、最終的な順位は合計点で決まります。{room.songs > 0 && `いまは ${room.songs}曲の合計です。`}
+                {isHost && room.songs > 0 && <button className="btn btn-sm" onClick={() => client.send({ type: 'reset-points' })}>合計点を0に戻す</button>}
+              </p>
+              <h3 className="folder-heading">対戦の条件</h3>
+              {isHost ? <GaugeRatesEditor rates={room.rates} onChange={(rates) => client.send({ type: 'rates', rates })} /> : <p className="panel-sub">ゲージごとの倍率: {ratesText(room.rates)}</p>}
               <h3 className="folder-heading">対戦する譜面</h3>
               {chart ? (
                 <ChartLine chart={chart} status={chartStatus} />

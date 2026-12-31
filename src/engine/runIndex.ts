@@ -33,7 +33,7 @@ const termsKey = ({ timing, rate, placement }: PlayTerms): string =>
   `${timing}/${rate}/${(ARENA_PLACEMENTS as readonly string[]).includes(placement) ? '' : placement}`;
 export const termsOf = (r: RunRecord): PlayTerms => ({ timing: r.judgeTiming?.id ?? 'normal', rate: r.initialRate, placement: r.placement });
 
-const LAMPS: readonly ClearLamp[] = ['PRACTICE', 'FAILED', 'CLEAR', 'HARD CLEAR', 'EX-HARD CLEAR', 'FULL COMBO'];
+const LAMPS: readonly ClearLamp[] = ['PRACTICE', 'FAILED', 'ASSIST CLEAR', 'EASY CLEAR', 'CLEAR', 'HARD CLEAR', 'EX-HARD CLEAR', 'FULL COMBO'];
 
 export interface BestSummary {
   /** EX スコアが最も高い記録。同点なら先に出したほう */

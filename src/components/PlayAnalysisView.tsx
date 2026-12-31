@@ -7,6 +7,7 @@ import type { ClearLamp, PlayResultPayload, PlaySide } from '../engine/types';
 import { CHART_COLORS, GRADE_COLORS } from './chartColors';
 import { GAUGE_LABELS } from './ruleLabels';
 import { ScoreGraph } from './ScoreGraph';
+import { GAUGE_BORDER } from '../engine/gaugeShift';
 import { ScrubChart } from './ScrubChart';
 
 const pct = (n: number, total: number): string => (total === 0 ? '−' : `${((n / total) * 100).toFixed(0)}%`);
@@ -24,6 +25,7 @@ export function PlayAnalysisView({ result, run, side }: { result: PlayResultPayl
   const [at, setAt] = useState<number | null>(null);
   const measure = at === null ? null : analysis.measures.findLast((m) => m.startMs <= at) ?? analysis.measures[0];
   const gauge = at === null ? finalGauge : (gaugeHistory.findLast((g) => g.timeMs <= at)?.gauge ?? finalGauge);
+  const border = GAUGE_BORDER[gaugeType];
   const { best } = result;
   return (
     <div className="analysis-view">
@@ -72,8 +74,8 @@ export function PlayAnalysisView({ result, run, side }: { result: PlayResultPayl
             label="ゲージの推移"
             valueText={measure ? `${measure.measure}小節 ${gauge.toFixed(1)}%` : `終了時 ${gauge.toFixed(1)}%`}
             lines={[{ id: 'gauge', label: 'ゲージ', color: CHART_COLORS.mine, points: gaugeHistory.map((g) => ({ x: g.timeMs, y: g.gauge })) }]}
-            area={gaugeType === 'normal' ? { from: 80, below: CHART_COLORS.gauge, above: CHART_COLORS.gaugeClear } : { from: 100, below: CHART_COLORS.gaugeClear, above: CHART_COLORS.gaugeClear }}
-            guides={gaugeType === 'normal' ? [{ y: 80, label: 'クリア 80%' }] : []}
+            area={border !== undefined ? { from: border, below: CHART_COLORS.gauge, above: CHART_COLORS.gaugeClear } : { from: 100, below: CHART_COLORS.gaugeClear, above: CHART_COLORS.gaugeClear }}
+            guides={border !== undefined ? [{ y: border, label: `クリア ${border}%` }] : []}
             marks={deadAtMs === null ? [] : [{ x: deadAtMs, label: 'ゲージ 0' }]}
             xMax={chartDurationMs}
             yMax={100}
@@ -109,7 +111,7 @@ export function PlayAnalysisView({ result, run, side }: { result: PlayResultPayl
   );
 }
 
-const LAMPS: readonly ClearLamp[] = ['PRACTICE', 'FAILED', 'CLEAR', 'HARD CLEAR', 'EX-HARD CLEAR', 'FULL COMBO'];
+const LAMPS: readonly ClearLamp[] = ['PRACTICE', 'FAILED', 'ASSIST CLEAR', 'EASY CLEAR', 'CLEAR', 'HARD CLEAR', 'EX-HARD CLEAR', 'FULL COMBO'];
 const lampRank = (l: ClearLamp): number => LAMPS.indexOf(l);
 
 const Updated = () => <span className="updated">自己ベスト更新</span>;

@@ -1,4 +1,4 @@
-import type { KeptShift } from './gaugeShift';
+import type { GaugeFloor, KeptShift } from './gaugeShift';
 import type { JudgeWindows } from './judge';
 import type {
   BpmSegment,
@@ -96,6 +96,8 @@ export interface RunRecord {
   initialGaugeType: GaugeType;
   /** ゲージが0になったときの扱いのうち、採点が変わるもの。使わなかった記録にはない */
   gaugeShift?: KeptShift;
+  /** under と best が下がる、いちばん下。NORMAL より下がなかったころの記録にはなく、normal とみなす */
+  gaugeFloor?: GaugeFloor;
   /** 使った判定幅。選べるようになる前の記録にはなく、normal とみなす */
   judgeTiming?: { id: JudgeTiming; windows: JudgeWindows };
   initialRate: number;

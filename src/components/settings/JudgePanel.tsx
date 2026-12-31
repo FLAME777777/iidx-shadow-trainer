@@ -1,6 +1,6 @@
 import type { Dispatch, SetStateAction } from 'react';
 import { JUDGE_TIMINGS, JUDGE_TIMING_LABELS } from '../../engine/judge';
-import type { BombLevel, GaugeShift, GaugeType, JudgeStyle, PlaySettings, ScoreTarget, ScratchVisualMode } from '../../engine/types';
+import type { BombLevel, GaugeShift, JudgeStyle, PlaySettings, ScoreTarget, ScratchVisualMode, SelectGauge } from '../../engine/types';
 import { Live } from '../../liveStore';
 import type { LiveStore } from '../../liveStore';
 import type { DailyPractice } from '../../useDailyPractice';
@@ -22,16 +22,16 @@ interface JudgePanelProps {
 /** かっこの中は、beatoraja の Gauge Auto Shift での名前 */
 const GAUGE_SHIFT_CHOICES: { id: GaugeShift; label: string; note: string }[] = [
   { id: 'end', label: 'その場で終了', note: 'STAGE FAILED になる（NONE）' },
-  { id: 'under', label: '下のゲージへ', note: '選んだゲージから下で、クリアできるいちばん上のゲージになる（SELECT TO UNDER）' },
+  { id: 'under', label: '下のゲージへ', note: '選んだゲージから ASSIST EASY までのうち、クリアできるいちばん上のゲージになる（SELECT TO UNDER）' },
   { id: 'groove', label: 'NORMAL へ', note: 'EX-HARD からも、すぐ NORMAL になる（SURVIVAL TO GROOVE）' },
-  { id: 'best', label: 'いちばん上のゲージ', note: '選んだゲージに関係なく、クリアできるいちばん上のゲージになる（BEST CLEAR）' },
+  { id: 'best', label: 'いちばん上のゲージ', note: '選んだゲージに関係なく、ASSIST EASY までのうち、クリアできるいちばん上のゲージになる（BEST CLEAR）' },
   { id: 'continue', label: '最後まで流す', note: '0のまま続け、最後に FAILED になる（CONTINUE）' },
 ];
 
 /** 大会とアリーナで選べるもの（AID-010） */
 const MATCH_CHOICES: typeof GAUGE_SHIFT_CHOICES = [
   { id: 'freeze', label: MATCH_SHIFT_LABELS.freeze, note: '曲は最後まで流れ、点数は増えない' },
-  { id: 'under', label: MATCH_SHIFT_LABELS.under, note: '選んだゲージから下で、クリアできるいちばん上のゲージになる' },
+  { id: 'under', label: MATCH_SHIFT_LABELS.under, note: '選んだゲージから ASSIST EASY までのうち、クリアできるいちばん上のゲージになる' },
 ];
 
 /** 判定・ゲージ・判定文字の設定 */
@@ -68,7 +68,7 @@ export function JudgePanel({
             { id: 'normal', label: 'NORMAL (80%)' },
             { id: 'hard', label: 'HARD' },
             { id: 'ex-hard', label: 'EX-HARD' },
-          ] as { id: GaugeType; label: string }[]
+          ] as { id: SelectGauge; label: string }[]
         ).map((g) => (
           <button
             key={g.id}
