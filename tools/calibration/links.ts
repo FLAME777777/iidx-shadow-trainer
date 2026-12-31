@@ -1,6 +1,6 @@
 /**
  * 難易度表の曲のリンクから何件かを選び、先頭だけを読んで、曲の書庫までたどれるかを数える。曲は落とさない。
- * 同じサイトへは2.5秒以上あけて、1つずつ読む。stellabms.xyz は読まない。
+ * 同じサイトへは2.5秒以上あけて、1つずつ読む。先に robots.txt を読み、自動の読み取りを断っているサイトは読まない。stellabms.xyz も読まない。
  * npx rolldown tools/calibration/links.ts --format esm --platform node -o node_modules/.links.mjs && node node_modules/.links.mjs <tables.json> <件数> <種>
  */
 import fs from 'node:fs';
@@ -17,8 +17,41 @@ const urls = [...new Set(tables.flatMap((t) => t.entries.map((e) => e.url)))].fi
 const rng = createRng(Number(seed));
 const picked = urls.map((url) => ({ url, at: rng() })).sort((a, b) => a.at - b.at).slice(0, Number(count)).map((p) => p.url);
 
+/** robots.txt が、すべてのロボットか AI に「/」を断っていれば読まない。確かめられないときも読まない */
+const allowed = new Map<string, Promise<boolean>>();
+const mayRead = (url: string): Promise<boolean> => {
+  const { origin } = new URL(url);
+  if (!allowed.has(origin)) {
+    allowed.set(origin, (async () => {
+      try {
+        const r = await fetch(`${origin}/robots.txt`, { signal: AbortSignal.timeout(12_000), headers: { 'user-agent': 'bms-link-reader/1.0' } });
+        if (!r.ok) return r.status >= 400 && r.status < 500;
+        let agents: string[] = [];
+        let inRules = false;
+        for (const line of (await r.text()).split(/\r?\n/)) {
+          const [, name, value] = /^\s*(user-agent|allow|disallow)\s*:\s*([^#]*?)\s*(?:#.*)?$/i.exec(line) ?? [];
+          if (!name) continue;
+          if (name.toLowerCase() === 'user-agent') {
+            if (inRules) agents = [];
+            inRules = false;
+            agents.push(value);
+          } else {
+            inRules = true;
+            if (name.toLowerCase() === 'disallow' && value === '/' && agents.some((a) => a === '*' || /claude|anthropic/i.test(a))) return false;
+          }
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    })());
+  }
+  return allowed.get(origin)!;
+};
+
 const busy = new Map<string, Promise<unknown>>();
 async function top(url: string): Promise<{ status: number; url: string; kind: string; size: string | null; bytes: Uint8Array }> {
+  if (!(await mayRead(url))) return { status: 0, url, kind: '自動の読み取りを断っているか、確かめられない', size: null, bytes: new Uint8Array() };
   const { hostname } = new URL(url);
   const mine = (busy.get(hostname) ?? Promise.resolve()).then(async () => {
     const stop = new AbortController();
