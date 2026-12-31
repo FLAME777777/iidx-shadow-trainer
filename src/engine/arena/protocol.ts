@@ -3,12 +3,12 @@ import type { ChartSource, GaugeType, GeneratorConfig, JudgeTiming, MatchShift, 
 import type { ClearRates, Stage } from '../versus/clearRates';
 
 /** 話し方が変わったら上げる。サーバーとアプリで違うと、入室を断る */
-export const ARENA_PROTOCOL = 5;
+export const ARENA_PROTOCOL = 6;
 export const versionsText = `${ARENA_PROTOCOL}/${GENERATOR_VERSION}/${JUDGE_VERSION}`;
 
-/** 部屋の人数。部屋主が選ぶ。初めは IIDX のアリーナと同じ4人（MATCH-004） */
-export const ROOM_SIZES = [4, 8, 16] as const;
-export type RoomSize = (typeof ROOM_SIZES)[number];
+/** 部屋に入れる人数の上限。部屋主が 2〜16人で決める（MATCH-004） */
+export const MIN_ROOM = 2;
+export const MAX_ROOM = 16;
 /** 1試合の曲数を自分で決めるときの上限 */
 export const MAX_SONG_COUNT = 32;
 /** 途中経過と打鍵を送る間隔。順位もこの間隔で配る */
@@ -31,7 +31,7 @@ export const MAX_SHARED = 500;
  */
 export const ARENA_PLACEMENTS: readonly PlacementOption[] = ['regular', 'mirror', 'random', 'r-random', 's-random', 's-random-pure'];
 
-/** 対戦する譜面の出どころ。生成した譜面は設定から全員が作れる。BMS は、持っていない人にだけ中身が届く */
+/** 対戦する譜面の出どころ。生成した譜面は設定から全員が作れる。BMS は、持っていない人にだけ中身と曲が届く */
 export type ArenaSource = { kind: 'generated'; config: GeneratorConfig } | ChartSource;
 
 export interface ArenaChart {
@@ -66,6 +66,9 @@ export interface PlayerOptions {
   gaugeShift: MatchShift;
 }
 
+/** 曲（音のファイル）の用意。own は手元にある、skipped は音なしで遊ぶことにした */
+export type SongState = 'own' | 'asking' | 'receiving' | 'ready' | 'failed' | 'skipped';
+
 export type PlayerState = 'waiting' | 'ready' | 'playing' | 'finished' | 'retired' | 'gone';
 
 export interface ArenaPlayer {
@@ -93,6 +96,8 @@ export interface ArenaPlayer {
   /** 確かめられなかった理由や、気になる点 */
   remarks: string[];
   lamp: string | null;
+  /** 今の譜面の曲を、どこまで用意できたか。percent は受け取り中だけ意味を持つ */
+  song: { state: SongState; percent: number } | null;
 }
 
 export type RoomPhase = 'lobby' | 'playing' | 'result';
@@ -105,7 +110,9 @@ export interface RoomView {
   /** サーバーの時計での開始時刻 */
   startAt: number | null;
   players: ArenaPlayer[];
-  size: RoomSize;
+  size: number;
+  /** 部屋主が決めた、1位からの得点。null なら人数に合わせる（MATCH-004） */
+  points: number[] | null;
   /** 部屋主が決めた、段階ごとの倍率。ratesOn が false なら使わない */
   ratesOn: boolean;
   rates: ClearRates;
@@ -130,6 +137,7 @@ export type ClientMessage =
   /** 部屋主が、始める前に倍率を決める。変えると、全員の準備完了を取り消す */
   | { type: 'rates'; on: boolean; rates: ClearRates }
   | { type: 'size'; size: number }
+  | { type: 'points'; points: number[] | null }
   | { type: 'song-count'; count: number | null }
   /** 部屋主が、試合を途中でやめて最初から始める */
   | { type: 'restart' }
@@ -137,7 +145,14 @@ export type ClientMessage =
   | { type: 'progress'; progress: Progress; events?: number[] }
   | { type: 'result'; run: unknown }
   | { type: 'retire' }
-  | { type: 'lobby' };
+  | { type: 'lobby' }
+  /** 曲を持っていないので、受け取りたい */
+  | { type: 'song-need' }
+  /** 選んだ人が、渡す曲の一覧を知らせる。中身は、頼まれた分だけをバイナリで送る */
+  | { type: 'song-offer'; transfer: number; files: [string, number][] }
+  | { type: 'song-refuse'; transfer: number; reason: string }
+  | { type: 'song-get'; transfer: number; index: number }
+  | { type: 'song-state'; state: SongState; percent: number };
 
 export type ServerMessage =
   | { type: 'pong'; at: number; now: number }
@@ -145,5 +160,10 @@ export type ServerMessage =
   | { type: 'room'; room: RoomView }
   | { type: 'chart-data'; chartHash: string; data: unknown }
   | { type: 'inputs'; id: string; events: number[] }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string }
+  /** 選んだ人へ。曲を渡す用意をしてほしい */
+  | { type: 'song-ask'; transfer: number }
+  | { type: 'song-want'; transfer: number; index: number }
+  | { type: 'song-info'; transfer: number; files: [string, number][] }
+  | { type: 'song-refused'; transfer: number; reason: string };
 

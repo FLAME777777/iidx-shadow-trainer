@@ -15,6 +15,10 @@ import type { RunBundle } from '../runTypes';
 import { DEFAULT_GENERATOR_CONFIG, DEFAULT_PLAY_SETTINGS } from '../share';
 import { DEFAULT_RATES } from '../versus/clearRates';
 import type { Stage } from '../versus/clearRates';
+import { defaultPoints, placeOf, pointsFor } from '../arena/points';
+import { CHART_PATH, MAX_SONG_BYTES, PART_BYTES, checkSongList, cutSong, framePart, partCount, splitSong } from '../arena/songParts';
+import type { SongList, SongPart } from '../arena/songParts';
+import { SongBudget, SongRelay } from '../arena/songRelay';
 import type { GaugeShift, GaugeType, MatchShift, PlacementOption, SelectGauge } from '../types';
 
 const CONFIG = { ...DEFAULT_GENERATOR_CONFIG, measures: 8, seed: 4 };
@@ -52,18 +56,19 @@ function setup(count = 2) {
   let now = 1_800_000_000_000;
   const lobby = new ArenaLobby(() => now);
   const join = (room: string, name: string) => {
-    const got = { room: null as unknown as RoomView, errors: [] as string[], id: '', other: [] as ServerMessage[] };
-    const c = lobby.connect(new URLSearchParams({ room, name, versions: versionsText }), (m: ServerMessage) => {
+    const got = { room: null as unknown as RoomView, errors: [] as string[], id: '', other: [] as ServerMessage[], song: [] as ServerMessage[], parts: [] as Uint8Array[] };
+    const c = lobby.connect(new URLSearchParams({ room, name, versions: versionsText }), (m) => {
+      if (m instanceof Uint8Array) return void got.parts.push(m);
       if (m.type === 'room') got.room = m.room;
       if (m.type === 'error') got.errors.push(m.message);
       if (m.type === 'welcome') got.id = m.id;
       if (m.type === 'inputs' || m.type === 'chart-data') got.other.push(m);
+      if (m.type.startsWith('song-')) got.song.push(m);
     });
-    return { got, send: (m: ClientMessage) => c.receive(JSON.stringify(m)), close: c.close };
+    return { got, send: (m: ClientMessage) => c.receive(JSON.stringify(m)), put: (bytes: Uint8Array) => c.receive(bytes), close: c.close };
   };
   const host = join('', 'A');
   const others = [] as ReturnType<typeof join>[];
-  if (count > 4) host.send({ type: 'size', size: count > 8 ? 16 : 8 });
   for (let i = 1; i < count; i++) others.push(join(host.got.room.code, String.fromCharCode(65 + i)));
   const all = [host, ...others];
   const start = () => {
@@ -274,8 +279,18 @@ describe('試合の得点・選曲の順番・倍率', () => {
     skips.forEach((skip, i) => s.all[i].send(skip === null ? { type: 'retire' } : resultOf(play(startAt, skip, s.seed(), 'random', BASE, gauge, shift))));
   };
 
-  it('5人目は入れない', () => {
+  it('部屋に入れる人数は2〜16人で、部屋主が決める', () => {
     const { join, host } = setup(4);
+    expect(host.got.room.size).toBe(16);
+    for (const size of [1, 17, 4.5]) {
+      host.send({ type: 'size', size });
+      expect(host.got.errors.at(-1)).toContain('人数が読めません');
+    }
+    host.send({ type: 'size', size: 3 });
+    expect(host.got.errors.at(-1)).toContain('今いる人数より少なく');
+    host.send({ type: 'size', size: 5 });
+    join(host.got.room.code, 'E').close();
+    host.send({ type: 'size', size: 4 });
     expect(() => join(host.got.room.code, 'E')).toThrow(/満員/);
   });
 
@@ -377,17 +392,60 @@ describe('試合の得点・選曲の順番・倍率', () => {
     expect(s.host.got.errors.at(-1)).toContain('終わった曲数より多く');
   });
 
-  it('16人で対戦できる。3位から下は0点', () => {
+  it('得点は、始めたときの人数に合わせて決まる', () => {
+    for (const [people, want] of [[2, [1, 0]], [3, [2, 1, 0]], [5, [3, 2, 1, 0, 0]], [8, [4, 3, 2, 1, 0, 0, 0, 0]]] as const) {
+      const s = setup(people);
+      song(s, [40, 24, 16, 12, 9, 6, 4, 3].slice(0, people));
+      expect(s.host.got.room.players.map((p) => p.points), `${people}人`).toEqual(want);
+    }
+  });
+
+  it('16人で対戦できる。8位まで点が入る', () => {
     const s = setup(16);
     expect(() => s.join(s.host.got.room.code, 'Z')).toThrow(/満員/);
     s.host.send({ type: 'size', size: 8 });
     expect(s.host.got.errors.at(-1)).toContain('今いる人数より少なく');
-    s.host.send({ type: 'size', size: 12 });
-    expect(s.host.got.errors.at(-1)).toContain('人数が読めません');
     expect(s.host.got.room.songTotal).toBe(16);
     song(s, [40, 20, ...Array.from({ length: 14 }, () => 4)]);
-    expect(s.host.got.room.players.map((p) => p.points)).toEqual([2, 1, ...Array(14).fill(0)]);
+    // 3位が14人。全員に3位の点が入る
+    expect(s.host.got.room.players.map((p) => p.points)).toEqual([8, 7, ...Array(14).fill(6)]);
     expect(s.host.got.room.players.every((p) => p.verified)).toBe(true);
+  });
+
+  it('途中で切断しても、始めた人数の得点のまま。次の曲は残った人数で決まる', () => {
+    const s = setup(5);
+    s.start();
+    const startAt = s.host.got.room.startAt!;
+    s.others[3].close();
+    s.wait(LEAD_MS + 20_000);
+    [40, 20, 9, 5].forEach((skip, i) => s.all[i].send(resultOf(play(startAt, skip, s.seed()))));
+    s.lobby.tick();
+    expect(s.host.got.room.phase).toBe('result');
+    expect(s.host.got.room.players.map((p) => p.points)).toEqual([3, 2, 1, 0, 0]);
+    s.host.send({ type: 'lobby' });
+    s.all.pop();
+    song(s, [40, 20, 9, 5]);
+    expect(s.host.got.room.players.map((p) => p.points)).toEqual([2, 1, 0, 0]);
+  });
+
+  it('順位ごとの得点は部屋主が始める前に決められ、変えると準備を取り消す', () => {
+    const s = setup(4);
+    s.host.send({ type: 'chart', chart: CHART });
+    s.host.send(s.ready());
+    expect(s.host.got.room).toMatchObject({ points: null, players: [{ state: 'ready' }, {}, {}, {}] });
+    s.others[0].send({ type: 'points', points: [9] });
+    expect(s.others[0].got.errors.at(-1)).toContain('部屋主だけ');
+    for (const points of [[], [-1], [100], [1.5], Array(17).fill(1), 'x' as unknown as number[]]) {
+      s.host.send({ type: 'points', points });
+      expect(s.host.got.errors.at(-1)).toContain('得点が読めません');
+    }
+    s.host.send({ type: 'points', points: [10, 5, 3] });
+    expect(s.host.got.room).toMatchObject({ points: [10, 5, 3], players: [{ state: 'waiting' }, {}, {}, {}] });
+    // 2位が2人。次は4位で、書いていない順位なので0点
+    song(s, [40, 9, 9, 4]);
+    expect(table(s.host.got.room).map((r) => r.slice(0, 2))).toEqual([[1, 10], [2, 5], [2, 5], [4, 0]]);
+    s.host.send({ type: 'points', points: null });
+    expect(s.host.got.errors.at(-1)).toContain('対戦中はできません');
   });
 
   it('同点なら、BP が違っても同じ順位', () => {
@@ -437,7 +495,7 @@ describe('試合の得点・選曲の順番・倍率', () => {
     s.host.send({ type: 'rates', on: true, rates: { ...DEFAULT_RATES, 'ex-hard': 2000 } });
     song(s, [3, 3], 'under', 'ex-hard');
     for (const p of s.host.got.room.players) {
-      expect(p).toMatchObject({ verified: true, rank: 1, points: 2 });
+      expect(p).toMatchObject({ verified: true, rank: 1, points: 1 });
       expect(['failed', 'assist-easy', 'easy']).toContain(p.progress!.stage);
       expect(p.score).toBe(p.progress!.exScore * DEFAULT_RATES[p.progress!.stage]);
     }
@@ -550,12 +608,145 @@ describe('時計合わせ', () => {
   });
 });
 
+describe('順位と得点', () => {
+  const round = (scores: number[], own: number[] | null = null) => scores.map((s) => placeOf(s, scores)).map((rank) => [rank, pointsFor(rank, scores.length, own)]);
+  it('同じ順位の次は、人数分とぶ', () => {
+    expect(round([9, 9, 5, 3])).toEqual([[1, 2], [1, 2], [3, 0], [4, 0]]);
+    expect(round([9, 9, 9, 3])).toEqual([[1, 2], [1, 2], [1, 2], [4, 0]]);
+    expect(round([9, 5, 5, 3])).toEqual([[1, 2], [2, 1], [2, 1], [4, 0]]);
+    expect(round([9, 9, 9, 9])).toEqual([[1, 2], [1, 2], [1, 2], [1, 2]]);
+    expect(round([9, 8, 7, 7, 7, 1])).toEqual([[1, 3], [2, 2], [3, 1], [3, 1], [3, 1], [6, 0]]);
+    expect(round([9, 9, 5, 3], [10, 6, 3, 1])).toEqual([[1, 10], [1, 10], [3, 3], [4, 1]]);
+  });
+  it('初めの得点は、2〜16人のどれでも、上の約半分にだけ入る', () => {
+    expect(Array.from({ length: 15 }, (_, i) => defaultPoints(i + 2)[0])).toEqual([1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8]);
+    for (let n = 2; n <= 16; n++) expect(defaultPoints(n).filter((p) => p > 0)).toHaveLength(Math.ceil(n / 2));
+    expect(defaultPoints(4)).toEqual([2, 1, 0, 0]);
+    expect(pointsFor(null, 4, null)).toBe(0);
+  });
+});
+
+describe('曲の受け渡し', () => {
+  const list: SongList = [[CHART_PATH, 100], ['a/b/c/d/kick.ogg', PART_BYTES]];
+  const bytes = new Uint8Array(100 + PART_BYTES).map((_, i) => i % 251);
+  const asked = (p: ReturnType<ReturnType<typeof setup>['join']>, type: string) => p.got.song.filter((m) => m.type === type);
+  const open = () => {
+    const s = setup(3);
+    s.host.send({ type: 'chart', chart: describeChart(BMS_SPEC, packBms(BMS)), data: packBms(BMS) });
+    const [b, c] = s.others;
+    b.send({ type: 'song-need' });
+    const { transfer } = asked(s.host, 'song-ask')[0] as { transfer: number };
+    const part = (index: number) => framePart(transfer, index, bytes.subarray(index * PART_BYTES, (index + 1) * PART_BYTES));
+    return { ...s, b, c, transfer, part };
+  };
+
+  it('選んだ人は1回だけ送り、ほしい人だけに届く。後から来た人には預かった分を渡す', () => {
+    const { host, b, c, transfer, part } = open();
+    expect(asked(c, 'song-ask')).toEqual([]);
+    host.send({ type: 'song-offer', transfer, files: list });
+    expect(asked(b, 'song-info')).toEqual([{ type: 'song-info', transfer, files: list }]);
+    expect(asked(c, 'song-info')).toEqual([]);
+    // 受け取ると言っていない人・選んだ人でない人・頼んでいない分は、受け付けない
+    c.send({ type: 'song-get', transfer, index: 0 });
+    c.put(part(0));
+    host.put(part(0));
+    expect(asked(host, 'song-want')).toEqual([]);
+    b.send({ type: 'song-get', transfer, index: 0 });
+    b.send({ type: 'song-get', transfer, index: 1 });
+    c.send({ type: 'song-need' });
+    c.send({ type: 'song-get', transfer, index: 0 });
+    expect(asked(host, 'song-want')).toHaveLength(2);
+    host.put(part(0).subarray(0, 50));
+    expect(b.got.parts).toEqual([]);
+    host.put(part(0));
+    host.put(part(1));
+    c.send({ type: 'song-get', transfer, index: 1 });
+    expect(asked(host, 'song-want')).toHaveLength(2);
+    for (const p of [b, c]) expect(p.got.parts).toEqual([part(0), part(1)]);
+    expect(host.got.parts).toEqual([]);
+  });
+
+  it('断られた理由が届き、やり直すと、もう一度頼む', () => {
+    const { host, b, transfer } = open();
+    host.send({ type: 'song-refuse', transfer, reason: '読めません' });
+    expect(asked(b, 'song-refused')).toMatchObject([{ reason: '読めません' }]);
+    b.send({ type: 'song-need' });
+    const again = asked(host, 'song-ask').at(-1) as { transfer: number };
+    expect(again.transfer).not.toBe(transfer);
+    // 前の番号の返事は、使わない
+    host.send({ type: 'song-offer', transfer, files: list });
+    expect(asked(b, 'song-info')).toEqual([]);
+    host.send({ type: 'song-offer', transfer: again.transfer, files: [[CHART_PATH, 1], ['../../x.wav', 1]] });
+    expect(asked(b, 'song-refused')).toHaveLength(2);
+  });
+
+  it('選んだ人が抜けると止まり、譜面が変わると前の曲は届かない', () => {
+    const one = open();
+    one.host.send({ type: 'song-offer', transfer: one.transfer, files: list });
+    one.others[1].send({ type: 'song-state', state: 'receiving', percent: 41.8 });
+    one.wait(1000);
+    one.lobby.tick();
+    expect(one.b.got.room.players.map((p) => p.song)).toEqual([null, null, { state: 'receiving', percent: 41 }]);
+    one.host.send({ type: 'chart', chart: CHART });
+    one.wait(1000);
+    one.lobby.tick();
+    expect(one.b.got.room.players.map((p) => p.song)).toEqual([null, null, null]);
+    one.b.send({ type: 'song-get', transfer: one.transfer, index: 0 });
+    expect(asked(one.host, 'song-want')).toEqual([]);
+
+    const two = open();
+    two.host.send({ type: 'song-offer', transfer: two.transfer, files: list });
+    two.host.close();
+    expect(asked(two.b, 'song-refused').length + (two.b.got.room.chart === null ? 1 : 0)).toBeGreaterThan(0);
+  });
+
+  it('サーバー全体で預かる量に上限があり、手放すと空く', () => {
+    const budget = new SongBudget(1000);
+    const sent: [string, unknown][] = [];
+    const relay = () => new SongRelay(budget, (id, m) => sent.push([id, m]));
+    const [a, b] = [relay(), relay()];
+    for (const r of [a, b]) {
+      r.open('p');
+      r.need('q');
+    }
+    a.offer('p', 1, [[CHART_PATH, 700]]);
+    expect(sent.at(-1)).toMatchObject(['q', { type: 'song-info' }]);
+    b.offer('p', 1, [[CHART_PATH, 700]]);
+    expect(sent.at(-1)).toMatchObject(['q', { type: 'song-refused', reason: '中継サーバーの空きが足りません' }]);
+    a.close();
+    b.need('q');
+    b.offer('p', 2, [[CHART_PATH, 700]]);
+    expect(sent.at(-1)).toMatchObject(['q', { type: 'song-info' }]);
+  });
+
+  it('一覧は、譜面1つと音だけ。外を指す場所・ほかの種類・大きすぎる曲は断る', () => {
+    expect(checkSongList(list).bytes).toBe(100 + PART_BYTES);
+    const chart: [string, number] = [CHART_PATH, 1];
+    for (const bad of [null, [], [['a.wav', 1]], [chart, chart], [chart, ['../a.wav', 1]], [chart, ['/a.wav', 1]], [chart, ['c:/a.wav', 1]], [chart, ['a\\b.wav', 1]], [chart, ['a.exe', 1]], [chart, ['a.png', 1]], [chart, ['a.wav', 0]], [chart, ['a.wav', -5]]]) {
+      expect(() => checkSongList(bad), JSON.stringify(bad)).toThrow('曲の一覧を読めません');
+    }
+    expect(() => checkSongList([chart, ['a.wav', MAX_SONG_BYTES]])).toThrow('大きすぎて');
+  });
+
+  it('分けて送ったものをつなぐと、元に戻る', () => {
+    const parts = [100, PART_BYTES * 2 + 7, 1].map((n, i) => ({ path: `f${i}`, bytes: new Uint8Array(n).map((_, k) => (k * 7 + i) % 256) }));
+    const total = parts.reduce((n, p) => n + p.bytes.length, 0);
+    const whole = new Uint8Array(total);
+    for (let i = 0; i < partCount(total); i++) whole.set(cutSong(parts, i), i * PART_BYTES);
+    expect(splitSong(parts.map((p) => [p.path, p.bytes.length]), whole)).toEqual(parts);
+  });
+});
+
 describe('中継サーバーとの通信', () => {
   it('2人がつながり、譜面を決めて、同じ時刻に始まる', async () => {
     const path = '../../../tools/arena/server';
     const { startArenaServer } = (await import(/* @vite-ignore */ path)) as { startArenaServer: (port: number, host: string) => Promise<{ port: number; close: () => void }> };
     const server = await startArenaServer(0, '127.0.0.1');
-    const [a, b] = [new ArenaClient(({ md5 }) => Promise.resolve(md5 === 'b'.repeat(32) ? BMS : null)), new ArenaClient()];
+    let packs = 0;
+    const kept: SongPart[][] = [];
+    const SONG: SongPart[] = [{ path: CHART_PATH, bytes: new TextEncoder().encode(BMS_TEXT) }, { path: 'a/b/c/d/kick.ogg', bytes: new Uint8Array(3_000_000).map((_, i) => (i * 31) % 256) }];
+    const SONG_BYTES = SONG.reduce((n, p) => n + p.bytes.length, 0);
+    const [a, b] = [new ArenaClient(({ md5 }) => Promise.resolve(md5 === 'b'.repeat(32) ? BMS : null), { pack: () => (packs++ === 0 ? Promise.reject(new Error('読めません')) : Promise.resolve(SONG)), keep: () => Promise.resolve() }), new ArenaClient(undefined, { pack: () => Promise.reject(new Error()), keep: (_, parts) => Promise.resolve(void kept.push(parts)) })];
     const until = async (test: () => boolean) => {
       for (let i = 0; i < 300 && !test(); i++) await new Promise((r) => setTimeout(r, 10));
       expect(test()).toBe(true);
@@ -569,6 +760,11 @@ describe('中継サーバーとの通信', () => {
       a.proposeChart(BMS_SPEC, BMS);
       // 持っている人は手元のものを使い、持っていない人は受け取る
       await until(() => a.getState().chartStatus === 'own' && b.getState().chartStatus === 'received');
+      // 1回目は断られる。やり直すと届く
+      await until(() => b.getState().song.state === 'failed');
+      expect(b.getState().song.reason).toBe('読めません');
+      b.requestSong();
+      await until(() => b.getState().song.state === 'ready');
       a.ready(true, optionsOf('s-random'));
       b.ready(true, optionsOf('s-random'));
       await until(() => a.getState().room!.players.every((p) => p.state === 'ready'));
@@ -580,6 +776,12 @@ describe('中継サーバーとの通信', () => {
       a.progress({ exScore: 2, judged: 1, combo: 1, bp: 0, gaugeType: 'normal', gauge: 22, dead: false, stage: 'failed' });
       await until(() => b.inputs.size > 0);
       expect(b.inputs.get(a.getState().myId)).toEqual([3, 0, 100]);
+
+      // 曲も、その端末にしまわれる
+      expect(kept).toHaveLength(1);
+      expect(kept[0]).toEqual(SONG);
+      expect(b.getState().song).toMatchObject({ state: 'ready', done: SONG_BYTES, total: SONG_BYTES });
+      expect(a.getState().song.state).toBe('own');
 
       const c = new ArenaClient();
       c.connect(address, 'NOROOM', 'C');

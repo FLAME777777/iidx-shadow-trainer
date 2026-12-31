@@ -16,10 +16,10 @@ export function startArenaServer(port: number, host?: string): Promise<{ port: n
   server.on('connection', (socket, request) => {
     socket.on('error', () => socket.terminate());
     try {
-      const connection = lobby.connect(new URL(request.url ?? '/', 'http://localhost').searchParams, (m) => socket.send(JSON.stringify(m)));
+      const connection = lobby.connect(new URL(request.url ?? '/', 'http://localhost').searchParams, (m) => socket.send(m instanceof Uint8Array ? m : JSON.stringify(m)));
       alive.add(socket);
       socket.on('pong', () => alive.add(socket));
-      socket.on('message', (data) => connection.receive(String(data)));
+      socket.on('message', (data: Buffer, isBinary) => connection.receive(isBinary ? data : String(data)));
       socket.on('close', () => connection.close());
     } catch (e) {
       socket.close(REFUSED, e instanceof Error ? e.message : '入室できません');

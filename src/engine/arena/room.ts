@@ -11,21 +11,26 @@ import { verifyRun } from '../versus/verifyRun';
 import { cleanName } from '../versus/profile';
 import { chartOfSource, cleanArenaSource, placeChart, placedHash } from './chart';
 import { cleanEvents } from './ghost';
-import { placeOf, pointsFor } from './points';
-import { ARENA_PLACEMENTS, HASH_PREFIX, LEAD_MS, MAX_HASHES, MAX_SHARED, MAX_SONG_COUNT, PROGRESS_MS, RESULT_WAIT_MS, ROOM_SIZES } from './protocol';
-import type { ArenaChart, ArenaPlayer, ClientMessage, PlayerOptions, Progress, RoomChart, RoomSize, RoomView, ServerMessage } from './protocol';
+import { MAX_POINT, placeOf, pointsFor } from './points';
+import { ARENA_PLACEMENTS, HASH_PREFIX, LEAD_MS, MAX_HASHES, MAX_ROOM, MAX_SHARED, MAX_SONG_COUNT, MIN_ROOM, PROGRESS_MS, RESULT_WAIT_MS } from './protocol';
+import type { ArenaChart, ArenaPlayer, ClientMessage, PlayerOptions, Progress, RoomChart, RoomView, ServerMessage, SongState } from './protocol';
+import { SongBudget, SongRelay } from './songRelay';
 
 interface Seat extends ArenaPlayer {
   hashes: Set<string> | null;
   /** 部屋を出た人。順位表には、次の対戦へ進むまで残す */
   left: boolean;
-  send: (message: ServerMessage) => void;
+  send: (message: ServerMessage | Uint8Array) => void;
 }
 
 export interface RoomOptions {
   now?: () => number;
   newSeed?: () => number;
+  /** 曲に使ってよいメモリ。サーバーの全部の部屋で分け合う */
+  budget?: SongBudget;
 }
+
+const SONG_STATES: readonly SongState[] = ['own', 'asking', 'receiving', 'ready', 'failed', 'skipped'];
 
 const isPlacement = (v: unknown): v is PlacementOption => ARENA_PLACEMENTS.some((p) => p === v);
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -66,7 +71,9 @@ export class ArenaRoom {
   private base: ChartData | null = null;
   /** BMS の譜面の中身。ほしいと言われたときだけ渡し、次の譜面に変わると消える */
   private data: unknown = null;
-  private size: RoomSize = 4;
+  private size = MAX_ROOM;
+  private points: number[] | null = null;
+  private readonly relaySong: SongRelay;
   private ratesOn = false;
   private rates = DEFAULT_RATES;
   private songs = 0;
@@ -86,6 +93,7 @@ export class ArenaRoom {
     this.code = code;
     this.now = options.now ?? Date.now;
     this.newSeed = options.newSeed ?? randomSeed;
+    this.relaySong = new SongRelay(options.budget ?? new SongBudget(), (id, m) => this.seats.get(id)?.send(m));
   }
 
   private get present(): Seat[] {
@@ -117,7 +125,7 @@ export class ArenaRoom {
   join(id: string, name: string, send: Seat['send']): void {
     if (this.phase !== 'lobby') throw new Error('対戦中の部屋です。終わってから入ってください');
     if (this.seats.size >= this.size) throw new Error('満員です');
-    this.seats.set(id, { id, name: cleanName(name) || '名前なし', state: 'waiting', options: null, chartHash: null, rank: null, score: null, points: null, picks: 0, total: 0, place: null, progress: null, verified: null, remarks: [], lamp: null, hashes: null, left: false, send });
+    this.seats.set(id, { id, name: cleanName(name) || '名前なし', state: 'waiting', options: null, chartHash: null, rank: null, score: null, points: null, picks: 0, total: 0, place: null, progress: null, verified: null, remarks: [], lamp: null, song: null, hashes: null, left: false, send });
     if (!this.seats.has(this.hostId)) this.hostId = id;
     send({ type: 'welcome', id });
     this.updateLibrary();
@@ -135,6 +143,7 @@ export class ArenaRoom {
     // 対戦中に抜けた人は、順位表に残す
     else if (seat.state !== 'finished') seat.state = 'gone';
     seat.left = true;
+    this.relaySong.left(id);
     seat.send = () => {};
     seat.hashes = null;
     if (this.hostId === id || !this.seats.has(this.hostId)) {
@@ -143,6 +152,16 @@ export class ArenaRoom {
     this.updateLibrary();
     this.settle();
     this.publish();
+  }
+
+  /** 曲の小分け。選んだ人からだけ受け取る */
+  receivePart(id: string, bytes: Uint8Array): void {
+    this.relaySong.put(id, bytes);
+  }
+
+  /** 部屋がなくなるときに、預かった曲を手放す */
+  close(): void {
+    this.relaySong.close();
   }
 
   receive(id: string, message: ClientMessage): void {
@@ -183,6 +202,9 @@ export class ArenaRoom {
         this.maxEx = checked.base.notes.length * 4;
         this.chart = { ...checked.chart, placementSeed: 0 };
         this.chartFor = this.pickerId;
+        for (const s of this.seats.values()) s.song = null;
+        if (checked.chart.source.kind === 'bms') this.relaySong.open(seat.id);
+        else this.relaySong.close();
         this.shuffle();
         return this.publish();
       }
@@ -220,11 +242,38 @@ export class ArenaRoom {
       case 'size': {
         this.requireHost(seat);
         this.requireLobby();
-        const size = ROOM_SIZES.find((n) => n === message.size);
-        if (!size) throw new Error('部屋の人数が読めません');
+        const { size } = message;
+        if (!Number.isInteger(size) || size < MIN_ROOM || size > MAX_ROOM) throw new Error('部屋の人数が読めません');
         if (size < this.people) throw new Error('今いる人数より少なくはできません');
         this.size = size;
         return this.publish();
+      }
+      case 'points': {
+        this.requireHost(seat);
+        this.requireLobby();
+        const { points } = message;
+        const fine = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_POINT;
+        if (points !== null && !(Array.isArray(points) && points.length > 0 && points.length <= MAX_ROOM && points.every(fine))) throw new Error('得点が読めません');
+        if (JSON.stringify(points) === JSON.stringify(this.points)) return;
+        this.points = points;
+        this.unready();
+        return this.publish();
+      }
+      case 'song-need':
+        if (this.phase === 'lobby') this.relaySong.need(seat.id);
+        return;
+      case 'song-offer':
+        return this.relaySong.offer(seat.id, message.transfer, message.files);
+      case 'song-refuse':
+        return this.relaySong.refuseFrom(seat.id, message.transfer, message.reason);
+      case 'song-get':
+        return this.relaySong.get(seat.id, message.transfer, message.index);
+      case 'song-state': {
+        const state = SONG_STATES.find((s) => s === message.state);
+        if (!state || !this.chart) return;
+        seat.song = { state, percent: Math.floor(amount(message.percent, 100)) };
+        this.dirty = true;
+        return;
       }
       case 'song-count': {
         this.requireHost(seat);
@@ -292,6 +341,8 @@ export class ArenaRoom {
 
   /** 次の人が選ぶまで、譜面のない状態にする */
   private clearChart(): void {
+    this.relaySong.close();
+    for (const s of this.seats.values()) s.song = null;
     this.chart = null;
     this.base = null;
     this.data = null;
@@ -375,7 +426,7 @@ export class ArenaRoom {
     const picker = this.seats.get(this.chartFor);
     if (picker) picker.picks++;
     for (const s of seats) {
-      s.points = pointsFor(s.rank);
+      s.points = pointsFor(s.rank, seats.length, this.points);
       s.total += s.points;
     }
   }
@@ -407,6 +458,7 @@ export class ArenaRoom {
       startAt: this.startAt,
       players: [...this.seats.values()].map(({ hashes: _hashes, left: _left, send: _send, ...player }) => player),
       size: this.size,
+      points: this.points,
       ratesOn: this.ratesOn,
       rates: this.rates,
       songs: this.songs,

@@ -9,6 +9,9 @@ import type { ChartSource } from './engine/types';
 import { LiveStore } from './liveStore';
 import type { SoundOutput } from './platform/sound';
 import { songFilesOf } from './platform/files';
+import { linkedSongs, receivedSong, songUsed, storedSongs } from './storedSongs';
+import { packSong } from './engine/bms/packSong';
+import type { SongPart } from './engine/arena/songParts';
 import type { SongFile } from './platform/files';
 
 /** 画面を止めないよう、この数ごとに一覧を更新する */
@@ -16,6 +19,17 @@ const BATCH = 40;
 
 /** 読み込んだフォルダの譜面。画面を移っても残し、ページを閉じると消える */
 export const bmsSongs = new LiveStore<ReadonlyMap<string, BmsSong>>(new Map());
+/** フォルダから読んだ譜面。リンクから読み込んだ曲と合わせて、一覧にする */
+let folderSongs: ReadonlyMap<string, BmsSong> = new Map();
+export function setFolderSongs(next: ReadonlyMap<string, BmsSong>): void {
+  folderSongs = next;
+  bmsSongs.set(new Map([...linkedSongs(), ...next]));
+}
+storedSongs.subscribe(() => setFolderSongs(folderSongs));
+
+/** 手元の譜面。対戦相手から受け取った曲も探す */
+export const songOf = (md5: string): BmsSong | undefined => bmsSongs.get().get(md5) ?? receivedSong(md5);
+
 export const bmsScan = new LiveStore<string | null>(null);
 let runId = 0;
 /** フォルダごとの音のファイル。中身は、譜面を選んだときに読む */
@@ -28,7 +42,7 @@ export async function addSongFiles(files: readonly SongFile[]): Promise<void> {
   const targets = files.filter((f) => isBmsFileName(f.name));
   const run = ++runId;
   if (targets.length === 0) return bmsScan.set('BMS ファイル（.bms / .bme / .bml）が見つかりませんでした');
-  const found = new Map(bmsSongs.get());
+  const found = new Map(folderSongs);
   const sounds = groupFiles(files.filter((f) => isSoundName(f.name)), (f) => folderOf(f.path));
   for (const [folder, list] of sounds) soundFiles.set(folder, list);
   let failed = 0;
@@ -39,7 +53,7 @@ export async function addSongFiles(files: readonly SongFile[]): Promise<void> {
       if (row) found.set(row.md5, row);
       else failed++;
     }
-    bmsSongs.set(new Map(found));
+    setFolderSongs(new Map(found));
     bmsScan.set(`${Math.min(i + BATCH, targets.length)} / ${targets.length} 譜面を読み込み中…`);
     await new Promise((r) => setTimeout(r));
   }
@@ -60,23 +74,33 @@ export async function sourceOfSong({ md5, title, artist, level, file }: BmsSong)
 
 /** 手元にある譜面だけを読む。ないときと、md5 が同じでも sha256 が違うときは null */
 export async function loadOwnChart({ md5, sha256 }: Pick<ChartSource, 'md5' | 'sha256'>): Promise<BmsChartData | null> {
-  const song = bmsSongs.get().get(md5);
+  const song = songOf(md5);
   if (!song) return null;
   const bytes = await song.file.arrayBuffer();
   const own = sha256 ? await sha256Of(bytes) : null;
   return own && own !== sha256 ? null : readBmsChart(new Uint8Array(bytes)).data;
 }
 
+const soundsOf = async ({ list }: SongFile, files: ReadonlyMap<string, string>, folder: string): Promise<ReadonlyMap<string, readonly SongFile[]>> =>
+  list ? new Map(await Promise.all([...soundFolders(files, folder)].map(async (at) => [at, (await list(at)).filter((f) => isSoundName(f.name))] as const))) : soundFiles;
+
+/** 対戦相手に渡すために、譜面とその音をまとめる。渡せるのは、選曲の一覧にある自分の曲だけ */
+export async function packOwnSong({ md5 }: Pick<ChartSource, 'md5'>): Promise<SongPart[]> {
+  const song = bmsSongs.get().get(md5);
+  if (!song) throw new Error('選んだ人の手元に、この曲がありません');
+  const chart = new Uint8Array(await song.file.arrayBuffer());
+  const folder = folderOf(song.file.path);
+  return packSong(chart, folder, await soundsOf(song.file, parseBms(decodeBms(chart)).sound.files, folder));
+}
+
 /** 譜面の音を読み込む。譜面が手元にないとき、音が1つも見つからないときは null */
 export async function loadBmsSound(md5: string, out: Pick<SoundOutput, 'decode'>, isCanceled: () => boolean, onProgress: (text: string) => void): Promise<{ sound: BmsSound | null; note: string } | null> {
-  const song = bmsSongs.get().get(md5);
+  const song = songOf(md5);
   if (!song) return null;
+  songUsed(md5);
   const { sound } = parseBms(decodeBms(new Uint8Array(await song.file.arrayBuffer())));
   const folder = folderOf(song.file.path);
-  const { list } = song.file;
-  const sounds = list
-    ? new Map(await Promise.all([...soundFolders(sound.files, folder)].map(async (at) => [at, (await list(at)).filter((f) => isSoundName(f.name))] as const)))
-    : soundFiles;
+  const sounds = await soundsOf(song.file, sound.files, folder);
   const { buffers, missing } = await decodeSounds(sound, folder, sounds, out, isCanceled, onProgress);
   if (buffers.size === 0) return { sound: null, note: '音のファイルが見つからないので、手拍子と皿の音で流れます。' };
   return { sound: { bgm: sound.bgm, keys: sound.keys, buffers }, note: `曲とキー音が鳴ります。${missing > 0 ? `${missing} 個の音は、見つからないか読めないので鳴りません。` : ''}` };

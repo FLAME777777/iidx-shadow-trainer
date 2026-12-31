@@ -26,7 +26,7 @@ export function groupFiles(files: readonly SongFile[], keyOf: (f: SongFile) => s
 export const folderOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf('/'))).toLowerCase();
 
 /** 譜面のフォルダから見た音の名前を、拡張子を除いた場所にする。フォルダの外は指せない */
-function locate(folder: string, name: string): string | null {
+export function locate(folder: string, name: string): string | null {
   const parts = folder.split('/');
   for (const p of name.replaceAll('\\', '/').toLowerCase().split('/')) {
     if (p === '..') {

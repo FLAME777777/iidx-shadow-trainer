@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 
+mod archives;
 mod key_sounds;
+mod links;
 mod pads;
 mod settings;
 mod songs;
@@ -355,6 +357,7 @@ fn main() {
             app.manage(Settings::open(&data));
             watch_front(live.clone());
             app.manage(Songs::open(&data));
+            app.manage(links::Links::default());
             // 窓の部品もキーボードの Raw Input を登録する。1つのアプリに登録先は1つだけで、後から登録したほうが残る
             app.manage(Input::start(handler(live, pads))?);
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("desktop.html".into()))
@@ -409,6 +412,9 @@ fn main() {
             songs::song_folder_forget,
             songs::song_scan,
             songs::song_names,
+            links::link_fetch,
+            links::link_cancel,
+            links::archive_unpack,
             window::window_fullscreen,
             window::window_quit
         ])
