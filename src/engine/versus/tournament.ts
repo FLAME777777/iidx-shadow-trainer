@@ -179,6 +179,7 @@ export function ruleProblems({ rules, startsAt, endsAt }: Tournament, r: RunReco
   if (r.initialRate !== 1) out.push('等倍ではありません');
   if (r.controls.length > 0) out.push('途中で止めたり、設定を変えたりしています');
   if (r.initialGaugeType !== rules.gaugeType) out.push('ゲージが違います');
+  if (r.gaugeShift !== undefined) out.push('ゲージの自動の切り替えを使っています');
   if ((r.judgeTiming?.id ?? 'normal') !== rules.judgeTiming) out.push('判定幅が違います');
   if (!rules.placements.includes(r.placement)) out.push('使えない配置です');
   return out;

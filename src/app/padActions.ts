@@ -51,12 +51,12 @@ export function padActions(c: PadContext, engine: HandclapEngine, controller: Co
           },
     onTogglePlay: () => {
       if (onPlay()) actions.togglePlay();
-      else if (playView()) actions.retryFromResult('same');
     },
-    onStopSong: () => {
+    isOver: () => c.matchRef.current === null && c.session.isOver,
+    onStopSong: (chord) => {
       if (!onPlay() || c.matchRef.current) return;
       // 押し始めに切り替わった FHS を、元に戻してから終わらせる
-      actions.toggleFhsMode();
+      if (chord) actions.toggleFhsMode();
       actions.stopSong();
     },
     onToggleSudden: () => {
@@ -89,7 +89,6 @@ export function padActions(c: PadContext, engine: HandclapEngine, controller: Co
     },
     onRerollChart: () => {
       if (onPlay()) actions.rerollChart();
-      else if (playView()) actions.retryFromResult('shuffled');
     },
     onConnectionChange: (name) => {
       c.setConnectedGamepad(name);
@@ -104,7 +103,8 @@ export function padActions(c: PadContext, engine: HandclapEngine, controller: Co
         return;
       }
       if (c.overlayRef.current) {
-        if (pressed && !c.showControllerModalRef.current) actions.pressResult(lane);
+        if (!pressed) actions.releaseResult(lane);
+        else if (!c.showControllerModalRef.current) actions.pressResult(lane);
         return;
       }
       if (c.viewRef.current === 'home') {

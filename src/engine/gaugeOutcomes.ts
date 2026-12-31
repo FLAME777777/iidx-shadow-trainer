@@ -18,7 +18,7 @@ export function gaugeOutcomes(bundle: RunBundle): GaugeOutcome[] {
   const { record } = bundle;
   const controls = record.controls.filter((c) => c.type !== 'gauge');
   return GAUGES.map((gaugeType) => {
-    const judge = replayRun({ ...bundle, record: { ...record, controls, initialGaugeType: gaugeType } });
+    const judge = replayRun({ ...bundle, record: { ...record, controls, initialGaugeType: gaugeType, gaugeShift: undefined } });
     const snapshot = judge.getSnapshot();
     return { gaugeType, lamp: determineClearLamp(snapshot, record.outcome === 'full'), gauge: snapshot.gauge, deadAtMs: snapshot.gaugeDeadAtMs, history: [...judge.getGaugeHistory()] };
   });

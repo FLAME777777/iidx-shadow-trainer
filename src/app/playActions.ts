@@ -20,9 +20,9 @@ export interface PlayActions {
   /** ほかの窓へ切り替えた */
   leaveWindow: () => void;
   rerollChart: () => void;
-  retryFromResult: (kind: 'same' | 'shuffled') => void;
   leaveOverlay: () => void;
   pressResult: (lane: number) => void;
+  releaseResult: (lane: number) => void;
   pressReady: (lane: number) => void;
   nextMenuTab: () => void;
   /** 設定の変更に使ったら true */

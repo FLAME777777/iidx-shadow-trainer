@@ -177,6 +177,7 @@ export function usePlayKeys({
     };
     const onKeyUp = (e: KeyPress) => {
       if (e.code === 'Tab') menu.release(performance.now());
+      if (overlayRef.current) actionsRef.current.releaseResult(laneOfCode(keyboardMappingRef.current.sides[settingsRef.current.side], e.code) ?? 0);
       perfMs = normalizeEventTimestamp(e.timeStamp, performance.now());
       keyboard.up(e.code, actions);
       enterHeldRef.current = keyboard.modified();

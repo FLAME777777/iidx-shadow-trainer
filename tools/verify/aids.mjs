@@ -8,15 +8,16 @@ import { openApp, sleep } from './app.mjs';
 const [, , shots = '', part] = process.argv;
 if (!part) {
   // 互いに関係しない組に分けて、同時に流す
-  const codes = await Promise.all(['play', 'stop', 'retry', 'bms', 'away', '11', '20', 'views'].map((p) => new Promise((r) => spawn(process.execPath, [process.argv[1], shots, p], { stdio: 'inherit' }).on('exit', r))));
+  const codes = await Promise.all(['play', 'stop', 'retry', 'bms', 'away', 'gauge', '11', '20', 'views'].map((p) => new Promise((r) => spawn(process.execPath, [process.argv[1], shots, p], { stdio: 'inherit' }).on('exit', r))));
   process.exit(codes.every((c) => c === 0) ? 0 : 1);
 }
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'shadow-aids-'));
-if (part === 'bms' || part === 'away') {
+if (part === 'bms' || part === 'away' || part === 'gauge') {
   // 公式の譜面は使わず、その場で作る
   const songs = path.join(data, 'songs');
   fs.mkdirSync(songs);
-  const notes = Array.from({ length: 40 }, (_, i) => `#${String(i + 1).padStart(3, '0')}${['11', '12', '13', '14', '15', '18', '19', '16'][i % 8]}:01010101`);
+  // gauge は、16ノーツの短い曲
+  const notes = Array.from({ length: part === 'gauge' ? 4 : 40 }, (_, i) => `#${String(i + 1).padStart(3, '0')}${['18', '19', '11', '12', '13', '14', '15', '16'][i % 8]}:01010101`);
   fs.writeFileSync(path.join(songs, 'verify.bms'), ['#PLAYER 1', '#TITLE VERIFY SONG', '#ARTIST NONE', '#BPM 150', '#PLAYLEVEL 5', '#RANK 3', '#TOTAL 200', ...notes].join('\r\n'));
   fs.writeFileSync(path.join(data, 'song-folders.json'), JSON.stringify([{ id: 1, path: songs }]));
 }
@@ -30,7 +31,7 @@ const canvas=()=>document.querySelector('.playfield-canvas');
 const count=(test,box)=>{const c=canvas(),x=Math.round(c.width*box[0]),y=Math.round(c.height*box[1]);const d=c.getContext('2d').getImageData(x,y,Math.round(c.width*box[2])-x,Math.round(c.height*box[3])-y).data;let n=0;for(let i=0;i<d.length;i+=4)if(test(d[i],d[i+1],d[i+2]))n++;return n};
 const green=(r,g,b)=>g>180&&r<120&&b<170;const gold=(r,g,b)=>r>200&&g>150&&g<215&&b<120;
 /* SUDDEN+ のすぐ下の、矢印が出る高さ */const ARROW=[0,0.215,1,0.25];const list=()=>{const e=document.querySelector('.hs-list');if(!e)return null;const a=e.getBoundingClientRect(),m=e.querySelector('i').getBoundingClientRect(),t=e.querySelector('.hs-list-bar > div').getBoundingClientRect(),c=canvas().getBoundingClientRect();return {gap:Math.round(Math.min(Math.abs(a.left-c.right),Math.abs(a.right-c.left))),width:a.width/innerHeight*1080,height:a.height/innerHeight*1080,inside:a.left>=0&&a.right<=innerWidth&&a.top>=0&&a.bottom<=innerHeight,at:(t.bottom-(m.top+m.bottom)/2)/t.height,now:e.querySelector('.hs-list-now b').innerText,numbers:!!e.querySelector('.hs-list-numbers')}};`;
-const app = await openApp(data, { port: 9480 + ['play', 'stop', 'retry', 'bms', 'away', '11', '20', 'views'].indexOf(part) });
+const app = await openApp(data, { port: 9480 + ['play', 'stop', 'retry', 'bms', 'away', 'gauge', '11', '20', 'views'].indexOf(part) });
 await app.ready();
 const run = (code) => app.run(LIB + code);
 const size = (width, height) => app.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
@@ -82,9 +83,9 @@ try {
   const at = await run(`const t=performance.now();await pad(8,9);await until(()=>${failed});window.t0=performance.now();return [Math.round(t0-t),playing(),!!document.querySelector('.result-page')]`);
   await shot('STAGE FAILED');
   check('E1＋E2 を1秒押し続けると終わり、STAGE FAILED が出る', Math.abs(at[0] - 1030) < 130 && !at[1] && !at[2], at);
-  const shown = await run(`await sleep(500);await pad(8);await pad();await until(()=>document.querySelector('.result-page'));const ms=performance.now()-t0;await sleep(300);return [Math.round(ms),document.querySelector('.result-lamp').innerText,document.querySelector('.result-page').innerText.includes('途中で終わらせた'),await ${fhs}]`);
+  const shown = await run(`await sleep(500);await pad(8);await pad();await until(()=>document.querySelector('.result-page'));const ms=performance.now()-t0;await sleep(300);return [Math.round(ms),document.querySelector('.result-lamp').innerText,document.querySelector('.result-page').innerText.includes('途中で終わった'),await ${fhs}]`);
   await shot('中断のリザルト');
-  check('押したままでも、何もしなければ約2秒でリザルトへ進み、FAILED と途中までの結果が出る', Math.abs(shown[0] - 2000) < 250 && shown[1] === 'FAILED' && shown[2], shown);
+  check('押したままでも、何もしなければ約1.5秒でリザルトへ進み、FAILED と途中までの結果が出る', Math.abs(shown[0] - 1500) < 250 && shown[1] === 'FAILED' && shown[2], shown);
   check('終わらせるための長押しでは、FHS が変わらない', shown[3] === before[1], [before[1], shown[3]]);
   const still = await run(`await sleep(700);for(const b of [8,9]){await pad(b);await pad()}await sleep(400);return [!!document.querySelector('.result-page'),blank()]`);
   check('リザルトでは、E1・E2 でやり直さない', still[0] && !still[1], still);
@@ -126,6 +127,32 @@ try {
   const cup = await run(`await pad(8,9);await until(()=>${failed});await pad();await new Promise((ok,no)=>{const q=indexedDB.open('iidx-shadow-trainer-bms-v1');q.onerror=no;q.onsuccess=()=>{const t=q.result.transaction('tournaments','readwrite');const host={id:'1'.repeat(32),name:'主催'};t.objectStore('tournaments').put({id:'OLD',entries:[],tournament:{id:'OLD',title:'前の大会',host,startsAt:1,endsAt:4e12,generator:'1',rules:{gaugeType:'normal',judgeTiming:'normal',placements:['regular']},songs:[{source:{kind:'generated',config:{}},chartHash:'0'.repeat(16)}]}});t.oncomplete=()=>{q.result.close();ok()}}});await until(()=>document.querySelector('.result-page'));await sleep(1100);all('button').find(b=>b.innerText.startsWith('始める前の画面へ')).click();await sleep(300);click('← ホーム');await sleep(400);all('.hub-card').find(c=>c.innerText.includes('カジュアル大会')).click();await until(()=>all('.weak-card').some(c=>c.innerText.includes('前の大会')));all('summary').find(x=>x.innerText.includes('大会を開く')).click();await until(()=>all('.bms-row').some(b=>b.innerText.includes('VERIFY SONG')));const card=all('.weak-card').find(c=>c.innerText.includes('前の大会'));return [all('button').some(b=>b.innerText.includes('今のトレーニング設定の譜面')),card.innerText.includes('BMS だけ'),[...card.querySelectorAll('button')].map(b=>b.innerText).join()]`);
   await shot('大会');
   check('大会の課題曲は BMS からだけ選ぶ。前の版の、生成した譜面の大会は対象外と出る', !cup[0] && cup[1] && cup[2] === '一覧から外す', cup);
+  } else if (part === 'gauge') {
+  const saved = (key) => `(async()=>{const s=await invoke('settings_load');return JSON.parse(s[Object.keys(s).find(k=>k.endsWith('play-settings-v1'))]).${key}})()`;
+  const name = `document.querySelector('.gauge-row .hud-label').innerText.trim()`;
+  // 何も叩かずに、ゲージがなくなるのを待つ
+  await settings({ suddenEnabled: false, lift: 0, gaugeType: 'ex-hard', gaugeShift: 'end', placement: 'random', placementSeed: 4242 });
+  const end = await run(`await pad(10);await pad();await until(playing);const from=${name};await until(()=>${failed},20000);const t=performance.now();await until(()=>document.querySelector('.result-page'));return [from,Math.round(performance.now()-t),document.querySelector('.result-lamp').innerText]`);
+  check('「その場で終了」なら、ゲージが0になると STAGE FAILED', end[0].startsWith('EX-HARD') && Math.abs(end[1] - 1500) < 250 && end[2] === 'FAILED', end);
+  await sleep(1200);
+  await shot('リザルトのキー');
+  // 鍵盤の番号は、0 から数える
+  const tap = await run(`await pad(4);await sleep(100);await pad();await sleep(700);return [!!document.querySelector('.result-page'),blank(),await ${saved('placementSeed')}]`);
+  check('リザルトの5鍵は、短く押すだけなら始める前の画面へ', !tap[0] && !tap[1] && tap[2] === 4242, tap);
+  const toResult = `if(document.querySelector('.settings-overlay')){await pad(8);await pad()}if(!blank()&&!playing()){await pad(10);await pad()}await until(playing);await pad(8,9);await until(()=>${failed});await pad();await until(()=>document.querySelector('.result-page'));await sleep(1200);`;
+  const hold = (key) => `const t=performance.now();await pad(${key});await until(blank);const ms=Math.round(performance.now()-t);await pad();await sleep(400);`;
+  const same = await run(`${toResult}await pad(10);await pad();await pad(11);await pad();await sleep(400);const stay=!!document.querySelector('.result-page');${hold(6)}return [stay,ms,await ${saved('placementSeed')}]`);
+  check('E3・E4 では何も起きず、7鍵を押し続けると同じ配置', same[0] && Math.abs(same[1] - 550) < 200 && same[2] === 4242, same);
+  const other = await run(`${toResult}${hold(4)}return [ms,await ${saved('placementSeed')}]`);
+  check('5鍵を押し続けると違う配置', Math.abs(other[0] - 550) < 200 && other[1] !== 4242, other);
+  await settings({ gaugeShift: 'under' });
+  const under = await run(`await pad(10);await pad();await until(playing);const seen=[];const end=performance.now()+25000;while(performance.now()<end&&!seen.at(-1)?.startsWith('NORMAL')){const n=${name};if(n!==seen.at(-1))seen.push(n);await sleep(30)}return [seen,playing()]`);
+  await shot('下のゲージへ');
+  check('「下のゲージへ」なら、EX-HARD → HARD → NORMAL と移って曲が続く', under[0].join() === 'EX-HARD,HARD,NORMAL' && under[1], under);
+  // 最後のノーツの後
+  await run(`await pad(8,9);await until(()=>${failed});await pad();await until(()=>document.querySelector('.result-page'));await sleep(1100);await pad(0);await pad();await sleep(400);`);
+  const skip = await run(`click('← ホーム');await sleep(400);(await until(()=>all('button').find(b=>/^BMS 選曲$/.test(b.innerText.trim())&&b.offsetParent))).click();(await until(()=>all('.bms-row').find(b=>b.innerText.includes('VERIFY SONG')))).click();(await until(()=>all('button').find(b=>b.innerText.startsWith('この譜面を練習する')))).click();await sleep(500);if(document.querySelector('.settings-overlay')){await pad(8);await pad()}await pad(10);await pad();await until(()=>all('button').some(b=>b.innerText.startsWith('曲を終わらせる')));const poor=()=>Number(document.querySelector('.hud-column').innerText.match(/BP:(\\d+)/)[1]);await until(()=>poor()===16,15000);const on=!document.querySelector('.result-page');await pad(8);const seen=${failed};await until(()=>document.querySelector('.result-page'),1000);await pad();return [on,seen,document.querySelector('.result-page').innerText.includes('完走リザルト')]`);
+  check('最後のノーツの後は、E1 を1回押すとリザルトへ進み、完走になる', skip[0] && !skip[1] && skip[2], skip);
   } else if (part === 'bms') {
   await settings({ suddenEnabled: false, lift: 0 });
   const open = `click('← ホーム');await sleep(400);const go=await until(()=>all('button').find(b=>/^BMS 選曲$/.test(b.innerText.trim())&&b.offsetParent));go.click();(await until(()=>all('.bms-row').find(b=>b.innerText.includes('VERIFY SONG')))).click();`;

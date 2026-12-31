@@ -1,4 +1,5 @@
 import { NOTE_DESIGNS, NOTE_HEIGHT, oldNoteHeight } from './noteDesign';
+import { isGaugeShift } from './gaugeShift';
 import { isJudgeTiming } from './judge';
 import { ACCEPTED_SHARE_PREFIXES, SHARE_PREFIX, storageKey } from './identity';
 import { sanitizeArrange } from './arrange';
@@ -162,6 +163,7 @@ export const DEFAULT_PLAY_SETTINGS: PlaySettings = {
   judgeEnabled: true,
   judgeTiming: 'normal',
   gaugeType: 'normal',
+  gaugeShift: 'end',
   judgePositionPct: 38,
   judgeStyle: 'arcade-flash',
   bombLevel: 'strong',
@@ -571,6 +573,7 @@ export function loadPlaySettings(): PlaySettings {
         obj.gaugeType === 'hard' || obj.gaugeType === 'ex-hard' || obj.gaugeType === 'normal'
           ? (obj.gaugeType as GaugeType)
           : d.gaugeType,
+      gaugeShift: isGaugeShift(obj.gaugeShift) ? obj.gaugeShift : d.gaugeShift,
       judgePositionPct: Math.round(clampNum(obj.judgePositionPct, 10, 85, d.judgePositionPct)),
       judgeStyle:
         obj.judgeStyle === 'arcade-flash' ||

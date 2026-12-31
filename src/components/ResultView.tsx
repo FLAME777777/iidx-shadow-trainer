@@ -156,7 +156,7 @@ export function ResultView({
                 : result.outcome === 'partial'
                   ? '途中から開始したリザルト（分析の対象外）'
                   : result.stopped
-                    ? '途中で終わらせたリザルト（自己ベストと分析には入らない）'
+                    ? '途中で終わったリザルト（自己ベストと分析には入らない）'
                     : '途中・手動確認リザルト'}
             </div>
           </div>
@@ -267,10 +267,10 @@ export function ResultView({
               </span>
               <span className="panel-sub">
                 {snapshot.gaugeDead && snapshot.gaugeDeadAtMs !== null
-                  ? `仮想DEAD @ ${(snapshot.gaugeDeadAtMs / 1000).toFixed(1)}秒（完走保証で継続）`
+                  ? `仮想DEAD @ ${(snapshot.gaugeDeadAtMs / 1000).toFixed(1)}秒`
                   : snapshot.gaugeType === 'normal'
                     ? 'クリアライン 80%'
-                    : '完走保証モード'}
+                    : '0になると FAILED'}
               </span>
             </div>
             <div className="result-svg-box">
@@ -460,10 +460,10 @@ export function ResultView({
                   title={onRetryShuffled ? undefined : 'RANDOM など、引き直せる配置を選んでいるときに使えます'}
                   onClick={onRetryShuffled ?? undefined}
                 >
-                  違う配置でもう一度（E4）
+                  違う配置でもう一度（5鍵 長押し）
                 </button>
                 <button className="btn btn-primary btn-sm" onClick={onRetrySame}>
-                  同じ配置でもう一度（E3）
+                  同じ配置でもう一度（7鍵 長押し）
                 </button>
               </>
             )}

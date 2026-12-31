@@ -213,6 +213,7 @@ export function usePlayLoop({
           const guide = pause.active ? startGuide(currentChart, actionsRef.current.startPoint().startMs, perfNow) : null;
           if (settingsRef.current.judgeEnabled && engine.isPlaying() && countdownMs <= 0) {
             session.frame(toJudgeMs(nowPlayMs), perfNow);
+            if (session.isFailed) actionsRef.current.stopSong();
           }
           const judgeSnapshot = settingsRef.current.judgeEnabled
             ? session.judge.getSnapshot()

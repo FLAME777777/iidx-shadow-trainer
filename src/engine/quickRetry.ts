@@ -1,5 +1,12 @@
-/** 「STAGE FAILED」を出しておく時間。本家の映像（T2-04、2025-09-13）で約2秒 */
-export const STAGE_FAILED_MS = 2000;
+import type { LaneBase, PlaySettings } from './types';
+
+/**
+ * 「STAGE FAILED」を出しておく時間。beatoraja と同じく、画面の見た目（スキン）で決まる。
+ * beatoraja の形は ModernChic の 3.0秒、ほかは beatoraja の標準のスキンの 1.5秒
+ */
+const STAGE_FAILED_MS: Record<LaneBase, number> = { ac: 1500, beatoraja: 3000, lr2: 1500 };
+export const stageFailedMs = ({ lanePreset, laneBase }: Pick<PlaySettings, 'lanePreset' | 'laneBase'>): number =>
+  STAGE_FAILED_MS[lanePreset === 'custom' ? laneBase : lanePreset];
 
 export type Retry = 'same' | 'shuffled';
 interface Held {

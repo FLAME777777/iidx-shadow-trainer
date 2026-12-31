@@ -97,6 +97,7 @@ export function useArenaMatch({
       placement: myPlacement,
       placementSeed: spec.placementSeed,
       gaugeType: spec.gaugeType,
+      gaugeShift: 'continue',
       judgeTiming: spec.judgeTiming,
       playbackRate: 1,
       judgeEnabled: true,

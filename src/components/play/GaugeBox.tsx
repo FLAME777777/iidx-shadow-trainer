@@ -13,16 +13,16 @@ const gaugeFillClass = (gaugeType: GaugeType, gauge: number, dead: boolean): str
         : 'normal-low';
 
 /** レーンの真下に出す、ゲージとスコア */
-export function GaugeBox({ judgeStore, gaugeType }: { judgeStore: LiveStore<JudgeLiveSnapshot>; gaugeType: GaugeType }) {
+export function GaugeBox({ judgeStore }: { judgeStore: LiveStore<JudgeLiveSnapshot> }) {
   return (
     <Live store={judgeStore}>{(j) => (
       <>
         <div className="gauge-row">
-          <span className="hud-label">{gaugeType.toUpperCase()} {j.gaugeDead ? '(DEAD)' : ''}</span>
+          <span className="hud-label">{j.gaugeType.toUpperCase()} {j.gaugeDead ? '(DEAD)' : ''}</span>
           <strong style={{ color: j.gaugeDead ? '#f87171' : '#f8fafc' }}>{j.gauge.toFixed(0)}%</strong>
         </div>
         <div className="gauge-track">
-          <div className={`gauge-fill ${gaugeFillClass(gaugeType, j.gauge, j.gaugeDead)}`} style={{ width: `${j.gauge}%` }} />
+          <div className={`gauge-fill ${gaugeFillClass(j.gaugeType, j.gauge, j.gaugeDead)}`} style={{ width: `${j.gauge}%` }} />
         </div>
         <div className="gauge-row">
           <span className="hud-label">EX <b>{j.exScore}</b> ({(j.scoreRate * 100).toFixed(1)}%)</span>
