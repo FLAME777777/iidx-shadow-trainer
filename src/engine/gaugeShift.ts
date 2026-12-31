@@ -1,11 +1,18 @@
-import type { GaugeShift, GaugeType } from './types';
+import type { GaugeShift, GaugeType, MatchShift } from './types';
 
+/** ふだんの設定で選べるもの */
 export const GAUGE_SHIFTS: readonly GaugeShift[] = ['end', 'continue', 'groove', 'best', 'under'];
 export const isGaugeShift = (v: unknown): v is GaugeShift => GAUGE_SHIFTS.includes(v as GaugeShift);
 
-/** 途中でゲージを移すもの。記録に残すのは、これだけ。ほかは、ゲージの計算が変わらない */
-export type MovingShift = Exclude<GaugeShift, 'end' | 'continue'>;
-export const movesGauge = (v: unknown): v is MovingShift => isGaugeShift(v) && v !== 'end' && v !== 'continue';
+/** 大会とアリーナで選べるもの。先頭が初めの設定（F の決定、2026-12-31） */
+export const MATCH_SHIFTS: readonly MatchShift[] = ['freeze', 'under'];
+export const isMatchShift = (v: unknown): v is MatchShift => MATCH_SHIFTS.includes(v as MatchShift);
+
+/** 途中でゲージを移すもの */
+export type MovingShift = 'groove' | 'best' | 'under';
+/** 採点が変わるので、記録に残すもの */
+export type KeptShift = MovingShift | 'freeze';
+export const keepsShift = (v: unknown): v is KeptShift => v === 'groove' || v === 'best' || isMatchShift(v);
 
 /** 下から上へ */
 export const GAUGE_LADDER: readonly GaugeType[] = ['normal', 'hard', 'ex-hard'];

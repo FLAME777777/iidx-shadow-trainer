@@ -6,7 +6,7 @@ import { createRng } from '../prng';
 import { buildDigest, replayRun } from '../replay';
 import type { RunBundle, RunRecord } from '../runTypes';
 import { DEFAULT_GENERATOR_CONFIG, DEFAULT_PLAY_SETTINGS } from '../share';
-import type { ChartData, ChartSource, PlacementOption } from '../types';
+import type { ChartData, ChartSource, GaugeShift, GaugeType, PlacementOption } from '../types';
 import { drawNumber, drawSeed, nextDraw } from '../versus/draws';
 import { bestRuns, createTournament, hasGenerated, mergeEntry, parseEntry, parseTournament, ruleProblems, serializeEntry, serializeTournament, songOf, standings } from '../versus/tournament';
 import type { SongResult, TournamentEntry } from '../versus/tournament';
@@ -27,12 +27,13 @@ const seedOf = (i: number, n = 1) => drawSeed(T.id, T.songs[i].chartHash, A.id, 
 const bases = [BASE, BMS_BASE];
 const baseOf = (own: boolean) => (s: (typeof T.songs)[number]) => Promise.resolve(s.source.md5 === BMS.md5 && !own ? null : bases[T.songs.findIndex((x) => x.chartHash === s.chartHash)]);
 
-function play(base: ChartData, skip: number, placement: PlacementOption = 'random', seed = 7): RunBundle {
+function play(base: ChartData, skip: number, placement: PlacementOption = 'random', seed = 7, gaugeType: GaugeType = 'normal', gaugeShift: GaugeShift = 'continue'): RunBundle {
   const out: RunBundle[] = [];
   const chart = placeChart(base, placement, seed);
   const rng = createRng(skip);
   const s = new PlaySession(() => ({ settings: DEFAULT_PLAY_SETTINGS, rate: 1, gamepadId: null, estimatedHz: 60, appVersion: 't' }), (b) => out.push(b));
-  s.loadChart(chart, placement, seed, 'normal');
+  s.setGaugeShift(gaugeShift);
+  s.loadChart(chart, placement, seed, gaugeType);
   s.resume(0);
   chart.notes.forEach((n, i) => {
     if (i % skip === 0) return;
@@ -89,6 +90,26 @@ describe('大会', () => {
     expect(edit({ initialGaugeType: 'hard' })).toContain('ゲージ');
     expect(edit({ gaugeShift: 'under' })).toContain('切り替え');
     expect(edit({ controls: [{ type: 'pause', atInput: 0, watermarkMs: 0, chartMs: 0 }] })).toContain('止めたり');
+  });
+
+  it('今の大会では、ゲージは参加者が決める。なくなった後は、反応しなくなるか、次のゲージへ移った記録だけを数える', async () => {
+    const { gaugeType: _, ...rules } = RULES;
+    const t = createTournament({ ...SPEC, rules: { ...rules, freeOrder: true } });
+    expect('gaugeType' in t.rules).toBe(false);
+    expect(parseTournament(serializeTournament(t))).toEqual(t);
+    const run = (gauge: GaugeType, shift: GaugeShift, skip = 4) => play(BASE, skip, 'random', 7, gauge, shift);
+    const problems = (b: RunBundle) => ruleProblems(t, b.record).join();
+    const freeze = run('ex-hard', 'freeze');
+    expect(freeze.record.digest.gaugeDeadAtMs).not.toBeNull();
+    for (const ok of [freeze, run('ex-hard', 'under'), run('normal', 'freeze'), run('normal', 'continue'), run('ex-hard', 'continue', 1e6)]) expect(problems(ok)).toBe('');
+    for (const bad of ['continue', 'groove', 'best'] as const) expect(problems(run('ex-hard', bad))).toContain('なくなったとき');
+    // 受け取った側の採点でも、反応しなくなった所で点数が止まる
+    const text = await serializeEntry(t, A, [freeze.record, null], () => Promise.resolve(freeze), baseOf(true));
+    expect((await parseEntry(text, t, baseOf(true))).results[0]).toMatchObject({ exScore: freeze.record.digest.exScore, lamp: 'FAILED', verified: true });
+    // 記録から扱いを消すと、採点が合わなくなる
+    const forged = JSON.parse(text) as { runs: RunBundle[] };
+    delete forged.runs[0].record.gaugeShift;
+    await expect(parseEntry(JSON.stringify(forged), t, baseOf(true))).rejects.toThrow(/1曲目/);
   });
 
   it('参加ファイルに譜面は入らず、受け取った側が課題曲から作り直して採点する', async () => {

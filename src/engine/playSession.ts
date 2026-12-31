@@ -1,6 +1,6 @@
 import { computeChartHash } from './chartHash';
 import { isBmsCn } from './cnBms';
-import { movesGauge } from './gaugeShift';
+import { keepsShift } from './gaugeShift';
 import { InputLog } from './inputLog';
 import { JUDGE_TIMINGS, JudgeEngine } from './judge';
 import { GENERATOR_VERSION, JUDGE_VERSION, PLACEMENT_VERSION } from './limits';
@@ -122,7 +122,7 @@ export class PlaySession {
   public restart(startKind: RunStartKind, startMs: number): void {
     this.close('interrupted');
     if (!this.chart) return;
-    this.judge.reset(this.chart.notes, this.gaugeType, JUDGE_TIMINGS[this.judgeTiming], movesGauge(this.gaugeShift) ? this.gaugeShift : null);
+    this.judge.reset(this.chart.notes, this.gaugeType, JUDGE_TIMINGS[this.judgeTiming], keepsShift(this.gaugeShift) ? this.gaugeShift : null);
     if (startKind !== 'start') this.judge.resetFromTime(startMs);
     this.log.clear();
     this.run = {
@@ -274,7 +274,7 @@ export class PlaySession {
       start: { kind: run.startKind, chartMs: run.startMs },
       outcome,
       initialGaugeType: run.initialGaugeType,
-      ...(movesGauge(run.gaugeShift) ? { gaugeShift: run.gaugeShift } : {}),
+      ...(keepsShift(run.gaugeShift) ? { gaugeShift: run.gaugeShift } : {}),
       judgeTiming: { id: run.judgeTiming, windows: structuredClone(JUDGE_TIMINGS[run.judgeTiming]) },
       initialRate: run.env.rate,
       initialNoteCount: run.initialNoteCount,

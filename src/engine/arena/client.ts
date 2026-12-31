@@ -2,12 +2,12 @@ import { bmsToChart, packBms } from '../bms/bmsChart';
 import type { BmsChartData } from '../bms/bmsChart';
 import { serializeBundle } from '../runArchive';
 import type { RunBundle } from '../runTypes';
-import type { ChartData, ChartSource, PlacementOption } from '../types';
+import type { ChartData, ChartSource } from '../types';
 import { chartOfSource, cleanArenaSource, placedHash } from './chart';
 import { ServerClock } from './clock';
 import { EVENT_SIZE, MAX_EVENTS } from './ghost';
 import { versionsText } from './protocol';
-import type { ArenaChart, ClientMessage, Progress, RoomChart, RoomView, ServerMessage } from './protocol';
+import type { ArenaChart, ClientMessage, PlayerOptions, Progress, RoomChart, RoomView, ServerMessage } from './protocol';
 
 export interface ArenaState {
   status: 'offline' | 'connecting' | 'online';
@@ -207,11 +207,11 @@ export class ArenaClient {
   }
 
   /** 手元でも同じ譜面を作れることを確かめてから、準備完了を知らせる */
-  ready(on: boolean, placement: PlacementOption): void {
+  ready(on: boolean, options: PlayerOptions): void {
     const chart = this.state.room?.chart;
     const base = this.baseChart();
     if (!chart || (on && !base)) return;
-    this.send({ type: 'ready', placement, chartHash: on ? placedHash(base!, placement, chart.placementSeed) : null });
+    this.send({ type: 'ready', options, chartHash: on ? placedHash(base!, options.placement, chart.placementSeed) : null });
   }
 
   /** 自分の打鍵。次の途中経過と一緒に送る */

@@ -76,8 +76,8 @@ export function useArenaMatch({
     const spec = room?.chart;
     const me = room?.players.find((p) => p.id === myId);
     const base = arenaClient.baseChart();
-    if (!spec || !base || me?.state !== 'playing' || !me.chartHash || !me.placement) return;
-    const { chartHash, placement: myPlacement } = me;
+    if (!spec || !base || me?.state !== 'playing' || !me.chartHash || !me.options) return;
+    const { chartHash, options } = me;
     matchRef.current = null;
     pausePlayback();
     borrowSetup();
@@ -94,10 +94,8 @@ export function useArenaMatch({
     else setBmsChart(base);
     setSettings((s) => ({
       ...s,
-      placement: myPlacement,
+      ...options,
       placementSeed: spec.placementSeed,
-      gaugeType: spec.gaugeType,
-      gaugeShift: 'continue',
       judgeTiming: spec.judgeTiming,
       playbackRate: 1,
       judgeEnabled: true,

@@ -91,6 +91,8 @@ export function computeResultSummary(
 
   for (const r of records) {
     if (r.lane < 0 || r.lane > 7) continue;
+    // 反応しなくなってからの見逃しは、鍵盤ごとの弱点に数えない
+    if (snapshot.frozen && r.targetTimeMs > snapshot.gaugeDeadAtMs!) continue;
 
     if (r.isEmptyPoor) {
       laneEmptyPoor[r.lane]++;

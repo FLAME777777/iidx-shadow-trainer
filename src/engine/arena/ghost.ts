@@ -1,6 +1,7 @@
 import { JUDGE_TIMINGS, JudgeEngine } from '../judge';
 import { FRAME_SETTLE_MS } from '../playSession';
-import type { ChartData, GaugeType, JudgeTiming } from '../types';
+import type { PlayerOptions } from './protocol';
+import type { ChartData, JudgeTiming } from '../types';
 
 /** 相手の打鍵1つを、[レーン, 押した=0・離した=1, 譜面の時刻] の3つの数で表す */
 export const EVENT_SIZE = 3;
@@ -25,8 +26,8 @@ export class GhostLane {
   readonly activeLanes: boolean[] = new Array<boolean>(8).fill(false);
   private next = 0;
 
-  constructor(chart: ChartData, gaugeType: GaugeType, judgeTiming: JudgeTiming) {
-    this.judge.reset(chart.notes, gaugeType, JUDGE_TIMINGS[judgeTiming]);
+  constructor(chart: ChartData, { gaugeType, gaugeShift }: Pick<PlayerOptions, 'gaugeType' | 'gaugeShift'>, judgeTiming: JudgeTiming) {
+    this.judge.reset(chart.notes, gaugeType, JUDGE_TIMINGS[judgeTiming], gaugeShift);
   }
 
   /** events は、対戦の始めから届いた打鍵すべて（後ろに足されていく） */

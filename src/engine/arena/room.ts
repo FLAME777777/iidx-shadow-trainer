@@ -1,4 +1,5 @@
 import { computeChartHash } from '../chartHash';
+import { isMatchShift } from '../gaugeShift';
 import { JUDGE_TIMINGS, isJudgeTiming } from '../judge';
 import { randomSeed } from '../prng';
 import { parseBundle } from '../runArchive';
@@ -8,7 +9,7 @@ import { cleanName } from '../versus/profile';
 import { chartOfSource, cleanArenaSource, placeChart, placedHash } from './chart';
 import { cleanEvents } from './ghost';
 import { ARENA_PLACEMENTS, HASH_PREFIX, LEAD_MS, MAX_HASHES, MAX_PLAYERS, MAX_SHARED, PROGRESS_MS, RESULT_WAIT_MS } from './protocol';
-import type { ArenaChart, ArenaPlayer, ClientMessage, Progress, RoomChart, RoomView, ServerMessage } from './protocol';
+import type { ArenaChart, ArenaPlayer, ClientMessage, PlayerOptions, Progress, RoomChart, RoomView, ServerMessage } from './protocol';
 
 interface Seat extends ArenaPlayer {
   hashes: Set<string> | null;
@@ -23,6 +24,12 @@ export interface RoomOptions {
 const isPlacement = (v: unknown): v is PlacementOption => ARENA_PLACEMENTS.some((p) => p === v);
 const isGaugeType = (v: unknown): v is GaugeType => v === 'normal' || v === 'hard' || v === 'ex-hard';
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** 参加者の選んだものを確かめて作り直す */
+function cleanOptions(raw: unknown): PlayerOptions {
+  if (!isObject(raw) || !isPlacement(raw.placement)) throw new Error('この配置は、アリーナでは選べません');
+  if (!isGaugeType(raw.gaugeType) || !isMatchShift(raw.gaugeShift)) throw new Error('ゲージの指定が読めません');
+  return { placement: raw.placement, gaugeType: raw.gaugeType, gaugeShift: raw.gaugeShift };
+}
 const amount = (v: unknown, max: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(max, v)) : 0);
 /** 開始と終了を記録する端末の時計のずれを、どこまで許すか */
 const CLOCK_SLACK_MS = 5 * 60_000;
@@ -32,11 +39,11 @@ const CHART_GAP_MS = 500;
 export function checkChart(raw: unknown, data: unknown): { chart: ArenaChart; base: ChartData } {
   if (!isObject(raw)) throw new Error('譜面の指定が読めません');
   const source = cleanArenaSource(raw.source);
-  if (!isGaugeType(raw.gaugeType) || !isJudgeTiming(raw.judgeTiming)) throw new Error('譜面の指定が読めません');
+  if (!isJudgeTiming(raw.judgeTiming)) throw new Error('譜面の指定が読めません');
   const base = chartOfSource(source, data);
   const chartHash = computeChartHash(placeChart(base, 'regular', 1));
   if (chartHash !== raw.chartHash) throw new Error('同じ譜面を作れませんでした。アプリの版を確かめてください');
-  return { chart: { source, gaugeType: raw.gaugeType, judgeTiming: raw.judgeTiming, chartHash }, base };
+  return { chart: { source, judgeTiming: raw.judgeTiming, chartHash }, base };
 }
 
 /**
@@ -76,7 +83,7 @@ export class ArenaRoom {
   join(id: string, name: string, send: Seat['send']): void {
     if (this.phase !== 'lobby') throw new Error('対戦中の部屋です。終わってから入ってください');
     if (this.seats.size >= MAX_PLAYERS) throw new Error('満員です');
-    this.seats.set(id, { id, name: cleanName(name) || '名前なし', state: 'waiting', placement: null, chartHash: null, rank: null, progress: null, verified: null, remarks: [], lamp: null, hashes: null, send });
+    this.seats.set(id, { id, name: cleanName(name) || '名前なし', state: 'waiting', options: null, chartHash: null, rank: null, progress: null, verified: null, remarks: [], lamp: null, hashes: null, send });
     if (!this.seats.has(this.hostId)) this.hostId = id;
     send({ type: 'welcome', id });
     this.updateLibrary();
@@ -145,9 +152,9 @@ export class ArenaRoom {
         this.requireLobby();
         if (message.chartHash === null) seat.state = 'waiting';
         else {
-          if (!isPlacement(message.placement)) throw new Error('この配置は、アリーナでは選べません');
-          if (message.chartHash !== this.hashFor(message.placement)) throw new Error('同じ譜面を作れませんでした。アプリの版を確かめてください');
-          Object.assign(seat, { state: 'ready', placement: message.placement, chartHash: message.chartHash });
+          const options = cleanOptions(message.options);
+          if (message.chartHash !== this.hashFor(options.placement)) throw new Error('同じ譜面を作れませんでした。アプリの版を確かめてください');
+          Object.assign(seat, { state: 'ready', options, chartHash: message.chartHash });
         }
         return this.publish();
       case 'library': {
@@ -200,7 +207,7 @@ export class ArenaRoom {
   private shuffle(): void {
     if (this.chart) this.chart = { ...this.chart, placementSeed: this.newSeed() };
     this.hashes.clear();
-    for (const s of this.seats.values()) Object.assign(s, { state: 'waiting', placement: null, chartHash: null });
+    for (const s of this.seats.values()) Object.assign(s, { state: 'waiting', options: null, chartHash: null });
   }
 
   private hashFor(placement: PlacementOption): string | null {
@@ -242,8 +249,8 @@ export class ArenaRoom {
       const chart = this.chart!;
       if (record.chartHash !== seat.chartHash) problems.push('この対戦の譜面ではありません');
       if (record.initialRate !== 1) problems.push('速度を変えています');
-      if (record.initialGaugeType !== chart.gaugeType) problems.push('ゲージが違います');
-      if (record.gaugeShift !== undefined) problems.push('ゲージの自動の切り替えを使っています');
+      if (record.initialGaugeType !== seat.options?.gaugeType) problems.push('ゲージが、準備完了のときと違います');
+      if (record.gaugeShift !== seat.options?.gaugeShift) problems.push('ゲージがなくなったときの扱いが、準備完了のときと違います');
       if (JSON.stringify(record.judgeTiming?.windows) !== JSON.stringify(JUDGE_TIMINGS[chart.judgeTiming])) problems.push('判定幅が違います');
       if (record.controls.some((c) => c.type === 'pause')) problems.push('途中で止めています');
       if (Math.abs(Date.parse(record.startedAt) - this.startAt!) > CLOCK_SLACK_MS) problems.push('この対戦の時間のプレイではありません');
@@ -286,7 +293,7 @@ export class ArenaRoom {
       hostId: this.hostId,
       chart: this.chart,
       startAt: this.startAt,
-      players: [...this.seats.values()].map(({ id, name, state, placement, chartHash, rank, progress, verified, remarks, lamp }) => ({ id, name, state, placement, chartHash, rank, progress, verified, remarks, lamp })),
+      players: [...this.seats.values()].map(({ id, name, state, options, chartHash, rank, progress, verified, remarks, lamp }) => ({ id, name, state, options, chartHash, rank, progress, verified, remarks, lamp })),
       // 対戦中は毎秒2回配るので、使わない一覧は省く
       library: this.phase === 'lobby' ? this.library : { ...this.library, shared: [] },
     };

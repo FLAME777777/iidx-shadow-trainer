@@ -1,6 +1,7 @@
 import { cleanArenaSource, placedHash, placeChart } from '../arena/chart';
 import { ARENA_PLACEMENTS } from '../arena/protocol';
 import { hash64Hex } from '../chartHash';
+import { isMatchShift } from '../gaugeShift';
 import { STORAGE_NAMESPACE } from '../identity';
 import { isJudgeTiming } from '../judge';
 import { GENERATOR_VERSION } from '../limits';
@@ -32,7 +33,8 @@ export interface TournamentSong {
 }
 
 export interface TournamentRules {
-  gaugeType: GaugeType;
+  /** 主催者がゲージを決めていた、前の版の大会だけにある。今は、参加者が曲の直前に決める（AID-010） */
+  gaugeType?: GaugeType;
   judgeTiming: JudgeTiming;
   /** 使ってよい配置。アシスト扱いのものは、開催者も選べない */
   placements: PlacementOption[];
@@ -100,7 +102,7 @@ function cleanSpec(raw: Record<string, unknown>): TournamentSpec {
   if (songs.length < 1 || songs.length > MAX_SONGS) throw new Error(`課題曲は1〜${MAX_SONGS}曲にしてください`);
   if (!isTime(startsAt) || !isTime(endsAt) || endsAt <= startsAt) throw new Error('開催期間が読めません');
   const { gaugeType, judgeTiming, placements, freeOrder } = rules;
-  if (gaugeType !== 'normal' && gaugeType !== 'hard' && gaugeType !== 'ex-hard') throw new Error('ゲージの指定が読めません');
+  if (gaugeType !== undefined && gaugeType !== 'normal' && gaugeType !== 'hard' && gaugeType !== 'ex-hard') throw new Error('ゲージの指定が読めません');
   if (!isJudgeTiming(judgeTiming)) throw new Error('判定幅の指定が読めません');
   const allowed = ARENA_PLACEMENTS.filter((p) => Array.isArray(placements) && placements.includes(p));
   if (allowed.length === 0) throw new Error('使ってよい配置を1つ以上選んでください');
@@ -113,7 +115,7 @@ function cleanSpec(raw: Record<string, unknown>): TournamentSpec {
   if (new Set(cleaned.map((s) => s.chartHash)).size !== cleaned.length) throw new Error('同じ譜面が2回入っています');
   return {
     title, host: { id: host.id, name: cleanName(host.name) || '名前なし' }, startsAt, endsAt,
-    rules: { gaugeType, judgeTiming, placements: allowed, ...(typeof freeOrder === 'boolean' ? { freeOrder } : {}) }, songs: cleaned, generator: typeof raw.generator === 'string' ? raw.generator.slice(0, 20) : '',
+    rules: { ...(gaugeType === undefined ? {} : { gaugeType }), judgeTiming, placements: allowed, ...(typeof freeOrder === 'boolean' ? { freeOrder } : {}) }, songs: cleaned, generator: typeof raw.generator === 'string' ? raw.generator.slice(0, 20) : '',
   };
 }
 
@@ -178,8 +180,13 @@ export function ruleProblems({ rules, startsAt, endsAt }: Tournament, r: RunReco
   if (r.outcome !== 'full') out.push('最後まで通していません');
   if (r.initialRate !== 1) out.push('等倍ではありません');
   if (r.controls.length > 0) out.push('途中で止めたり、設定を変えたりしています');
-  if (r.initialGaugeType !== rules.gaugeType) out.push('ゲージが違います');
-  if (r.gaugeShift !== undefined) out.push('ゲージの自動の切り替えを使っています');
+  if (rules.gaugeType !== undefined) {
+    if (r.initialGaugeType !== rules.gaugeType) out.push('ゲージが違います');
+    if (r.gaugeShift !== undefined) out.push('ゲージの自動の切り替えを使っています');
+  } else if (r.gaugeShift === undefined ? r.digest.gaugeDeadAtMs !== null : !isMatchShift(r.gaugeShift)) {
+    // ゲージがなくならなかった記録は、どの扱いでも同じ点数になる
+    out.push('ゲージがなくなったときの扱いが、大会で選べるものではありません');
+  }
   if ((r.judgeTiming?.id ?? 'normal') !== rules.judgeTiming) out.push('判定幅が違います');
   if (!rules.placements.includes(r.placement)) out.push('使えない配置です');
   return out;

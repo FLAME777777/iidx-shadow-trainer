@@ -8,6 +8,7 @@ import type { Arena } from '../useArena';
 import { GhostCanvas } from './GhostCanvas';
 import type { LanePlayer } from './GhostCanvas';
 import { PLACEMENT_LABELS } from './placementOptions';
+import { GAUGE_LABELS } from './ruleLabels';
 import { storage } from '../platform/storage';
 
 const SHOW_KEY = storageKey('arena-opponent-lane');
@@ -25,22 +26,23 @@ export function OpponentLane({ arena: { client, state }, settings, nowMs }: Oppo
   const [show, setShow] = useState(() => storage.getItem(SHOW_KEY) !== 'off');
   const [picked, setPicked] = useState<string | null>(null);
 
-  const others = room?.players.filter((p) => p.id !== myId && p.placement !== null) ?? [];
+  const others = room?.players.filter((p) => p.id !== myId && p.options !== null) ?? [];
   const player = others.find((p) => p.id === picked) ?? others[0];
-  const { id, placement } = player ?? {};
+  const { id } = player ?? {};
+  const { placement, gaugeType, gaugeShift } = player?.options ?? {};
   const spec = room?.chart;
   const startAt = room?.phase === 'playing' ? room.startAt : null;
   // 途中経過が届くたびに部屋の情報は作り直されるので、変わらない値だけを頼りにする
-  const [seed, gaugeType, judgeTiming, chartHash] = [spec?.placementSeed, spec?.gaugeType, spec?.judgeTiming, spec?.chartHash];
+  const [seed, judgeTiming, chartHash] = [spec?.placementSeed, spec?.judgeTiming, spec?.chartHash];
   const chart = useMemo(() => {
     const base = startAt === null || chartHash === undefined ? null : client.baseChart();
     return base && placement && seed !== undefined ? placeChart(base, placement, seed) : null;
   }, [client, placement, seed, startAt, chartHash]);
 
   const createPlayer = useCallback((): LanePlayer => {
-    const ghost = new GhostLane(chart!, gaugeType!, judgeTiming!);
+    const ghost = new GhostLane(chart!, { gaugeType: gaugeType!, gaugeShift: gaugeShift! }, judgeTiming!);
     return { judge: ghost.judge, activeLanes: ghost.activeLanes, advance: (ms, perfMs) => ghost.advance(client.inputs.get(id!) ?? [], ms, perfMs) };
-  }, [chart, gaugeType, judgeTiming, client, id]);
+  }, [chart, gaugeType, gaugeShift, judgeTiming, client, id]);
 
   if (!chart || !player) return null;
   const toggle = (): void => {
@@ -64,7 +66,7 @@ export function OpponentLane({ arena: { client, state }, settings, nowMs }: Oppo
       {show && (
         <>
           <GhostCanvas chart={chart} createPlayer={createPlayer} settings={settings} nowMs={() => nowMs() - GHOST_DELAY_MS} />
-          <span className="panel-sub">{placement && PLACEMENT_LABELS[placement]} ／ {GHOST_DELAY_MS / 1000}秒遅れ</span>
+          <span className="panel-sub">{placement && PLACEMENT_LABELS[placement]} ／ {gaugeType && GAUGE_LABELS[gaugeType]} ／ {GHOST_DELAY_MS / 1000}秒遅れ</span>
         </>
       )}
     </aside>

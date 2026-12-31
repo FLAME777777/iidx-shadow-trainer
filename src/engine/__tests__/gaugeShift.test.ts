@@ -7,11 +7,13 @@ import { stageFailedMs } from '../quickRetry';
 import type { Retry } from '../quickRetry';
 import { replayRun, verifyReplay } from '../replay';
 import { RESULT_RETRY_MS, ResultRetry } from '../resultRetry';
-import { determineClearLamp } from '../resultStats';
+import { JudgeEngine } from '../judge';
+import { computeResultSummary, determineClearLamp } from '../resultStats';
 import { parseBundle, serializeBundle } from '../runArchive';
+import { toPlayHistory } from '../runStore';
 import type { RunBundle } from '../runTypes';
 import { DEFAULT_GENERATOR_CONFIG, DEFAULT_PLAY_SETTINGS } from '../share';
-import type { GaugeShift, GaugeType } from '../types';
+import type { ChartNote, GaugeShift, GaugeType } from '../types';
 
 const CHART = generateChart({ ...DEFAULT_GENERATOR_CONFIG, measures: 32, seed: 3 });
 
@@ -81,6 +83,54 @@ describe('ゲージが0になったときの扱い（beatoraja の Gauge Auto Sh
     raw.record.gaugeShift = 'x';
     expect(() => parseBundle(raw)).toThrow('ゲージ');
     expect(gaugeOutcomes(play('best', 'normal', 8).bundle).map((o) => o.lamp)).toEqual(['CLEAR', 'HARD CLEAR', 'FAILED']);
+  });
+});
+
+describe('ノーツが反応しなくなる（大会とアリーナ）', () => {
+  it('なくなった後は点数もコンボも増えず、曲は最後まで流れて FAILED になる', () => {
+    const frozen = play('freeze', 'ex-hard', 8);
+    const open = play('continue', 'ex-hard', 8);
+    const { snapshot: s } = frozen;
+    expect(s).toMatchObject({ frozen: true, gauge: 0, gaugeDead: true, exScore: 0, maxCombo: 0, judgedCount: s.totalJudgements });
+    expect(open.snapshot.exScore).toBeGreaterThan(0);
+    expect(s.gaugeDeadAtMs).toBe(open.snapshot.gaugeDeadAtMs);
+    expect([s.counts.POOR, s.counts.emptyPoor]).toEqual([CHART.notes.length, 0]);
+    expect([frozen.lamp, frozen.failedAt, frozen.bundle.record.outcome]).toEqual(['FAILED', null, 'full']);
+    expect(frozen.history.at(-1)!.gauge).toBe(0);
+  });
+
+  it('なくならなければ、ふだんと同じ。NORMAL は変わらない', () => {
+    expect(play('freeze', 'ex-hard', 2).snapshot).toEqual(play('continue', 'ex-hard', 2).snapshot);
+    expect(play('freeze', 'normal', 30).snapshot).toEqual(play('continue', 'normal', 30).snapshot);
+  });
+
+  it('記録に残り、採点し直しても同じになる。鍵盤ごとの弱点と、腕前の分析には入らない', () => {
+    const { bundle, snapshot } = play('freeze', 'hard', 30);
+    const back = parseBundle(JSON.parse(serializeBundle(bundle)));
+    expect(back.record.gaugeShift).toBe('freeze');
+    expect(verifyReplay(back).matches).toBe(true);
+    const judge = replayRun(back);
+    const { laneStats } = computeResultSummary(CHART.notes, judge.getRecords(), judge.getSnapshot(), true);
+    expect(laneStats.reduce((n, l) => n + l.totalNotes, 0)).toBeLessThan(30);
+    expect(snapshot.judgedCount).toBeGreaterThan(100);
+    const run = (b: RunBundle) => b.record;
+    expect(toPlayHistory([run(bundle), run(play('freeze', 'hard', 2).bundle)])).toHaveLength(1);
+  });
+
+  it('押さえている CN と MSS も、なくなったところで切れる。HCN の増減も止まる', () => {
+    const cn = { id: 100, l: 1, type: 1 as const, t: 1, end: 9, timeMs: 1000, endTimeMs: 9000, hell: true };
+    const taps = Array.from({ length: 8 }, (_, i) => ({ id: i, l: 2, type: 0 as const, t: 2, timeMs: 2000 + i * 300 }));
+    const judge = new JudgeEngine();
+    judge.reset([cn, ...taps] as ChartNote[], 'ex-hard', undefined, 'freeze');
+    judge.handleInput(1, 'press', 1000, 1000);
+    judge.update(2500, 2500);
+    expect(judge.getSnapshot().holdingNoteIds.has(100)).toBe(true);
+    judge.update(5000, 5000);
+    const dead = judge.getSnapshot();
+    expect([dead.frozen, dead.holdingNoteIds.has(100), dead.failedCnIds.has(100)]).toEqual([true, false, true]);
+    expect(judge.handleInput(1, 'release', 9000, 9000)).toBeNull();
+    judge.update(20_000, 20_000);
+    expect(judge.getSnapshot()).toMatchObject({ gauge: 0, exScore: 2, judgedCount: 10, totalJudgements: 10, counts: { emptyPoor: 0 } });
   });
 });
 
