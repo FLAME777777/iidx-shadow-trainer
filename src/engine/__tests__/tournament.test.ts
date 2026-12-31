@@ -8,7 +8,7 @@ import type { RunBundle, RunRecord } from '../runTypes';
 import { DEFAULT_GENERATOR_CONFIG, DEFAULT_PLAY_SETTINGS } from '../share';
 import type { ChartData, ChartSource, PlacementOption } from '../types';
 import { drawNumber, drawSeed, nextDraw } from '../versus/draws';
-import { bestRuns, createTournament, mergeEntry, parseEntry, parseTournament, ruleProblems, serializeEntry, serializeTournament, songOf, standings } from '../versus/tournament';
+import { bestRuns, createTournament, hasGenerated, mergeEntry, parseEntry, parseTournament, ruleProblems, serializeEntry, serializeTournament, songOf, standings } from '../versus/tournament';
 import type { SongResult, TournamentEntry } from '../versus/tournament';
 
 const HOST = { id: '1'.repeat(32), name: '主催' };
@@ -16,15 +16,16 @@ const A = { id: 'a'.repeat(32), name: 'エー' };
 const B = { id: 'b'.repeat(32), name: 'ビー' };
 const NOW = Date.now();
 const CONFIG = { ...DEFAULT_GENERATOR_CONFIG, measures: 8, seed: 21 };
-const BASE = generateChart(CONFIG);
+const FIRST: ChartSource = { kind: 'bms', md5: 'd'.repeat(32), title: 'いちばん', artist: '', level: '9' };
+const BASE: ChartData = { ...generateChart(CONFIG), source: FIRST };
 const BMS: ChartSource = { kind: 'bms', md5: 'c'.repeat(32), title: 'きょく', artist: '', level: '10' };
 const BMS_BASE: ChartData = { ...generateChart({ ...CONFIG, seed: 5 }), source: BMS };
 const RULES = { gaugeType: 'normal' as const, judgeTiming: 'normal' as const, placements: ['regular', 'random'] as PlacementOption[] };
-const SPEC = { title: 'ためしの大会', host: HOST, startsAt: NOW - 60_000, days: 7, rules: RULES, songs: [songOf({ kind: 'generated', config: CONFIG }, BASE), songOf(BMS, BMS_BASE)] };
+const SPEC = { title: 'ためしの大会', host: HOST, startsAt: NOW - 60_000, days: 7, rules: RULES, songs: [songOf(FIRST, BASE), songOf(BMS, BMS_BASE)] };
 const T = createTournament(SPEC);
 const seedOf = (i: number, n = 1) => drawSeed(T.id, T.songs[i].chartHash, A.id, n);
 const bases = [BASE, BMS_BASE];
-const baseOf = (own: boolean) => (s: (typeof T.songs)[number]) => Promise.resolve(s.source.kind === 'bms' && !own ? null : bases[T.songs.findIndex((x) => x.chartHash === s.chartHash)]);
+const baseOf = (own: boolean) => (s: (typeof T.songs)[number]) => Promise.resolve(s.source.md5 === BMS.md5 && !own ? null : bases[T.songs.findIndex((x) => x.chartHash === s.chartHash)]);
 
 function play(base: ChartData, skip: number, placement: PlacementOption = 'random', seed = 7): RunBundle {
   const out: RunBundle[] = [];
@@ -70,6 +71,13 @@ describe('大会', () => {
     expect(() => createTournament({ ...SPEC, songs: [SPEC.songs[0], SPEC.songs[0]] })).toThrow(/2回/);
   });
 
+  it('生成した譜面は課題曲にできない。入っている大会ファイルも読まない', () => {
+    const generated = { source: { kind: 'generated', config: CONFIG }, chartHash: '0'.repeat(16) } as unknown as (typeof T.songs)[number];
+    expect(() => createTournament({ ...SPEC, songs: [generated] })).toThrow(/BMS だけ/);
+    expect(() => parseTournament(JSON.stringify({ ...(JSON.parse(serializeTournament(T)) as object), songs: [T.songs[0], generated] }))).toThrow(/BMS だけ/);
+    expect([hasGenerated(T), hasGenerated({ ...T, songs: [T.songs[0], generated] })]).toEqual([false, true]);
+  });
+
   it('期間内でルールに合う記録のうち、曲ごとのベストだけを選ぶ', () => {
     expect(best.map((r) => r?.id)).toEqual([good.record.id, bms.record.id]);
     const edit = (e: Partial<RunRecord>) => ruleProblems(T, { ...good.record, ...e }).join();
@@ -87,7 +95,7 @@ describe('大会', () => {
     expect(text).not.toContain('bpmTimeline');
     const entry = await parseEntry(text, T, baseOf(true));
     expect(entry).toMatchObject({ player: A, results: [{ exScore: good.record.digest.exScore, verified: true }, { exScore: bms.record.digest.exScore, verified: true }] });
-    // BMS が手元にない人には、確かめていない記録として見える
+    // 譜面が手元にない人には、確かめていない記録として見える
     expect((await parseEntry(text, T, baseOf(false))).results.map((r) => r?.verified)).toEqual([true, false]);
   });
 
@@ -150,7 +158,6 @@ describe('大会', () => {
     await expect(tamper((r) => { r.record.placement = 'h-random'; })).rejects.toThrow(/記録が読めません/);
     await expect(tamper((r) => { r.record.initialGaugeType = 'hard'; })).rejects.toThrow();
     await expect(tamper((r) => { r.record.controls = [{ type: 'rate', rate: 0.5, atInput: 3, watermarkMs: null, chartMs: 0 }]; })).rejects.toThrow(/設定を変えたり/);
-    await expect(tamper((r) => { r.record.config = { ...r.record.config, keyLanes: [1, 2, 3] }; })).rejects.toThrow(/同じ譜面を作れません/);
     // ランプは書いてある値を使わず、採点し直した結果から決める
     expect((await tamper((r) => { r.record.entry.clearLamp = 'FULL COMBO'; })).results[0]?.lamp).not.toBe('FULL COMBO');
   });

@@ -8,11 +8,11 @@ import { openApp, sleep } from './app.mjs';
 const [, , shots = '', part] = process.argv;
 if (!part) {
   // 互いに関係しない組に分けて、同時に流す
-  const codes = await Promise.all(['play', 'stop', 'retry', 'bms', '11', '20', 'views'].map((p) => new Promise((r) => spawn(process.execPath, [process.argv[1], shots, p], { stdio: 'inherit' }).on('exit', r))));
+  const codes = await Promise.all(['play', 'stop', 'retry', 'bms', 'away', '11', '20', 'views'].map((p) => new Promise((r) => spawn(process.execPath, [process.argv[1], shots, p], { stdio: 'inherit' }).on('exit', r))));
   process.exit(codes.every((c) => c === 0) ? 0 : 1);
 }
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'shadow-aids-'));
-if (part === 'bms') {
+if (part === 'bms' || part === 'away') {
   // 公式の譜面は使わず、その場で作る
   const songs = path.join(data, 'songs');
   fs.mkdirSync(songs);
@@ -20,6 +20,7 @@ if (part === 'bms') {
   fs.writeFileSync(path.join(songs, 'verify.bms'), ['#PLAYER 1', '#TITLE VERIFY SONG', '#ARTIST NONE', '#BPM 150', '#PLAYLEVEL 5', '#RANK 3', '#TOTAL 200', ...notes].join('\r\n'));
   fs.writeFileSync(path.join(data, 'song-folders.json'), JSON.stringify([{ id: 1, path: songs }]));
 }
+const failed = `!!document.querySelector('.stage-failed')`;
 const checks = [];
 const check = (name, ok, seen) => (checks.push(ok), console.log(ok ? '合格' : '不合格', name, JSON.stringify(seen ?? '')));
 const LIB = `const all=q=>[...document.querySelectorAll(q)];const click=t=>all('button').find(b=>b.innerText.trim().startsWith(t))?.click();const until=async(f,ms=15000)=>{const end=performance.now()+ms;while(performance.now()<end){const v=await f();if(v)return v;await sleep(30)}throw new Error('こない: '+f)};
@@ -29,7 +30,7 @@ const canvas=()=>document.querySelector('.playfield-canvas');
 const count=(test,box)=>{const c=canvas(),x=Math.round(c.width*box[0]),y=Math.round(c.height*box[1]);const d=c.getContext('2d').getImageData(x,y,Math.round(c.width*box[2])-x,Math.round(c.height*box[3])-y).data;let n=0;for(let i=0;i<d.length;i+=4)if(test(d[i],d[i+1],d[i+2]))n++;return n};
 const green=(r,g,b)=>g>180&&r<120&&b<170;const gold=(r,g,b)=>r>200&&g>150&&g<215&&b<120;
 /* SUDDEN+ のすぐ下の、矢印が出る高さ */const ARROW=[0,0.215,1,0.25];const list=()=>{const e=document.querySelector('.hs-list');if(!e)return null;const a=e.getBoundingClientRect(),m=e.querySelector('i').getBoundingClientRect(),t=e.querySelector('.hs-list-bar > div').getBoundingClientRect(),c=canvas().getBoundingClientRect();return {gap:Math.round(Math.min(Math.abs(a.left-c.right),Math.abs(a.right-c.left))),width:a.width/innerHeight*1080,height:a.height/innerHeight*1080,inside:a.left>=0&&a.right<=innerWidth&&a.top>=0&&a.bottom<=innerHeight,at:(t.bottom-(m.top+m.bottom)/2)/t.height,now:e.querySelector('.hs-list-now b').innerText,numbers:!!e.querySelector('.hs-list-numbers')}};`;
-const app = await openApp(data, { port: 9480 + ['play', 'stop', 'retry', 'bms', '11', '20', 'views'].indexOf(part) });
+const app = await openApp(data, { port: 9480 + ['play', 'stop', 'retry', 'bms', 'away', '11', '20', 'views'].indexOf(part) });
 await app.ready();
 const run = (code) => app.run(LIB + code);
 const size = (width, height) => app.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
@@ -68,45 +69,63 @@ try {
   // 中断
   check('E3 だけでは止まらない', await run(`await pad(10);await pad();await sleep(200);return playing()`));
   } else if (part === 'stop') {
-  // 終わらせる → STAGE FAILED → リザルト → 先頭から。押し続けると、同じ譜面をもう一度
+  // E1＋E2 の長押し → STAGE FAILED → リザルト → 先頭から
   await settings({ placement: 'random', placementSeed: 4242, suddenEnabled: false, lift: 0 });
   const hit = `for(let i=0;i<24;i++){await pad(i%7);await pad()}`;
-  const failed = `!!document.querySelector('.stage-failed')`;
-  const green = `await pad(8);const g=document.querySelector('.hs-list-numbers .green').innerText;await pad();`;
+  const green = `await pad(8);const g=(await until(()=>document.querySelector('.hs-list-numbers .green'),5000)).innerText;await pad();`;
+  const fhs = `(async()=>{const s=await invoke('settings_load');return JSON.parse(s[Object.keys(s).find(k=>k.endsWith('play-settings-v1'))]).fhs})()`;
   await run(`await pad(10);await pad();await until(playing);await sleep(2500);await pad(8);await pad(8,1);await pad(8);await pad();${hit}`);
-  const before = await run(`${green}return g`);
-  const at = await run(`await pad(9);await pad(9,10);await until(()=>${failed});window.t0=performance.now();await pad();return [playing(),!!document.querySelector('.result-page')]`);
+  const before = await run(`${green}return [g,await ${fhs}]`);
+  const kept = await run(`await pad(9,10);await sleep(1300);const old=playing();await pad();await pad(8,9);await sleep(500);await pad();const tap=[playing(),await ${fhs}];await pad(8,9);await pad();await sleep(300);return [old,...tap,await ${fhs}]`);
+  check('E2＋E3 と、1秒に足りない E1＋E2 では終わらない。短い E1＋E2 は FHS の切り替えのまま', kept[0] && kept[1] && kept[2] !== before[1] && kept[3] === before[1], [before, kept]);
+  // 押したまま、リザルトまで待つ。押し続けている指では、やり直しは起きない
+  const at = await run(`const t=performance.now();await pad(8,9);await until(()=>${failed});window.t0=performance.now();return [Math.round(t0-t),playing(),!!document.querySelector('.result-page')]`);
   await shot('STAGE FAILED');
-  check('E2＋E3 で終わり、STAGE FAILED が出る', !at[0] && !at[1], at);
-  const shown = await run(`await until(()=>document.querySelector('.result-page'));const ms=performance.now()-t0;return [Math.round(ms),document.querySelector('.result-lamp').innerText,document.querySelector('.result-page').innerText.includes('途中で終わらせた')]`);
-  await sleep(300);
+  check('E1＋E2 を1秒押し続けると終わり、STAGE FAILED が出る', Math.abs(at[0] - 1030) < 130 && !at[1] && !at[2], at);
+  const shown = await run(`await sleep(500);await pad(8);await pad();await until(()=>document.querySelector('.result-page'));const ms=performance.now()-t0;await sleep(300);return [Math.round(ms),document.querySelector('.result-lamp').innerText,document.querySelector('.result-page').innerText.includes('途中で終わらせた'),await ${fhs}]`);
   await shot('中断のリザルト');
-  check('約2秒でリザルトへ進み、FAILED と途中までの結果が出る', Math.abs(shown[0] - 1950) < 250 && shown[1] === 'FAILED' && shown[2], shown);
-  const again = await run(`await sleep(800);all('button').find(b=>b.innerText.startsWith('始める前の画面へ')).click();await sleep(400);const bar=document.querySelector('.hud-column').innerText.match(/MEASURE\\s+(\\d+)/)?.[1];if(document.querySelector('.settings-overlay')){await pad(8);await pad()}await pad(10);await pad();const waits=!!(await until(blank));await until(playing);return [bar,waits]`);
+  check('押したままでも、何もしなければ約2秒でリザルトへ進み、FAILED と途中までの結果が出る', Math.abs(shown[0] - 2000) < 250 && shown[1] === 'FAILED' && shown[2], shown);
+  check('終わらせるための長押しでは、FHS が変わらない', shown[3] === before[1], [before[1], shown[3]]);
+  const still = await run(`await sleep(700);for(const b of [8,9]){await pad(b);await pad()}await sleep(400);return [!!document.querySelector('.result-page'),blank()]`);
+  check('リザルトでは、E1・E2 でやり直さない', still[0] && !still[1], still);
+  const again = await run(`all('button').find(b=>b.innerText.startsWith('始める前の画面へ')).click();await sleep(400);const bar=document.querySelector('.hud-column').innerText.match(/MEASURE\\s+(\\d+)/)?.[1];if(document.querySelector('.settings-overlay')){await pad(8);await pad()}await pad(10);await pad();const waits=!!(await until(blank));await until(playing);return [bar,waits]`);
   check('閉じて始めると、続きからではなく先頭から', again[0] === '0' && again[1], again);
-  const retried = await run(`await sleep(2500);${hit}await pad(9,10);await until(()=>${failed});const f=performance.now();await until(blank);const r=performance.now();await until(playing);const p=performance.now();await sleep(3500);const still=playing();await pad();return [Math.round(r-f),Math.round(p-r),still]`);
-  check('押し続けると、FAILED が出てから1秒でやり直す。3秒の空白をはさみ、押したままでも終わらない', Math.abs(retried[0] - 1000) < 200 && Math.abs(retried[1] - 3000) < 250 && retried[2], retried);
-  const after = await run(`${green}${hit}await pad(9,10);await pad();await until(()=>document.querySelector('.result-page'));await sleep(500);return g`);
-  check('緑数字を引き継ぐ', after === before, [before, after]);
-  const runs = await run(`return await new Promise(ok=>{const q=indexedDB.open('iidx-shadow-trainer-runs-v1');q.onsuccess=()=>{const g=q.result.transaction('runs').objectStore('runs').getAll();g.onsuccess=()=>{ok(g.result.map(r=>[r.outcome,r.chartHash,r.placementSeed].join()));q.result.close()}}})`);
-  check('3回とも中断の記録になり、同じ譜面・同じ配置', runs.length === 3 && new Set(runs).size === 1 && runs[0].startsWith('interrupted'), runs);
   } else if (part === 'retry') {
-  // E1 は違う配置、E2 は同じ配置。STAGE FAILED が消えるときは 0.5 秒で足りる
+  // STAGE FAILED の間は、E1 が違う配置、E2 が同じ配置。どちらも押したときに始まる
   await settings({ placement: 'random', placementSeed: 4242, suddenEnabled: false, lift: 0 });
-  const failed = `!!document.querySelector('.stage-failed')`;
   const seed = `(async()=>{const s=await invoke('settings_load');return JSON.parse(s[Object.keys(s).find(k=>k.endsWith('play-settings-v1'))]).placementSeed})()`;
-  const stop = `await until(playing);await sleep(300);await pad(9,10);await pad();await until(()=>${failed});`;
-  await run(`await pad(10);await pad();`);
-  const same = await run(`${stop}await sleep(200);await pad(9);const early=blank();await pad();await until(blank);await sleep(300);return [early,await ${seed}]`);
-  check('E2 は、離したときに同じ配置で始まる', !same[0] && same[1] === 4242, same);
+  const hit = `for(let i=0;i<24;i++){await pad(i%7);await pad()}`;
+  const green = `await pad(8);const g=(await until(()=>document.querySelector('.hs-list-numbers .green'),5000)).innerText;await pad();`;
+  // 直前の E1 と合わせて「2回押し」にならないように、間を空ける
+  const stop = `await sleep(400);await pad(8,9);await until(()=>${failed});await pad();`;
+  const before = await run(`await pad(10);await pad();await until(playing);await sleep(2500);await pad(8);await pad(8,1);await pad(8);await pad();${hit}${green}return g`);
+  const same = await run(`${stop}await sleep(200);const t=performance.now();await pad(9);await until(blank);const r=performance.now();await until(playing);const p=performance.now();await pad();await sleep(200);return [Math.round(r-t),Math.round(p-r),await ${seed}]`);
+  check('E2 は、押したときに同じ配置で始まる。3秒の空白をはさむ', same[0] < 300 && Math.abs(same[1] - 3000) < 250 && same[2] === 4242, same);
+  const after = await run(`await sleep(2500);${hit}${green}return g`);
+  check('緑数字を引き継ぐ', after === before, [before, after]);
+  const other = await run(`${stop}await sleep(200);const t=performance.now();await pad(8);await pad();await until(blank);const ms=performance.now()-t;await sleep(500);return [Math.round(ms),await ${seed}]`);
+  check('E1 は、押したときに違う配置で始まる', other[0] < 600 && other[1] !== 4242, other);
   const held = await run(`await pad(8);const open=!!(await until(()=>document.querySelector('.settings-overlay')));await sleep(3500);const waits=blank()&&!playing();await pad();return [open,waits]`);
   check('やり直しの空白でも、E1 で設定が開き、その間は進まない', held[0] && held[1], held);
-  const other = await run(`${stop}await sleep(200);await pad(8);await pad();await until(blank);await sleep(500);return await ${seed}`);
-  check('E1 は、違う配置で始まる', other !== 4242, other);
-  const close = await run(`${stop}const t=performance.now();await sleep(1150);await pad(9,10);const h=performance.now();await until(blank,4000);const r=performance.now();await pad();return [Math.round(r-t),Math.round(r-h),document.querySelector('.result-page')===null,await ${seed}]`);
-  check('STAGE FAILED が消えるときに 0.5 秒以上押していれば、同じ配置で始まる', close[1] >= 450 && close[1] < 950 && Math.abs(close[0] - 2000) < 250 && close[2] && close[3] === other, close);
-  const short = await run(`${stop}await sleep(1650);await pad(9,10);await until(()=>document.querySelector('.result-page'));await pad();await sleep(1200);return [!!document.querySelector('.result-page'),blank()]`);
-  check('0.5 秒に足りずに離せば、リザルトのまま', short[0] && !short[1], short);
+  const both = await run(`await until(playing);await sleep(300);${stop}await sleep(200);await pad(8,9);await sleep(600);return [${failed},blank()]`);
+  check('STAGE FAILED の間に E1 と E2 を両方押しても、何も起きない', both[0] && !both[1], both);
+  await run(`await pad();await until(()=>document.querySelector('.result-page')||blank())`);
+  const runs = await run(`return await new Promise(ok=>{const q=indexedDB.open('iidx-shadow-trainer-runs-v1');q.onsuccess=()=>{const g=q.result.transaction('runs').objectStore('runs').getAll();g.onsuccess=()=>{ok(g.result.map(r=>[r.outcome,r.chartHash,r.placementSeed].join()));q.result.close()}}})`);
+  check('同じ配置の2回は、同じ譜面の中断の記録になる', runs.length === 2 && new Set(runs).size === 1 && runs[0].startsWith('interrupted,') && runs[0].endsWith(',4242'), runs);
+  } else if (part === 'away') {
+  // 窓の切り替え。機器が外れたときは、前のまま続きから
+  await settings({ suddenEnabled: false, lift: 0 });
+  const away = `NATIVE({kind:'left'});`;
+  const plug = (name) => `NATIVE({kind:'pad',name:${JSON.stringify(name)},buttons:12,axes:1,atSec:0});`;
+  const gone = await run(`await pad(10);await pad();await until(blank);${away}await sleep(400);const wait=[blank(),playing(),${failed}];await pad(10);await pad();await until(playing);await sleep(3500);${away}await until(()=>${failed});await until(()=>document.querySelector('.result-page'));return [...wait,document.querySelector('.result-lamp').innerText]`);
+  check('空白の間に窓を切り替えると、始まりを取りやめる', !gone[0] && !gone[1] && !gone[2], gone);
+  check('再生中に窓を切り替えると、曲が終わって FAILED', gone[3] === 'FAILED', gone[3]);
+  const unplugged = await run(`await sleep(700);all('button').find(b=>b.innerText.startsWith('始める前の画面へ')).click();await sleep(400);if(document.querySelector('.settings-overlay')){await pad(8);await pad()}await pad(10);await pad();await until(playing);await sleep(4500);${plug(null)}await sleep(400);const bar=()=>Number(document.querySelector('.hud-column').innerText.match(/MEASURE\\s+(\\d+)/)?.[1]);const s=[playing(),${failed},bar()];${plug('PHOENIXWAN 検証')}await sleep(200);await pad(10);await pad();const wait=blank();await until(playing);await sleep(3600);return [...s,wait,bar()]`);
+  check('コントローラーが外れたときは止まるだけで、続きから始められる', !unplugged[0] && !unplugged[1] && unplugged[2] >= 1 && !unplugged[3] && unplugged[4] >= unplugged[2], unplugged);
+  // 大会。前の版で作った、生成した譜面の大会も入れておく
+  const cup = await run(`await pad(8,9);await until(()=>${failed});await pad();await new Promise((ok,no)=>{const q=indexedDB.open('iidx-shadow-trainer-bms-v1');q.onerror=no;q.onsuccess=()=>{const t=q.result.transaction('tournaments','readwrite');const host={id:'1'.repeat(32),name:'主催'};t.objectStore('tournaments').put({id:'OLD',entries:[],tournament:{id:'OLD',title:'前の大会',host,startsAt:1,endsAt:4e12,generator:'1',rules:{gaugeType:'normal',judgeTiming:'normal',placements:['regular']},songs:[{source:{kind:'generated',config:{}},chartHash:'0'.repeat(16)}]}});t.oncomplete=()=>{q.result.close();ok()}}});await until(()=>document.querySelector('.result-page'));await sleep(1100);all('button').find(b=>b.innerText.startsWith('始める前の画面へ')).click();await sleep(300);click('← ホーム');await sleep(400);all('.hub-card').find(c=>c.innerText.includes('カジュアル大会')).click();await until(()=>all('.weak-card').some(c=>c.innerText.includes('前の大会')));all('summary').find(x=>x.innerText.includes('大会を開く')).click();await until(()=>all('.bms-row').some(b=>b.innerText.includes('VERIFY SONG')));const card=all('.weak-card').find(c=>c.innerText.includes('前の大会'));return [all('button').some(b=>b.innerText.includes('今のトレーニング設定の譜面')),card.innerText.includes('BMS だけ'),[...card.querySelectorAll('button')].map(b=>b.innerText).join()]`);
+  await shot('大会');
+  check('大会の課題曲は BMS からだけ選ぶ。前の版の、生成した譜面の大会は対象外と出る', !cup[0] && cup[1] && cup[2] === '一覧から外す', cup);
   } else if (part === 'bms') {
   await settings({ suddenEnabled: false, lift: 0 });
   const open = `click('← ホーム');await sleep(400);const go=await until(()=>all('button').find(b=>/^BMS 選曲$/.test(b.innerText.trim())&&b.offsetParent));go.click();(await until(()=>all('.bms-row').find(b=>b.innerText.includes('VERIFY SONG')))).click();`;
@@ -146,7 +165,7 @@ try {
   const tall = await run(`await pad(8);const l=list();return l`);
   await shot('縦長');
   check('縦長の窓でも、画面の中に収まる', tall.inside, tall);
-  await run(`await pad();await pad(9,10);await pad()`);
+  await run(`await pad();await pad(8,9);await until(()=>${failed});await pad()`);
   await size(1920, 1080);
   await settings({ side: '1P', numbersAlways: true, suddenEnabled: true, suddenPlus: 260, lift: 100 });
   const always = await run(`await sleep(200);return [count(green,[0,0.1,1,0.23]),count(green,[0,0.74,1,0.84]),!!document.querySelector('.hud-value.green')]`);

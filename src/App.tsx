@@ -198,7 +198,7 @@ export default function App() {
   const generatedChart = useMemo(() => generateChart(genConfig), [genConfig]);
   const baseChart = bmsChart ?? generatedChart;
   /** 大会の挑戦中に、次の配置を引く。挑戦中でないか、並びが決まっている配置なら null */
-  const drawPlacement = attempt?.target === (bmsChart ?? genConfig) && RANDOM_PLACEMENTS.includes(settings.placement) ? attempt.draw : null;
+  const drawPlacement = attempt !== null && attempt.target === bmsChart && RANDOM_PLACEMENTS.includes(settings.placement) ? attempt.draw : null;
 
   const { chart, placementProcessor, placement, placementSeed } = useMemo(() => {
     const built = buildPlayChart(baseChart, settings.placement, settings.placementSeed);
@@ -326,7 +326,7 @@ export default function App() {
     setLiveGreen(computeGreenFromHiSpeed(startEffBpm, initialHs, effW));
   }, [session, chart, placement, placementSeed, takeStartGreen, setLiveJudge, setCurrentMeasure, setLiveBpm, setLiveGreen, liveHiSpeedRef, liveBpmRef, setLiveHiSpeed]);
 
-  /** stopped は、E2＋E3 で終わらせたとき。記録は中断のまま、画面には FAILED と出す */
+  /** stopped は、曲の途中で終わらせたとき。記録は中断のまま、画面には FAILED と出す */
   const openResultModal = (outcome: RunOutcome, stopped = false) => {
     const curChart = chartRef.current;
     const { estimatedHz, isLowRefreshWarning } = frameMonitorRef.current.getStats();
@@ -406,23 +406,30 @@ export default function App() {
     };
   }, [isPlaying, frameLog]);
 
-  /** 曲を途中で終わらせる（E2＋E3）。判定を切っているときは、曲が終わったときと同じく先頭へ戻るだけ */
+  /** 曲を途中で終わらせる（E1＋E2 の長押し）。判定を切っているときは、曲が終わったときと同じく先頭へ戻るだけ */
   const stopSong = () => {
-    if (!endSong()) return;
+    const outcome = endSong();
+    if (!outcome) return;
     if (settingsRef.current.judgeEnabled) {
-      openResultModal('interrupted', true);
-      setStageFailed(true);
+      const stopped = outcome === 'interrupted';
+      openResultModal(outcome, stopped);
+      setStageFailed(stopped);
     }
     resetHiSpeed();
+  };
+  /** 窓を切り替えたら、曲を終わらせる。一時停止の代わりにさせない（AID-008） */
+  const leaveWindow = () => {
+    if (audioRef.current?.isPlaying()) stopSong();
+    else pausePlayback();
   };
   useEffect(() => {
     if (!stageFailed) return;
     const timer = window.setTimeout(() => setStageFailed(false), STAGE_FAILED_MS);
     return () => window.clearTimeout(timer);
   }, [stageFailed]);
-  const failedShown = playResult === null || replayBundle !== null ? null : stageFailed ? 'stage' : playResult.summary.clearLamp === 'FAILED' ? 'result' : null;
-  const failedShownRef = useRef<'stage' | 'result' | null>(failedShown);
-  failedShownRef.current = failedShown;
+  const stageShown = stageFailed && playResult !== null && replayBundle === null;
+  const stageShownRef = useRef(stageShown);
+  stageShownRef.current = stageShown;
   const quickRetry = (kind: Retry) => {
     setStageFailed(false);
     if (kind === 'shuffled' && RANDOM_PLACEMENTS.includes(settings.placement)) retryShuffled();
@@ -524,6 +531,7 @@ export default function App() {
     openResultModal,
     bumpDailyPress,
     pausePlayback,
+    leaveWindow,
     rerollChart,
     retryFromResult,
     leaveOverlay,
@@ -544,7 +552,7 @@ export default function App() {
   useEffect(() => soundDevice()?.onInterrupt(() => actionsRef.current.pausePlayback()), []);
 
   const pad: PadContext = { viewRef, overlayRef, showCalibrationModalRef, showControllerModalRef, settingsRef, actionsRef, menu, session, toJudgeMs, getAudibleChartMs, calibrationTapRef, menuRef, controlSectionRef, setConnectedGamepad, matchRef, cancelStartRef };
-  usePlayLoop({ pad, audioRef, controllerRef, frameMonitorRef, clockMapRef, diagnosticsStore, canvasRef, chartRef, loopRangeRef, liveRateRef, frameLog, setLiveJudge, setIsPlaying, startPauseRef, pendingChangesRef, bmsSoundPendingRef, liveHiSpeedRef, suddenMediaRef, liftMediaRef, judgeSkinsRef, liveBpmRef, playedGreenRef, processorRef, setInfiniteTick, lastStepUpBlockRef, setLiveRate, setCurrentMeasure, setLiveBpm, setLiveGreen, enterHeldRef, setStartHeld: startHeldStore.set, failedShownRef });
+  usePlayLoop({ pad, audioRef, controllerRef, frameMonitorRef, clockMapRef, diagnosticsStore, canvasRef, chartRef, loopRangeRef, liveRateRef, frameLog, setLiveJudge, setIsPlaying, startPauseRef, pendingChangesRef, bmsSoundPendingRef, liveHiSpeedRef, suddenMediaRef, liftMediaRef, judgeSkinsRef, liveBpmRef, playedGreenRef, processorRef, setInfiniteTick, lastStepUpBlockRef, setLiveRate, setCurrentMeasure, setLiveBpm, setLiveGreen, enterHeldRef, setStartHeld: startHeldStore.set, stageShownRef });
 
   usePlayKeys({ audioRef, controllerRef, showCalibrationModalRef, showControllerModalRef, overlayRef, actionsRef, viewRef, session, toJudgeMs, getAudibleChartMs, settingsRef, matchRef, frameLog, titleRef, setMatchNotice, keyboardMappingRef, menu, enterHeldRef, setSettings });
 
@@ -779,7 +787,7 @@ export default function App() {
                 </Live>
               )}
               <button className="btn btn-primary" disabled={noPause && matchRef.current !== null} onClick={noPause ? stopSong : togglePlay}>
-                {noPause ? (matchRef.current ? '対戦中' : '曲を終わらせる (E2+E3)') : isPreparing ? '準備中…' : isPausing ? '開始を取りやめる (E3 / Space)' : isPlaying ? '一時停止 (Space)' : '再生スタート (E3 / Space)'}
+                {noPause ? (matchRef.current ? '対戦中' : '曲を終わらせる (E1+E2 長押し)') : isPreparing ? '準備中…' : isPausing ? '開始を取りやめる (E3 / Space)' : isPlaying ? '一時停止 (Space)' : '再生スタート (E3 / Space)'}
               </button>
               <button className="btn btn-danger" onClick={handleReset}>
                 先頭へ戻す
@@ -1140,7 +1148,7 @@ export default function App() {
         )}</Live>
       )}
 
-      {stageFailed && playResult && !replayBundle && <div className="stage-failed" role="status">STAGE FAILED</div>}
+      {stageShown && <div className="stage-failed" role="status">STAGE FAILED</div>}
       {!stageFailed && playResult && (
         <ResultView
           result={playResult}

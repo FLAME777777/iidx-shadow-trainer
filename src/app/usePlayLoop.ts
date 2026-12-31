@@ -53,8 +53,8 @@ interface PlayLoopInput {
   setLiveGreen: (next: number | ((prev: number) => number)) => void;
   enterHeldRef: RefObject<boolean>;
   setStartHeld: (held: boolean) => void;
-  /** 出ている FAILED の画面 */
-  failedShownRef: RefObject<'stage' | 'result' | null>;
+  /** 「STAGE FAILED」が出ているか */
+  stageShownRef: RefObject<boolean>;
 }
 
 /** 画面の更新ごとに、コントローラーを読み、譜面を描き、見逃しを判定する */
@@ -90,7 +90,7 @@ export function usePlayLoop({
   setLiveGreen,
   enterHeldRef,
   setStartHeld,
-  failedShownRef,
+  stageShownRef,
 }: PlayLoopInput) {
   const { viewRef, showCalibrationModalRef, showControllerModalRef, settingsRef, actionsRef, menu, session, toJudgeMs, getAudibleChartMs } = pad;
   useEffect(() => {
@@ -140,8 +140,7 @@ export function usePlayLoop({
       input.setPlaying(viewRef.current === 'play' && Boolean(engine?.isPlaying()));
       if (controller && engine) input.eachChange((atMs) => controller.poll(atMs ?? nowMs, padActions(pad, engine, controller, atMs ?? nowMs), atMs));
       if (controller) {
-        const held = { e1: controller.isHeld('e1'), e2: controller.isHeld('e2'), e3: controller.isHeld('e3') };
-        const retry = quickRetry.tick(viewRef.current === 'play' ? failedShownRef.current : null, held, perfNow);
+        const retry = quickRetry.tick(viewRef.current === 'play' && stageShownRef.current, { e1: controller.isHeld('e1'), e2: controller.isHeld('e2') });
         if (retry) actionsRef.current.quickRetry(retry);
       }
 
@@ -312,5 +311,5 @@ export function usePlayLoop({
 
     rafId = window.requestAnimationFrame(frame);
     return () => window.cancelAnimationFrame(rafId);
-  }, [menu, enterHeldRef, setStartHeld, failedShownRef]);
+  }, [menu, enterHeldRef, setStartHeld, stageShownRef]);
 }

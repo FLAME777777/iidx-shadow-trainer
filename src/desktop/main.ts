@@ -3,6 +3,7 @@ import { requestLibrary } from '../engine/bms/library';
 import { runsSaved } from '../engine/runStore';
 import { announceClosing } from '../platform/closing';
 import { setSongFolders } from '../platform/files';
+import { setLeavingWatch } from '../platform/leaving';
 import { input, setInput } from '../platform/input';
 import { setSoundDevice, setSoundOutput } from '../platform/sound';
 import { setStore } from '../platform/storage';
@@ -25,8 +26,13 @@ const close = async () => {
   await Promise.all([runsSaved(), store.settled()]);
   await invoke('window_quit');
 };
+const leaving = new Set<() => void>();
+setLeavingWatch((listener) => {
+  leaving.add(listener);
+  return () => void leaving.delete(listener);
+});
 const clock = await startNativeClock();
-const [keys, sound] = await Promise.all([openNativeInput(clock, () => void close()), openNativeSound(clock)]);
+const [keys, sound] = await Promise.all([openNativeInput(clock, () => void close(), () => leaving.forEach((f) => f())), openNativeSound(clock)]);
 setInput(keys);
 setSoundOutput(sound.open);
 setSoundDevice(sound.device);

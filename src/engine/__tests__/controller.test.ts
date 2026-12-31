@@ -18,11 +18,10 @@ afterEach(() => {
 
 const pad = ({ keys = [], axis = 0, id = 'IIDX' }: Frame) => ({ id, axes: [axis, 0], timestamp: now - 1, buttons: Array.from({ length: 12 }, (_, i) => ({ pressed: keys.includes(i) })) });
 
-function play(playing: boolean, frames: Frame[], before?: (m: ControllerManager) => void, starting = false) {
+function play(playing: boolean, frames: Frame[], before?: (m: ControllerManager) => void) {
   const log: string[] = [];
   const actions: ControllerActions = {
     isPlaying: () => playing,
-    isStarting: () => starting,
     onTogglePlay: () => log.push('再生'),
     onStopSong: () => log.push('終わらせる'),
     onToggleSudden: () => log.push('SUD+'),
@@ -70,16 +69,16 @@ describe('コントローラーの読み取り（出入口を分ける前後で�
     expect(play(false, [{}, { keys: [10] }, {}, { keys: [11] }, {}]).log).toEqual(['接続 IIDX', '再生', '作り直す']);
   });
 
-  it('曲を終わらせるのは E2＋E3。E3 だけでは終わらず、どちらを先に押しても1回だけ', () => {
-    const only = (playing: boolean, frames: Frame[]) => play(playing, [{}, ...frames, {}]).log.slice(1);
-    expect(only(true, [{ keys: [10] }])).toEqual([]);
-    expect(only(true, [{ keys: [9] }])).toEqual([]);
-    expect(only(true, [{ keys: [9] }, { keys: [9, 10] }, { keys: [9, 10] }, { keys: [10] }])).toEqual(['終わらせる']);
-    expect(only(true, [{ keys: [10] }, { keys: [9, 10] }, { keys: [9] }])).toEqual(['終わらせる']);
-    // 始まる前の空白は、E3 だけでも E2＋E3 でも取りやめる
-    expect(play(false, [{}, { keys: [9] }, { keys: [9, 10] }, {}], undefined, true).log.slice(1)).toEqual(['再生']);
-    // 中断した指を離しきる前に、また始まらない
-    expect(only(false, [{ keys: [9, 10] }, { keys: [9] }, { keys: [9, 10] }])).toEqual([]);
+  it('曲を終わらせるのは E1＋E2 の長押し。1秒を超えたときに1回だけで、途中で離せば数え直す', () => {
+    const hold = (ms: number, keys = [8, 9]): Frame[] => Array.from({ length: ms / 10 }, () => ({ keys }));
+    const log = (frames: Frame[], playing = true) => play(playing, [{}, ...frames, {}]).log.slice(1);
+    expect(log(hold(1010))).toEqual(['FHS']);
+    expect(log(hold(1020))).toEqual(['FHS', '終わらせる']);
+    expect(log(hold(3000))).toEqual(['FHS', '終わらせる']);
+    expect(log([...hold(900), { keys: [8] }, ...hold(900)])).toEqual(['FHS', 'FHS']);
+    // ほかの組み合わせと、止まっている間は、終わらせない
+    for (const keys of [[8], [9], [10], [9, 10], [11, 9]]) expect(log(hold(3000, keys))).not.toContain('終わらせる');
+    expect(log(hold(3000), false)).not.toContain('終わらせる');
   });
 
   it('E1＋皿でカバー、E4＋E2 で FHS。鍵盤の打鍵には入らない', () => {

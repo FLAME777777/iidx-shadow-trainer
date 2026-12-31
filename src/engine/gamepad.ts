@@ -75,8 +75,6 @@ export interface ControllerActions {
   /** 設定を開ける画面で止まっていれば、その操作。プレイ中や、ほかの画面では null */
   menu?: () => MenuActions | null;
   isPlaying: () => boolean;
-  /** 始まる前の空白時間 */
-  isStarting?: () => boolean;
   onTogglePlay: () => void;
   /** 曲を終わらせる。続きからは始められない */
   onStopSong: () => void;
@@ -103,6 +101,9 @@ export interface GamepadDebugSnapshot {
   axes: number[];
 }
 
+/** E1＋E2 を押し続けて、曲を終わらせるまで。beatoraja の既定と同じ */
+export const STOP_HOLD_MS = 1000;
+
 export class ControllerManager {
   private mapping: ControllerMapping;
   private connectedName: string | null = null;
@@ -124,7 +125,8 @@ export class ControllerManager {
   private modifierComboUsed = false;
   private e4IdleComboUsed = false;
   private prevFhsChord = false;
-  private prevStopChord = false;
+  /** 再生中に、E1＋E2 を押し始めた時刻。終わらせたら、離すまで無限大 */
+  private stopSinceMs: number | null = null;
 
   private keyboardLanes = new Array<boolean>(8).fill(false);
 
@@ -369,13 +371,16 @@ export class ControllerManager {
       }
     }
 
-    // 始めるのは E3、曲を終わらせるのは E2＋E3（INFINITAS と同じ）。始まる前の空白は、どちらでも取りやめる。
-    // 押したままやり直しても、もう一度は終わらせない
-    const stopChord = e2Down && this.isPressed(gp, this.mapping.e3);
-    if (playing) {
-      if (stopChord && !this.prevStopChord) actions.onStopSong();
-    } else if (rising(this.mapping.e3) && (!e2Down || actions.isStarting?.())) actions.onTogglePlay();
-    this.prevStopChord = stopChord;
+    // 始めるのと、始まる前の空白を取りやめるのは E3。曲を終わらせるのは E1＋E2 の長押し（beatoraja と同じ）
+    if (!playing || !e1Down || !e2Down) this.stopSinceMs = null;
+    else {
+      this.stopSinceMs ??= nowMs;
+      if (nowMs - this.stopSinceMs > STOP_HOLD_MS) {
+        this.stopSinceMs = Infinity;
+        actions.onStopSong();
+      }
+    }
+    if (!playing && rising(this.mapping.e3)) actions.onTogglePlay();
 
     if (!playing) {
       if (rising(this.mapping.e4) && !e2Down) {

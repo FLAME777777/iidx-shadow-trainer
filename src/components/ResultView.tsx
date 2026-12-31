@@ -460,10 +460,10 @@ export function ResultView({
                   title={onRetryShuffled ? undefined : 'RANDOM など、引き直せる配置を選んでいるときに使えます'}
                   onClick={onRetryShuffled ?? undefined}
                 >
-                  違う配置でもう一度（{summary.clearLamp === 'FAILED' ? 'E1 / E4' : 'E4'}）
+                  違う配置でもう一度（E4）
                 </button>
                 <button className="btn btn-primary btn-sm" onClick={onRetrySame}>
-                  同じ配置でもう一度（{summary.clearLamp === 'FAILED' ? 'E2 / E3' : 'E3'}）
+                  同じ配置でもう一度（E3）
                 </button>
               </>
             )}

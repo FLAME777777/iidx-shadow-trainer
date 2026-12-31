@@ -267,6 +267,26 @@ describe('曲を途中で終わらせる', () => {
     session.resume(12_000);
     session.pause(13_000);
     expect(bundles.length).toBe(1);
+    session.pause(13_000);
+    expect(bundles.length).toBe(1);
+    expect(verifyReplay(bundles[0]).matches).toBe(true);
+  });
+  it('全部のノーツを判定した後なら、最後まで通したことになる。1つでも残っていれば中断', () => {
+    const chart = generateChart(DEFAULT_GENERATOR_CONFIG);
+    const last = Math.max(...chart.notes.map((n) => n.endTimeMs ?? n.timeMs));
+    const over = (at: number, kind: 'start' | 'loop' = 'start') => {
+      const { session, bundles } = makeSession();
+      session.loadChart(chart, 'regular', 1, 'normal');
+      session.restart(kind, 0);
+      session.resume(0);
+      for (const i of humanInputs(chart, 5).filter((x) => x.chartMs < at)) session.input(i, true);
+      session.frame(at, at);
+      return { session, bundles, isOver: session.isOver };
+    };
+    expect([over(last - 5000).isOver, over(last + 2000).isOver, over(last + 2000, 'loop').isOver]).toEqual([false, true, false]);
+    const { session, bundles } = over(last + 2000);
+    session.finish('end', chart.totalDurationMs, last + 2000);
+    expect(bundles.map((b) => b.record.outcome)).toEqual(['full']);
     expect(verifyReplay(bundles[0]).matches).toBe(true);
   });
 });
