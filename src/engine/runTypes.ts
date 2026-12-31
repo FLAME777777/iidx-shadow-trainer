@@ -1,3 +1,4 @@
+import type { MovingShift } from './gaugeShift';
 import type { JudgeWindows } from './judge';
 import type {
   BpmSegment,
@@ -93,6 +94,8 @@ export interface RunRecord {
   start: { kind: RunStartKind; chartMs: number };
   outcome: RunOutcome;
   initialGaugeType: GaugeType;
+  /** ゲージの自動の切り替え。使わなかった記録にはない */
+  gaugeShift?: MovingShift;
   /** 使った判定幅。選べるようになる前の記録にはなく、normal とみなす */
   judgeTiming?: { id: JudgeTiming; windows: JudgeWindows };
   initialRate: number;

@@ -11,6 +11,8 @@ import type {
   JudgeTiming,
   LaneHit,
 } from './types';
+import { GAUGE_LADDER, pickGauge } from './gaugeShift';
+import type { MovingShift } from './gaugeShift';
 
 /** 判定幅（ms、前後それぞれ） */
 export interface JudgeWindow {
@@ -127,6 +129,11 @@ export class JudgeEngine {
   private failedCnIds = new Set<number>();
   private completedCnIds = new Set<number>();
 
+  /** 選んだゲージ。自動の切り替えがなければ、gaugeType と同じ */
+  private selectedGauge: GaugeType = 'normal';
+  private shift: MovingShift | null = null;
+  /** 自動の切り替えがあるときだけ使う、同時に進めているゲージ */
+  private runningGauges: { type: GaugeType; value: number; deadAtMs: number | null; history: GaugeSample[] }[] = [];
   private gaugeType: GaugeType = 'normal';
   private gauge = 22;
   private gaugeDead = false;
@@ -163,9 +170,11 @@ export class JudgeEngine {
   public reset(
     notes: ChartNote[],
     gaugeType: GaugeType,
-    windows: JudgeWindows = JUDGE_TIMINGS.normal
+    windows: JudgeWindows = JUDGE_TIMINGS.normal,
+    shift: MovingShift | null = null
   ): void {
     this.windows = windows;
+    this.shift = shift;
     this.notes = notes;
     this.states = new Array<NoteState>(notes.length).fill('pending');
     this.holdingByLane.clear();
@@ -174,7 +183,7 @@ export class JudgeEngine {
     this.failedCnIds.clear();
     this.completedCnIds.clear();
 
-    this.gaugeType = gaugeType;
+    this.selectedGauge = gaugeType;
     this.resetMetricsOnly(0);
     this.totalJudgements = this.countTotalJudgements(notes, 0);
     this.scanStartIdx = 0;
@@ -277,7 +286,9 @@ export class JudgeEngine {
   }
 
   public setGaugeType(gaugeType: GaugeType): void {
-    if (this.gaugeType === gaugeType) return;
+    if (this.selectedGauge === gaugeType) return;
+    this.selectedGauge = gaugeType;
+    if (this.shift) return this.shiftGauge();
     this.gaugeType = gaugeType;
     if (this.judgedCount === 0) {
       this.gauge = gaugeType === 'normal' ? 22 : 100;
@@ -538,10 +549,9 @@ export class JudgeEngine {
   private sampleGaugeUntil(untilMs: number): void {
     while (this.lastGaugeSampleMs + GAUGE_SAMPLE_STEP_MS <= untilMs) {
       this.lastGaugeSampleMs += GAUGE_SAMPLE_STEP_MS;
-      this.gaugeHistory.push({
-        timeMs: Math.round(this.lastGaugeSampleMs),
-        gauge: Number(this.gauge.toFixed(1)),
-      });
+      for (const { value, history } of this.shift ? this.runningGauges : [{ value: this.gauge, history: this.gaugeHistory }]) {
+        history.push({ timeMs: Math.round(this.lastGaugeSampleMs), gauge: Number(value.toFixed(1)) });
+      }
     }
   }
 
@@ -552,6 +562,10 @@ export class JudgeEngine {
   /** 譜面の先頭ノーツから判定対象になっているか（途中開始なら false）。 */
   public coversAllNotes(): boolean {
     return this.states[0] !== 'skipped';
+  }
+
+  public get isGaugeDead(): boolean {
+    return this.gaugeDead;
   }
 
   public allJudged(): boolean {
@@ -598,11 +612,17 @@ export class JudgeEngine {
   }
 
   private resetMetricsOnly(originMs: number): void {
+    this.gaugeType = this.selectedGauge;
     this.gauge = this.gaugeType === 'normal' ? 22 : 100;
     this.gaugeDead = false;
     this.gaugeDeadAtMs = null;
     this.lastGaugeSampleMs = originMs;
     this.gaugeHistory = [{ timeMs: Math.max(0, Math.round(originMs)), gauge: this.gauge }];
+    this.runningGauges = !this.shift ? [] : GAUGE_LADDER.map((type) => {
+      const value = type === 'normal' ? 22 : 100;
+      return { type, value, deadAtMs: null, history: [{ timeMs: Math.max(0, Math.round(originMs)), gauge: value }] };
+    });
+    this.shiftGauge();
 
     this.counts = { PGREAT: 0, GREAT: 0, GOOD: 0, BAD: 0, POOR: 0, emptyPoor: 0 };
     this.fastCount = 0;
@@ -727,41 +747,57 @@ export class JudgeEngine {
   }
 
   private updateGauge(judge: JudgeKind, isEmptyPoor: boolean, atTimeMs: number): void {
-    const n = Math.max(100, this.totalJudgements);
-    if (this.gaugeType === 'normal') {
-      const gain = Math.max(0.16, Math.min(1.5, (260 + 0.16 * n) / n));
-      if (judge === 'PGREAT' || judge === 'GREAT') this.gauge += gain;
-      else if (judge === 'GOOD') this.gauge += gain * 0.5;
-      else if (judge === 'BAD') this.gauge -= 4.0;
-      else if (isEmptyPoor) this.gauge -= 2.0;
-      else this.gauge -= 6.0;
-      this.gauge = Math.max(2, Math.min(100, this.gauge));
+    if (this.shift) {
+      for (const g of this.runningGauges) {
+        // なくなったゲージは戻らない
+        if (g.deadAtMs !== null) continue;
+        g.value = this.nextGauge(g.type, g.value, judge, isEmptyPoor);
+        if (g.value === 0) g.deadAtMs = Math.max(0, Math.round(atTimeMs));
+      }
+      this.shiftGauge();
       return;
     }
+    this.gauge = this.nextGauge(this.gaugeType, this.gauge, judge, isEmptyPoor);
+    if (this.gauge === 0 && !this.gaugeDead) {
+      this.gaugeDead = true;
+      this.gaugeDeadAtMs = Math.max(0, Math.round(atTimeMs));
+    }
+  }
 
-    const isEx = this.gaugeType === 'ex-hard';
-    const lowZoneScale = !isEx && this.gauge <= 30 ? 0.6 : 1.0;
-
-    if (judge === 'PGREAT' || judge === 'GREAT') {
-      this.gauge += 0.16;
-    } else if (judge === 'GOOD') {
-      this.gauge += 0.08;
-    } else if (judge === 'BAD') {
-      this.gauge -= (isEx ? 10.0 : 5.0) * lowZoneScale;
-    } else if (isEmptyPoor) {
-      this.gauge -= (isEx ? 4.0 : 2.0) * lowZoneScale;
-    } else {
-      this.gauge -= (isEx ? 18.0 : 9.0) * lowZoneScale;
+  private nextGauge(type: GaugeType, now: number, judge: JudgeKind, isEmptyPoor: boolean): number {
+    const n = Math.max(100, this.totalJudgements);
+    let gauge = now;
+    if (type === 'normal') {
+      const gain = Math.max(0.16, Math.min(1.5, (260 + 0.16 * n) / n));
+      if (judge === 'PGREAT' || judge === 'GREAT') gauge += gain;
+      else if (judge === 'GOOD') gauge += gain * 0.5;
+      else if (judge === 'BAD') gauge -= 4.0;
+      else if (isEmptyPoor) gauge -= 2.0;
+      else gauge -= 6.0;
+      return Math.max(2, Math.min(100, gauge));
     }
 
-    if (this.gauge <= 0) {
-      this.gauge = 0;
-      if (!this.gaugeDead) {
-        this.gaugeDead = true;
-        this.gaugeDeadAtMs = Math.max(0, Math.round(atTimeMs));
-      }
-    } else if (this.gauge > 100) {
-      this.gauge = 100;
-    }
+    const isEx = type === 'ex-hard';
+    const lowZoneScale = !isEx && gauge <= 30 ? 0.6 : 1.0;
+
+    if (judge === 'PGREAT' || judge === 'GREAT') gauge += 0.16;
+    else if (judge === 'GOOD') gauge += 0.08;
+    else if (judge === 'BAD') gauge -= (isEx ? 10.0 : 5.0) * lowZoneScale;
+    else if (isEmptyPoor) gauge -= (isEx ? 4.0 : 2.0) * lowZoneScale;
+    else gauge -= (isEx ? 18.0 : 9.0) * lowZoneScale;
+    return Math.max(0, Math.min(100, gauge));
+  }
+
+  /** ゲージの自動の切り替え。3つを同時に進めておき、使うものを選び直す */
+  private shiftGauge(): void {
+    if (!this.shift) return;
+    const values = Object.fromEntries(this.runningGauges.map((g) => [g.type, g.value])) as Record<GaugeType, number>;
+    const type = pickGauge(this.shift, this.selectedGauge, values);
+    const g = this.runningGauges.find((x) => x.type === type)!;
+    this.gaugeType = type;
+    this.gauge = g.value;
+    this.gaugeDead = g.deadAtMs !== null;
+    this.gaugeDeadAtMs = g.deadAtMs;
+    this.gaugeHistory = g.history;
   }
 }

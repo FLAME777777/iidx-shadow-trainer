@@ -1,5 +1,6 @@
 import { computeChartHash } from './chartHash';
 import { isBmsCn } from './cnBms';
+import { movesGauge } from './gaugeShift';
 import { InputLog } from './inputLog';
 import { JUDGE_TIMINGS, JudgeEngine } from './judge';
 import { GENERATOR_VERSION, JUDGE_VERSION, PLACEMENT_VERSION } from './limits';
@@ -16,6 +17,7 @@ import type {
 } from './runTypes';
 import type {
   ChartData,
+  GaugeShift,
   GaugeType,
   JudgeTiming,
   PlacementOption,
@@ -54,6 +56,7 @@ interface ActiveRun {
   initialNoteCount: number;
   initialGaugeType: GaugeType;
   judgeTiming: JudgeTiming;
+  gaugeShift: GaugeShift;
   rate: number;
   controls: RunControl[];
 }
@@ -73,6 +76,7 @@ export class PlaySession {
   private placementSeed = 0;
   private gaugeType: GaugeType = 'normal';
   private judgeTiming: JudgeTiming = 'normal';
+  private gaugeShift: GaugeShift = 'continue';
   private run: ActiveRun | null = null;
   private hashCache: { chart: ChartData; noteCount: number; hash: string } | null = null;
 
@@ -118,7 +122,7 @@ export class PlaySession {
   public restart(startKind: RunStartKind, startMs: number): void {
     this.close('interrupted');
     if (!this.chart) return;
-    this.judge.reset(this.chart.notes, this.gaugeType, JUDGE_TIMINGS[this.judgeTiming]);
+    this.judge.reset(this.chart.notes, this.gaugeType, JUDGE_TIMINGS[this.judgeTiming], movesGauge(this.gaugeShift) ? this.gaugeShift : null);
     if (startKind !== 'start') this.judge.resetFromTime(startMs);
     this.log.clear();
     this.run = {
@@ -130,6 +134,7 @@ export class PlaySession {
       initialNoteCount: this.chart.notes.length,
       initialGaugeType: this.gaugeType,
       judgeTiming: this.judgeTiming,
+      gaugeShift: this.gaugeShift,
       rate: 1,
       controls: [],
     };
@@ -182,6 +187,18 @@ export class PlaySession {
     if (this.judgeTiming === judgeTiming) return;
     this.judgeTiming = judgeTiming;
     if (this.run && this.run.env === null) this.restart(this.run.startKind, this.run.startMs);
+  }
+
+  /** ゲージが0になったときの扱いを変える。判定幅と同じく、次に始めるときから使う */
+  public setGaugeShift(gaugeShift: GaugeShift): void {
+    if (this.gaugeShift === gaugeShift) return;
+    this.gaugeShift = gaugeShift;
+    if (this.run && this.run.env === null) this.restart(this.run.startKind, this.run.startMs);
+  }
+
+  /** ゲージが0になり、その場で終わる設定か */
+  public get isFailed(): boolean {
+    return this.run?.gaugeShift === 'end' && this.judge.isGaugeDead;
   }
 
   /** 無限モードの追記。chart.notes は同じ配列へ追記済みであること。 */
@@ -257,6 +274,7 @@ export class PlaySession {
       start: { kind: run.startKind, chartMs: run.startMs },
       outcome,
       initialGaugeType: run.initialGaugeType,
+      ...(movesGauge(run.gaugeShift) ? { gaugeShift: run.gaugeShift } : {}),
       judgeTiming: { id: run.judgeTiming, windows: structuredClone(JUDGE_TIMINGS[run.judgeTiming]) },
       initialRate: run.env.rate,
       initialNoteCount: run.initialNoteCount,

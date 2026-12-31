@@ -351,6 +351,13 @@ export interface ChartData {
 /** スコアグラフの目標 */
 export type ScoreTarget = 'AAA' | 'AA' | 'A';
 
+/**
+ * HARD・EX-HARD のゲージが0になったときの扱い。beatoraja の Gauge Auto Shift と同じ5つ（docs/specs/play-aids.md の AID-009）
+ * end: その場で終わる（NONE） / continue: 最後まで流す（CONTINUE） / groove: NORMAL へ移る（SURVIVAL TO GROOVE）
+ * best: いつも、クリアできるいちばん上のゲージ（BEST CLEAR） / under: 選んだゲージから下で、クリアできるいちばん上（SELECT TO UNDER）
+ */
+export type GaugeShift = 'end' | 'continue' | 'groove' | 'best' | 'under';
+
 export type LaneBase = 'ac' | 'beatoraja' | 'lr2';
 export type LanePreset = LaneBase | 'custom';
 
@@ -398,6 +405,7 @@ export interface PlaySettings {
   judgeEnabled: boolean;
   judgeTiming: JudgeTiming;
   gaugeType: GaugeType;
+  gaugeShift: GaugeShift;
   judgePositionPct: number;
   judgeStyle: JudgeStyle;
   bombLevel: BombLevel;

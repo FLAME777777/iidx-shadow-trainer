@@ -40,7 +40,8 @@ import { measureScratchKeys, scratchKeyGroup } from './engine/scratchKeys';
 import { JUDGE_OFFSET_MAX, JUDGE_OFFSET_MIN } from './engine/limits';
 import { PlaySession } from './engine/playSession';
 import { randomSeed } from './engine/prng';
-import { STAGE_FAILED_MS } from './engine/quickRetry';
+import { stageFailedMs } from './engine/quickRetry';
+import { ResultRetry, isRetryLane } from './engine/resultRetry';
 import type { Retry } from './engine/quickRetry';
 import { computeEffectiveWhite, computeGreenFromHiSpeed, greenRange, numbersOnCover, startHiSpeed } from './engine/renderer';
 import type { RunBundle, RunOutcome, RunRecord } from './engine/runTypes';
@@ -238,6 +239,11 @@ export default function App() {
     setLiveJudge(session.judge.getSnapshot());
   }, [session, settings.judgeTiming, setLiveJudge]);
 
+  useEffect(() => {
+    session.setGaugeShift(settings.gaugeShift);
+    setLiveJudge(session.judge.getSnapshot());
+  }, [session, settings.gaugeShift, setLiveJudge]);
+
   useSoundSettings({ audioRef, settings });
 
   const chartRef = useRef(chart);
@@ -406,14 +412,16 @@ export default function App() {
     };
   }, [isPlaying, frameLog]);
 
-  /** 曲を途中で終わらせる（E1＋E2 の長押し）。判定を切っているときは、曲が終わったときと同じく先頭へ戻るだけ */
+  /** 曲を途中で終わらせる（E1＋E2 の長押し、ゲージが0になったとき）。判定を切っているときは、曲が終わったときと同じく先頭へ戻るだけ */
   const stopSong = () => {
+    const { isFailed } = session;
     const outcome = endSong();
     if (!outcome) return;
     if (settingsRef.current.judgeEnabled) {
       const stopped = outcome === 'interrupted';
       openResultModal(outcome, stopped);
-      setStageFailed(stopped);
+      // 最後のノーツでゲージが0になったときも、STAGE FAILED を出す
+      setStageFailed(stopped || isFailed);
     }
     resetHiSpeed();
   };
@@ -424,7 +432,7 @@ export default function App() {
   };
   useEffect(() => {
     if (!stageFailed) return;
-    const timer = window.setTimeout(() => setStageFailed(false), STAGE_FAILED_MS);
+    const timer = window.setTimeout(() => setStageFailed(false), stageFailedMs(settingsRef.current));
     return () => window.clearTimeout(timer);
   }, [stageFailed]);
   const stageShown = stageFailed && playResult !== null && replayBundle === null;
@@ -436,16 +444,11 @@ export default function App() {
     else retrySame();
   };
 
-  /** リザルトを開いているときの E3（同じ配置）と E4（違う配置）。リプレイを見ている間は効かせない */
-  const retryFromResult = (kind: 'same' | 'shuffled') => {
-    if (!playResult || replayBundle || stageFailed) return;
-    if (kind === 'same') retrySame();
-    else if (RANDOM_PLACEMENTS.includes(settings.placement)) retryShuffled();
-  };
-
+  const [resultRetry] = useState(() => new ResultRetry());
   useEffect(() => {
     if (playResult && !stageFailed) resultShownAtRef.current = performance.now();
-  }, [playResult, stageFailed]);
+    return () => resultRetry.cancel();
+  }, [playResult, stageFailed, replayBundle, resultRetry]);
   /** リザルトから、難しさや譜面を選ぶ画面へ戻る。生成した譜面なら、設定を開いたプレイ画面 */
   const chooseAgain = () => {
     if (bmsChart && !room && !attempt) return handleLeaveToHome(pickedFrom);
@@ -458,11 +461,15 @@ export default function App() {
     closeResult();
     handleReset();
   };
-  /** リザルトで鍵盤が押されたとき。黒鍵は選び直し、白鍵はプレイ前の画面。打ち終わりの連打では動かさない */
+  /** リザルトで鍵盤が押されたとき。黒鍵は選び直し、白鍵はプレイ前の画面。5鍵と7鍵は、押し続けるとやり直し。打ち終わりの連打では動かさない */
   const pressResult = (lane: number) => {
     if (!playResult || replayBundle || stageFailed || lane === 0 || performance.now() - resultShownAtRef.current < RESULT_GUARD_MS) return;
-    if (lane % 2 === 0) chooseAgain();
+    if (isRetryLane(lane)) resultRetry.press(lane, (kind) => actionsRef.current.quickRetry(kind));
+    else if (lane % 2 === 0) chooseAgain();
     else backToReady();
+  };
+  const releaseResult = (lane: number) => {
+    if (resultRetry.release(lane)) backToReady();
   };
   /** 始める前のプレイ画面で鍵盤が押されたとき。白鍵で始め、黒鍵で選ぶ画面へ戻る。途中で止めているときは何もしない */
   const pressReady = (lane: number) => {
@@ -533,9 +540,9 @@ export default function App() {
     pausePlayback,
     leaveWindow,
     rerollChart,
-    retryFromResult,
     leaveOverlay,
     pressResult,
+    releaseResult,
     pressReady,
     nextMenuTab,
     pressMenuKey,
@@ -882,10 +889,10 @@ export default function App() {
             </Live>
             {settings.judgeEnabled && !fit.tall && (
               <div className="gauge-below" style={{ [laneSide]: fit.canvas.left + fit.canvas.width * fit.lane.outer, top: fit.canvas.height, width: fit.canvas.width * (1 - fit.lane.outer - fit.lane.inner) }}>
-                <GaugeBox judgeStore={judgeStore} gaugeType={settings.gaugeType} />
+                <GaugeBox judgeStore={judgeStore} />
               </div>
             )}
-            {settings.judgeEnabled && fit.tall && <div className="hud-box gauge-tall"><GaugeBox judgeStore={judgeStore} gaugeType={settings.gaugeType} /></div>}
+            {settings.judgeEnabled && fit.tall && <div className="hud-box gauge-tall"><GaugeBox judgeStore={judgeStore} /></div>}
             {settings.judgeEnabled && settings.scoreGraphEnabled && fit.show.graph && !chart.config.infinite && (
               <ScorePace store={judgeStore} best={bestRun} target={settings.scoreTarget} nowMs={() => audioRef.current?.getCurrentTimeMs() ?? 0} />
             )}

@@ -1,6 +1,6 @@
 import type { Dispatch, SetStateAction } from 'react';
 import { JUDGE_TIMINGS, JUDGE_TIMING_LABELS } from '../../engine/judge';
-import type { BombLevel, GaugeType, JudgeStyle, PlaySettings, ScoreTarget, ScratchVisualMode } from '../../engine/types';
+import type { BombLevel, GaugeShift, GaugeType, JudgeStyle, PlaySettings, ScoreTarget, ScratchVisualMode } from '../../engine/types';
 import { Live } from '../../liveStore';
 import type { LiveStore } from '../../liveStore';
 import type { DailyPractice } from '../../useDailyPractice';
@@ -14,6 +14,15 @@ interface JudgePanelProps {
   setContinuousPlaySec: (next: number | ((prev: number) => number)) => void;
 }
 
+/** かっこの中は、beatoraja の Gauge Auto Shift での名前 */
+const GAUGE_SHIFT_CHOICES: { id: GaugeShift; label: string; note: string }[] = [
+  { id: 'end', label: 'その場で終了', note: 'STAGE FAILED になる（NONE）' },
+  { id: 'under', label: '下のゲージへ', note: '選んだゲージから下で、クリアできるいちばん上のゲージになる（SELECT TO UNDER）' },
+  { id: 'groove', label: 'NORMAL へ', note: 'EX-HARD からも、すぐ NORMAL になる（SURVIVAL TO GROOVE）' },
+  { id: 'best', label: 'いちばん上のゲージ', note: '選んだゲージに関係なく、クリアできるいちばん上のゲージになる（BEST CLEAR）' },
+  { id: 'continue', label: '最後まで流す', note: '0のまま続け、最後に FAILED になる（CONTINUE）' },
+];
+
 /** 判定・ゲージ・判定文字の設定 */
 export function JudgePanel({
   settings,
@@ -25,7 +34,7 @@ export function JudgePanel({
   return (
     <div className="panel">
       <div className="panel-header">
-        <h2 className="panel-title">打鍵判定・仮想ゲージ（完走保証）・判定文字スキン</h2>
+        <h2 className="panel-title">打鍵判定・仮想ゲージ・判定文字スキン</h2>
         <label className="toggle-chip">
           <input
             type="checkbox"
@@ -43,8 +52,8 @@ export function JudgePanel({
         {(
           [
             { id: 'normal', label: 'NORMAL (80%)' },
-            { id: 'hard', label: 'HARD (完走保証)' },
-            { id: 'ex-hard', label: 'EX-HARD (完走保証)' },
+            { id: 'hard', label: 'HARD' },
+            { id: 'ex-hard', label: 'EX-HARD' },
           ] as { id: GaugeType; label: string }[]
         ).map((g) => (
           <button
@@ -57,6 +66,23 @@ export function JudgePanel({
             {g.label}
           </button>
         ))}
+      </div>
+
+      <div className="inline-row" style={{ marginBottom: 10 }}>
+        <span className="panel-sub">ゲージが0になったら:</span>
+        {GAUGE_SHIFT_CHOICES.map((g) => (
+          <button
+            key={g.id}
+            className={`pill ${settings.gaugeShift === g.id ? 'active' : ''}`}
+            style={{ padding: '3px 9px', fontSize: 12 }}
+            disabled={!settings.judgeEnabled}
+            aria-pressed={settings.gaugeShift === g.id}
+            onClick={() => setSettings((s) => ({ ...s, gaugeShift: g.id }))}
+          >
+            {g.label}
+          </button>
+        ))}
+        <span className="panel-sub">{GAUGE_SHIFT_CHOICES.find((g) => g.id === settings.gaugeShift)?.note}。次に始めるときから</span>
       </div>
 
       <div className="inline-row" style={{ marginBottom: 10 }}>

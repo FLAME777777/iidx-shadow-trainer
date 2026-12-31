@@ -87,6 +87,7 @@ describe('大会', () => {
     expect(edit({ startedAt: 'x' })).toContain('期間');
     expect(edit({ initialRate: 0.9 })).toContain('等倍');
     expect(edit({ initialGaugeType: 'hard' })).toContain('ゲージ');
+    expect(edit({ gaugeShift: 'under' })).toContain('切り替え');
     expect(edit({ controls: [{ type: 'pause', atInput: 0, watermarkMs: 0, chartMs: 0 }] })).toContain('止めたり');
   });
 

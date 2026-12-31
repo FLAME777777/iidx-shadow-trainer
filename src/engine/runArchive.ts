@@ -1,4 +1,5 @@
 import { sanitizeHistoryEntry } from './analytics';
+import { movesGauge } from './gaugeShift';
 import { isJudgeTiming, isJudgeWindows } from './judge';
 import { computeChartHash } from './chartHash';
 import { STORAGE_NAMESPACE } from './identity';
@@ -104,6 +105,7 @@ export function parseBundle(raw: unknown): RunBundle {
   if (timing !== undefined && !(isJudgeTiming(timing?.id) && isJudgeWindows(timing.windows))) {
     throw new Error('判定幅が不正です。');
   }
+  if (record.gaugeShift !== undefined && !movesGauge(record.gaugeShift)) throw new Error('ゲージの設定が不正です。');
   const times = [record.finalWatermarkMs, ...record.controls.map((c) => c.watermarkMs)];
   if (
     !isChartTime(record.start.chartMs) ||

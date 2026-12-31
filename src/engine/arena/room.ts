@@ -243,6 +243,7 @@ export class ArenaRoom {
       if (record.chartHash !== seat.chartHash) problems.push('この対戦の譜面ではありません');
       if (record.initialRate !== 1) problems.push('速度を変えています');
       if (record.initialGaugeType !== chart.gaugeType) problems.push('ゲージが違います');
+      if (record.gaugeShift !== undefined) problems.push('ゲージの自動の切り替えを使っています');
       if (JSON.stringify(record.judgeTiming?.windows) !== JSON.stringify(JUDGE_TIMINGS[chart.judgeTiming])) problems.push('判定幅が違います');
       if (record.controls.some((c) => c.type === 'pause')) problems.push('途中で止めています');
       if (Math.abs(Date.parse(record.startedAt) - this.startAt!) > CLOCK_SLACK_MS) problems.push('この対戦の時間のプレイではありません');

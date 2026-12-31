@@ -18,10 +18,11 @@ afterEach(() => {
 
 const pad = ({ keys = [], axis = 0, id = 'IIDX' }: Frame) => ({ id, axes: [axis, 0], timestamp: now - 1, buttons: Array.from({ length: 12 }, (_, i) => ({ pressed: keys.includes(i) })) });
 
-function play(playing: boolean, frames: Frame[], before?: (m: ControllerManager) => void) {
+function play(playing: boolean, frames: Frame[], before?: (m: ControllerManager) => void, isOver = false) {
   const log: string[] = [];
   const actions: ControllerActions = {
     isPlaying: () => playing,
+    isOver: () => isOver,
     onTogglePlay: () => log.push('再生'),
     onStopSong: () => log.push('終わらせる'),
     onToggleSudden: () => log.push('SUD+'),
@@ -79,6 +80,14 @@ describe('コントローラーの読み取り（出入口を分ける前後で�
     // ほかの組み合わせと、止まっている間は、終わらせない
     for (const keys of [[8], [9], [10], [9, 10], [11, 9]]) expect(log(hold(3000, keys))).not.toContain('終わらせる');
     expect(log(hold(3000), false)).not.toContain('終わらせる');
+  });
+
+  it('最後のノーツの後は、E1 か E2 を1回押すだけで終わる。SUDDEN+ や FHS は動かない', () => {
+    const over = (...frames: Frame[]) => play(true, [{}, ...frames], undefined, true).log.slice(1);
+    expect(over({ keys: [8] })).toEqual(['終わらせる']);
+    expect(over({ keys: [9] })).toEqual(['終わらせる']);
+    expect(over({ keys: [8, 9] })).toEqual(['終わらせる']);
+    expect([over({ keys: [10] }), over({ keys: [11] })]).toEqual([[], []]);
   });
 
   it('E1＋皿でカバー、E4＋E2 で FHS。鍵盤の打鍵には入らない', () => {

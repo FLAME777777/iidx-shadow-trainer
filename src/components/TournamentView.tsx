@@ -143,7 +143,7 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
     const draw = needsDraw(t, placement) ? () => nextDraw(t.id, song.chartHash, me.id) : null;
     const seed = draw?.();
     onBorrowSetup();
-    onUpdateSettings((s) => ({ ...s, placement, ...(seed === undefined ? {} : { placementSeed: seed }), gaugeType: t.rules.gaugeType, judgeTiming: t.rules.judgeTiming, playbackRate: 1, judgeEnabled: true }));
+    onUpdateSettings((s) => ({ ...s, placement, ...(seed === undefined ? {} : { placementSeed: seed }), gaugeType: t.rules.gaugeType, gaugeShift: 'continue', judgeTiming: t.rules.judgeTiming, playbackRate: 1, judgeEnabled: true }));
     onPlayBms(base);
     onAttempt(draw && { target: base, draw });
     return null;

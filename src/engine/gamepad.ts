@@ -76,8 +76,10 @@ export interface ControllerActions {
   menu?: () => MenuActions | null;
   isPlaying: () => boolean;
   onTogglePlay: () => void;
-  /** 曲を終わらせる。続きからは始められない */
-  onStopSong: () => void;
+  /** 最後のノーツが終わっているか */
+  isOver?: () => boolean;
+  /** 曲を終わらせる。続きからは始められない。chord は、押し始めに FHS を切り替えた E1＋E2 で終わらせたか */
+  onStopSong: (chord: boolean) => void;
   onToggleSudden: () => void;
   onToggleFhs: () => void;
   onAdjustCoverByScratch: (deltaSteps: number) => void;
@@ -280,6 +282,10 @@ export class ControllerManager {
     const e2Down = this.isPressed(gp, this.mapping.e2);
     const e4Down = this.isPressed(gp, this.mapping.e4);
 
+    /** 最後のノーツの後は、E1 か E2 を押せば、すぐリザルトへ進む（beatoraja と同じ） */
+    const skip = playing && (e1Down || e2Down) && actions.isOver?.() === true;
+    if (skip) actions.onStopSong(this.prevFhsChord && e1Down && e2Down);
+
     const modifierDown = e1Down || (playing && e4Down);
     const menu = actions.menu?.() ?? null;
     const modifierRising = (!menu && rising(this.mapping.e1)) || (playing && rising(this.mapping.e4));
@@ -324,14 +330,14 @@ export class ControllerManager {
     this.scratchWasActive = scratchActive;
 
     const fhsChord = (!menu && e1Down && e2Down) || (e4Down && e2Down);
-    if (fhsChord && !this.prevFhsChord) {
+    if (fhsChord && !this.prevFhsChord && !skip) {
       actions.onToggleFhs();
       this.modifierComboUsed = true;
       this.e4IdleComboUsed = true;
     }
     this.prevFhsChord = fhsChord;
 
-    if (modifierRising && !fhsChord) {
+    if (modifierRising && !fhsChord && !skip) {
       if (nowMs - this.lastModifierTapMs <= 320 && !this.modifierComboUsed) {
         actions.onToggleSudden();
         this.lastModifierTapMs = 0;
@@ -372,12 +378,12 @@ export class ControllerManager {
     }
 
     // 始めるのと、始まる前の空白を取りやめるのは E3。曲を終わらせるのは E1＋E2 の長押し（beatoraja と同じ）
-    if (!playing || !e1Down || !e2Down) this.stopSinceMs = null;
+    if (!playing || skip || !e1Down || !e2Down) this.stopSinceMs = null;
     else {
       this.stopSinceMs ??= nowMs;
       if (nowMs - this.stopSinceMs > STOP_HOLD_MS) {
         this.stopSinceMs = Infinity;
-        actions.onStopSong();
+        actions.onStopSong(true);
       }
     }
     if (!playing && rising(this.mapping.e3)) actions.onTogglePlay();

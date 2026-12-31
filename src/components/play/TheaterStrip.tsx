@@ -60,8 +60,8 @@ export function TheaterStrip({
         {settings.judgeEnabled && (
           <Live store={judgeStore}>{(liveJudge) => (
           <span className="mono-accent">
-            {settings.gaugeType.toUpperCase()} {liveJudge.gauge.toFixed(0)}%
-            {liveJudge.gaugeDead ? ' [DEAD・完走継続]' : ''} ／ EX {liveJudge.exScore} (
+            {liveJudge.gaugeType.toUpperCase()} {liveJudge.gauge.toFixed(0)}%
+            {liveJudge.gaugeDead ? ' [DEAD]' : ''} ／ EX {liveJudge.exScore} (
             {liveJudge.djLevel}) ／{' '}
             <span className="fs-fast">F:{liveJudge.fastCount}</span>{' '}
             <span className="fs-slow">S:{liveJudge.slowCount}</span>
