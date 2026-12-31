@@ -41,6 +41,7 @@ import { JUDGE_OFFSET_MAX, JUDGE_OFFSET_MIN } from './engine/limits';
 import { PlaySession } from './engine/playSession';
 import { randomSeed } from './engine/prng';
 import { STAGE_FAILED_MS } from './engine/quickRetry';
+import type { Retry } from './engine/quickRetry';
 import { computeEffectiveWhite, computeGreenFromHiSpeed, greenRange, numbersOnCover, startHiSpeed } from './engine/renderer';
 import type { RunBundle, RunOutcome, RunRecord } from './engine/runTypes';
 import { buildPlayResult } from './playResult';
@@ -366,7 +367,7 @@ export default function App() {
     arenaClient.send({ type: 'retire' });
   };
 
-  const { endSong, pausePlayback, startPlayback, cancelStartRef, togglePlay, holdCountdown, endStartPause, startPoint, startPauseRef, cancelWaitingStart, isPreparing, isPausing } = usePlayback({ retireMatch, audioRef, session, setIsPlaying, menu, setActiveTab, matchRef, chartRef, pendingChangesRef, bmsSoundPendingRef, loopRangeRef, setLiveJudge, settingsRef, liveRateRef, clockMapRef, lastRunRef, frameLog });
+  const { pausable, endSong, pausePlayback, startPlayback, cancelStartRef, togglePlay, holdCountdown, endStartPause, startPoint, startPauseRef, cancelWaitingStart, isPreparing, isPausing } = usePlayback({ retireMatch, audioRef, session, setIsPlaying, menu, setActiveTab, matchRef, chartRef, pendingChangesRef, bmsSoundPendingRef, loopRangeRef, setLiveJudge, settingsRef, liveRateRef, clockMapRef, lastRunRef, frameLog });
 
   // 開始の合図が届いたら、部屋の譜面と設定に切り替える。実際に始めるのは、譜面ができてから
   const { room, myId } = arenaState;
@@ -380,7 +381,8 @@ export default function App() {
     if (drawPlacement) return retryShuffled();
     setPlayResult(null);
     handleReset();
-    startPlayback();
+    // 始まる前の空白から
+    togglePlay();
   };
   const retryShuffled = () => {
     setPlayResult(null);
@@ -418,12 +420,13 @@ export default function App() {
     const timer = window.setTimeout(() => setStageFailed(false), STAGE_FAILED_MS);
     return () => window.clearTimeout(timer);
   }, [stageFailed]);
-  const failedShown = playResult !== null && replayBundle === null && (stageFailed || playResult.summary.clearLamp === 'FAILED');
-  const failedShownRef = useRef(failedShown);
+  const failedShown = playResult === null || replayBundle !== null ? null : stageFailed ? 'stage' : playResult.summary.clearLamp === 'FAILED' ? 'result' : null;
+  const failedShownRef = useRef<'stage' | 'result' | null>(failedShown);
   failedShownRef.current = failedShown;
-  const quickRetry = () => {
+  const quickRetry = (kind: Retry) => {
     setStageFailed(false);
-    retrySame();
+    if (kind === 'shuffled' && RANDOM_PLACEMENTS.includes(settings.placement)) retryShuffled();
+    else retrySame();
   };
 
   /** リザルトを開いているときの E3（同じ配置）と E4（違う配置）。リプレイを見ている間は効かせない */
@@ -702,6 +705,8 @@ export default function App() {
   const effectiveWhite = computeEffectiveWhite(settings);
   const currentLevelMeta = getLevelMeta(genConfig.level);
   const currentBand = configBandLabel(genConfig);
+  /** 再生中で、一時停止を使えないモード */
+  const noPause = isPlaying && !pausable();
   const hsScale = fit.canvas.height * fit.lane.px;
   const speedGreens = greenRange(chart, liveRate, liveHiSpeed, effectiveWhite);
   const isTheaterActive = settings.theaterMode || (settings.theaterAutoOnPlay && isPlaying);
@@ -752,13 +757,13 @@ export default function App() {
               >
                 サイド: {settings.side}
               </button>
-              <button className="btn extra" onClick={handleOpenCalibration}>
+              <button className="btn extra" disabled={noPause} onClick={handleOpenCalibration}>
                 オフセット校正
               </button>
               <button className="btn extra" onClick={() => setShowControllerModal(true)}>
                 フェニワン設定
               </button>
-              {settings.judgeEnabled && (
+              {settings.judgeEnabled && !noPause && (
                 <Live store={judgeStore} pick={(j) => j.judgedCount > 0}>
                   {(hasResult) => hasResult && (
                 <button
@@ -773,8 +778,8 @@ export default function App() {
                   )}
                 </Live>
               )}
-              <button className="btn btn-primary" onClick={togglePlay}>
-                {isPreparing ? '準備中…' : isPausing ? '開始を取りやめる (E3 / Space)' : isPlaying ? '一時停止 (Space)' : '再生スタート (E3 / Space)'}
+              <button className="btn btn-primary" disabled={noPause && matchRef.current !== null} onClick={noPause ? stopSong : togglePlay}>
+                {noPause ? (matchRef.current ? '対戦中' : '曲を終わらせる (E2+E3)') : isPreparing ? '準備中…' : isPausing ? '開始を取りやめる (E3 / Space)' : isPlaying ? '一時停止 (Space)' : '再生スタート (E3 / Space)'}
               </button>
               <button className="btn btn-danger" onClick={handleReset}>
                 先頭へ戻す

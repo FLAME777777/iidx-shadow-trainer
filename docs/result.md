@@ -42,5 +42,5 @@
 
 ## すぐにもう一度
 
-- E2+E3 で曲を終わらせると、STAGE FAILED の後にリザルトが出る。FAILED の間に押し続けると、同じ譜面をもう一度（`docs/specs/play-aids.md` の AID-005・007）。
+- E2+E3 で曲を終わらせると、STAGE FAILED の後にリザルトが出る。FAILED の間は、E1 で違う配置、E2 か E2+E3 の長押しで同じ配置をもう一度（`docs/specs/play-aids.md` の AID-005・007）。
 - 「同じ配置でもう一度」（E3）と「違う配置でもう一度」（E4）。違う配置は、RANDOM・R-RANDOM・S-RANDOM・H-RANDOM・ガチS乱を選んでいるときに使える。

@@ -6,6 +6,7 @@ import { ClockMap } from '../engine/clock';
 import type { FrameLog } from '../engine/frameLog';
 import { beatToTimeMs } from '../engine/generator';
 import type { HoldMenu } from '../engine/holdMenu';
+import { canPause } from '../engine/pauseRule';
 import type { PlaySession } from '../engine/playSession';
 import type { RunBundle } from '../engine/runTypes';
 import { StartPause } from '../engine/startPause';
@@ -119,11 +120,14 @@ export function usePlayback({
     return true;
   };
 
+  const pausable = () => canPause({ inMatch: matchRef.current !== null, isBms: chartRef.current.source !== undefined && chartRef.current.source.practiceOf === undefined, startKind: session.startKind });
+
   const togglePlay = () => {
     const engine = audioRef.current;
     if (!engine) return;
     // 打鍵の途中で触れてしまっても、対戦は止めない。やめるときは「棄権」を押す
     if (matchRef.current) return;
+    if (engine.isPlaying() && !pausable()) return;
     if (engine.isPlaying() || cancelStartRef.current) {
       pausePlayback();
     } else if (startedChartRef.current !== chartRef.current || pendingChangesRef.current > 0) {
@@ -187,5 +191,5 @@ export function usePlayback({
     setIsPlaying(true);
   };
 
-  return { endSong, pausePlayback, startPlayback, cancelStartRef, togglePlay, holdCountdown, endStartPause, startPoint, startPauseRef, cancelWaitingStart, isPreparing, isPausing };
+  return { pausable, endSong, pausePlayback, startPlayback, cancelStartRef, togglePlay, holdCountdown, endStartPause, startPoint, startPauseRef, cancelWaitingStart, isPreparing, isPausing };
 }

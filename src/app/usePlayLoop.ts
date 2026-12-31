@@ -53,8 +53,8 @@ interface PlayLoopInput {
   setLiveGreen: (next: number | ((prev: number) => number)) => void;
   enterHeldRef: RefObject<boolean>;
   setStartHeld: (held: boolean) => void;
-  /** FAILED の画面かリザルトが出ている */
-  failedShownRef: RefObject<boolean>;
+  /** 出ている FAILED の画面 */
+  failedShownRef: RefObject<'stage' | 'result' | null>;
 }
 
 /** 画面の更新ごとに、コントローラーを読み、譜面を描き、見逃しを判定する */
@@ -139,8 +139,11 @@ export function usePlayLoop({
 
       input.setPlaying(viewRef.current === 'play' && Boolean(engine?.isPlaying()));
       if (controller && engine) input.eachChange((atMs) => controller.poll(atMs ?? nowMs, padActions(pad, engine, controller, atMs ?? nowMs), atMs));
-      const stopHeld = controller?.isHeld('e2') === true && controller.isHeld('e3');
-      if (quickRetry.tick(viewRef.current === 'play' && failedShownRef.current, stopHeld, perfNow)) actionsRef.current.quickRetry();
+      if (controller) {
+        const held = { e1: controller.isHeld('e1'), e2: controller.isHeld('e2'), e3: controller.isHeld('e3') };
+        const retry = quickRetry.tick(viewRef.current === 'play' ? failedShownRef.current : null, held, perfNow);
+        if (retry) actionsRef.current.quickRetry(retry);
+      }
 
       const canvas = canvasRef.current;
       if (viewRef.current === 'play' && canvas && engine) {
