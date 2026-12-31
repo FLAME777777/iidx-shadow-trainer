@@ -1,4 +1,4 @@
-/** AID-001〜007 の自動検証。ノーツの厚さ・数字・ハイスピードの目盛り・始まりの案内・中断を、本物の PC版で確かめる。`node tools/verify/aids.mjs [画面写しの保存先]` */
+/** AID-001〜008 の自動検証。ノーツの厚さ・数字・ハイスピードの目盛り・始まりの案内・中断を、本物の PC版で確かめる。`node tools/verify/aids.mjs [画面写しの保存先]` */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,20 +8,28 @@ import { openApp, sleep } from './app.mjs';
 const [, , shots = '', part] = process.argv;
 if (!part) {
   // 互いに関係しない組に分けて、同時に流す
-  const codes = await Promise.all(['play', 'stop', '11', '20', 'views'].map((p) => new Promise((r) => spawn(process.execPath, [process.argv[1], shots, p], { stdio: 'inherit' }).on('exit', r))));
+  const codes = await Promise.all(['play', 'stop', 'retry', 'bms', '11', '20', 'views'].map((p) => new Promise((r) => spawn(process.execPath, [process.argv[1], shots, p], { stdio: 'inherit' }).on('exit', r))));
   process.exit(codes.every((c) => c === 0) ? 0 : 1);
 }
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'shadow-aids-'));
+if (part === 'bms') {
+  // 公式の譜面は使わず、その場で作る
+  const songs = path.join(data, 'songs');
+  fs.mkdirSync(songs);
+  const notes = Array.from({ length: 40 }, (_, i) => `#${String(i + 1).padStart(3, '0')}${['11', '12', '13', '14', '15', '18', '19', '16'][i % 8]}:01010101`);
+  fs.writeFileSync(path.join(songs, 'verify.bms'), ['#PLAYER 1', '#TITLE VERIFY SONG', '#ARTIST NONE', '#BPM 150', '#PLAYLEVEL 5', '#RANK 3', '#TOTAL 200', ...notes].join('\r\n'));
+  fs.writeFileSync(path.join(data, 'song-folders.json'), JSON.stringify([{ id: 1, path: songs }]));
+}
 const checks = [];
 const check = (name, ok, seen) => (checks.push(ok), console.log(ok ? '合格' : '不合格', name, JSON.stringify(seen ?? '')));
 const LIB = `const all=q=>[...document.querySelectorAll(q)];const click=t=>all('button').find(b=>b.innerText.trim().startsWith(t))?.click();const until=async(f,ms=15000)=>{const end=performance.now()+ms;while(performance.now()<end){const v=await f();if(v)return v;await sleep(30)}throw new Error('こない: '+f)};
-const playing=()=>all('button').some(b=>b.innerText.startsWith('一時停止'));window.held??={};
+const playing=()=>all('button').some(b=>b.innerText.startsWith('一時停止'));window.held??={};const blank=()=>all('button').some(b=>b.innerText.startsWith('開始を取りやめる'));
 const pad=async(...on)=>{const {nowSec}=await invoke('clock');for(let button=0;button<12;button++)if(on.includes(button)!==!!held[button]){held[button]=on.includes(button);NATIVE({kind:'button',button,down:held[button],atSec:nowSec})}await sleep(120)};
 const canvas=()=>document.querySelector('.playfield-canvas');
 const count=(test,box)=>{const c=canvas(),x=Math.round(c.width*box[0]),y=Math.round(c.height*box[1]);const d=c.getContext('2d').getImageData(x,y,Math.round(c.width*box[2])-x,Math.round(c.height*box[3])-y).data;let n=0;for(let i=0;i<d.length;i+=4)if(test(d[i],d[i+1],d[i+2]))n++;return n};
 const green=(r,g,b)=>g>180&&r<120&&b<170;const gold=(r,g,b)=>r>200&&g>150&&g<215&&b<120;
 /* SUDDEN+ のすぐ下の、矢印が出る高さ */const ARROW=[0,0.215,1,0.25];const list=()=>{const e=document.querySelector('.hs-list');if(!e)return null;const a=e.getBoundingClientRect(),m=e.querySelector('i').getBoundingClientRect(),t=e.querySelector('.hs-list-bar > div').getBoundingClientRect(),c=canvas().getBoundingClientRect();return {gap:Math.round(Math.min(Math.abs(a.left-c.right),Math.abs(a.right-c.left))),width:a.width/innerHeight*1080,height:a.height/innerHeight*1080,inside:a.left>=0&&a.right<=innerWidth&&a.top>=0&&a.bottom<=innerHeight,at:(t.bottom-(m.top+m.bottom)/2)/t.height,now:e.querySelector('.hs-list-now b').innerText,numbers:!!e.querySelector('.hs-list-numbers')}};`;
-const app = await openApp(data, { port: 9480 + ['play', 'stop', '11', '20', 'views'].indexOf(part) });
+const app = await openApp(data, { port: 9480 + ['play', 'stop', 'retry', 'bms', '11', '20', 'views'].indexOf(part) });
 await app.ready();
 const run = (code) => app.run(LIB + code);
 const size = (width, height) => app.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
@@ -74,14 +82,41 @@ try {
   await sleep(300);
   await shot('中断のリザルト');
   check('約2秒でリザルトへ進み、FAILED と途中までの結果が出る', Math.abs(shown[0] - 1950) < 250 && shown[1] === 'FAILED' && shown[2], shown);
-  const again = await run(`await sleep(800);all('button').find(b=>b.innerText.startsWith('始める前の画面へ')).click();await sleep(400);const bar=document.querySelector('.hud-column').innerText.match(/MEASURE\\s+(\\d+)/)?.[1];if(document.querySelector('.settings-overlay')){await pad(8);await pad()}await pad(10);await pad();const blank=!!(await until(()=>all('button').find(b=>b.innerText.startsWith('開始を取りやめる'))));await until(playing);return [bar,blank]`);
+  const again = await run(`await sleep(800);all('button').find(b=>b.innerText.startsWith('始める前の画面へ')).click();await sleep(400);const bar=document.querySelector('.hud-column').innerText.match(/MEASURE\\s+(\\d+)/)?.[1];if(document.querySelector('.settings-overlay')){await pad(8);await pad()}await pad(10);await pad();const waits=!!(await until(blank));await until(playing);return [bar,waits]`);
   check('閉じて始めると、続きからではなく先頭から', again[0] === '0' && again[1], again);
-  const retried = await run(`await sleep(2500);${hit}await pad(9,10);await until(()=>${failed});const f=performance.now();await until(playing);const r=performance.now();await sleep(3500);const still=playing();await pad();return [Math.round(r-f),still]`);
-  check('押し続けると、FAILED が出てから1秒でやり直し、押したままでも終わらない', Math.abs(retried[0] - 1000) < 200 && retried[1], retried);
+  const retried = await run(`await sleep(2500);${hit}await pad(9,10);await until(()=>${failed});const f=performance.now();await until(blank);const r=performance.now();await until(playing);const p=performance.now();await sleep(3500);const still=playing();await pad();return [Math.round(r-f),Math.round(p-r),still]`);
+  check('押し続けると、FAILED が出てから1秒でやり直す。3秒の空白をはさみ、押したままでも終わらない', Math.abs(retried[0] - 1000) < 200 && Math.abs(retried[1] - 3000) < 250 && retried[2], retried);
   const after = await run(`${green}${hit}await pad(9,10);await pad();await until(()=>document.querySelector('.result-page'));await sleep(500);return g`);
   check('緑数字を引き継ぐ', after === before, [before, after]);
   const runs = await run(`return await new Promise(ok=>{const q=indexedDB.open('iidx-shadow-trainer-runs-v1');q.onsuccess=()=>{const g=q.result.transaction('runs').objectStore('runs').getAll();g.onsuccess=()=>{ok(g.result.map(r=>[r.outcome,r.chartHash,r.placementSeed].join()));q.result.close()}}})`);
   check('3回とも中断の記録になり、同じ譜面・同じ配置', runs.length === 3 && new Set(runs).size === 1 && runs[0].startsWith('interrupted'), runs);
+  } else if (part === 'retry') {
+  // E1 は違う配置、E2 は同じ配置。STAGE FAILED が消えるときは 0.5 秒で足りる
+  await settings({ placement: 'random', placementSeed: 4242, suddenEnabled: false, lift: 0 });
+  const failed = `!!document.querySelector('.stage-failed')`;
+  const seed = `(async()=>{const s=await invoke('settings_load');return JSON.parse(s[Object.keys(s).find(k=>k.endsWith('play-settings-v1'))]).placementSeed})()`;
+  const stop = `await until(playing);await sleep(300);await pad(9,10);await pad();await until(()=>${failed});`;
+  await run(`await pad(10);await pad();`);
+  const same = await run(`${stop}await sleep(200);await pad(9);const early=blank();await pad();await until(blank);await sleep(300);return [early,await ${seed}]`);
+  check('E2 は、離したときに同じ配置で始まる', !same[0] && same[1] === 4242, same);
+  const held = await run(`await pad(8);const open=!!(await until(()=>document.querySelector('.settings-overlay')));await sleep(3500);const waits=blank()&&!playing();await pad();return [open,waits]`);
+  check('やり直しの空白でも、E1 で設定が開き、その間は進まない', held[0] && held[1], held);
+  const other = await run(`${stop}await sleep(200);await pad(8);await pad();await until(blank);await sleep(500);return await ${seed}`);
+  check('E1 は、違う配置で始まる', other !== 4242, other);
+  const close = await run(`${stop}const t=performance.now();await sleep(1150);await pad(9,10);const h=performance.now();await until(blank,4000);const r=performance.now();await pad();return [Math.round(r-t),Math.round(r-h),document.querySelector('.result-page')===null,await ${seed}]`);
+  check('STAGE FAILED が消えるときに 0.5 秒以上押していれば、同じ配置で始まる', close[1] >= 450 && close[1] < 950 && Math.abs(close[0] - 2000) < 250 && close[2] && close[3] === other, close);
+  const short = await run(`${stop}await sleep(1650);await pad(9,10);await until(()=>document.querySelector('.result-page'));await pad();await sleep(1200);return [!!document.querySelector('.result-page'),blank()]`);
+  check('0.5 秒に足りずに離せば、リザルトのまま', short[0] && !short[1], short);
+  } else if (part === 'bms') {
+  await settings({ suddenEnabled: false, lift: 0 });
+  const open = `click('← ホーム');await sleep(400);const go=await until(()=>all('button').find(b=>/^BMS 選曲$/.test(b.innerText.trim())&&b.offsetParent));go.click();(await until(()=>all('.bms-row').find(b=>b.innerText.includes('VERIFY SONG')))).click();`;
+  await run(`${open}(await until(()=>all('button').find(b=>b.innerText.startsWith('この譜面を練習する')))).click();await sleep(500);if(document.querySelector('.settings-overlay')){await pad(8);await pad()}await pad(10);await pad();await until(()=>all('button').some(b=>b.innerText.startsWith('曲を終わらせる')));await sleep(3500)`);
+  const ending = `all('button').some(b=>b.innerText.startsWith('曲を終わらせる'))`;
+  const space = await run(`const key=t=>{NATIVE({kind:'key',scan:0x39,down:t==='keydown',atSec:performance.now()/1000});window.dispatchEvent(new KeyboardEvent(t,{code:'Space',bubbles:true,cancelable:true}))};key('keydown');key('keyup');await sleep(400);return [${ending},playing(),all('button').some(b=>b.innerText.startsWith('リザルト表示')),all('button').find(b=>b.innerText.startsWith('オフセット校正')).disabled]`);
+  await shot('BMS');
+  check('BMS では、Space でも画面のボタンでも一時停止できない', space[0] && !space[1] && !space[2] && space[3], space);
+  const ended = await run(`click('曲を終わらせる');await until(()=>document.querySelector('.stage-failed'));await until(()=>document.querySelector('.result-page'));return document.querySelector('.result-lamp').innerText`);
+  check('BMS でも、画面のボタンで曲を終わらせられる', ended === 'FAILED', ended);
   } else if (part !== 'views') {
   // ノーツの厚さ。画素の境目に重なった分も、色の濃さで数える
   const thick = `const c=canvas(),d=c.getContext('2d').getImageData(0,0,c.width,Math.round(c.height*0.8)),runs=[];for(let x=2;x<c.width-2;x++){let n=0;for(let y=0;y<=d.height;y++){const i=(y*c.width+x)*4;const v=y<d.height&&d.data[i]>30&&d.data[i+1]<60&&Math.abs(d.data[i]-d.data[i+2])<30?d.data[i]/255:0;if(v)n+=v;else{if(n>1)runs.push(n);n=0}}}runs.sort((a,b)=>a-b);return runs[runs.length>>1]`;

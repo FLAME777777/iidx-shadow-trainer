@@ -86,6 +86,11 @@ export class PlaySession {
     this.onRun = onRun;
   }
 
+  /** 今のプレイの始め方。始めていなければ null */
+  public get startKind(): RunStartKind | null {
+    return this.run?.startKind ?? null;
+  }
+
   public get pressCount(): number {
     return this.log.pressCount;
   }

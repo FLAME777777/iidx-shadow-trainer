@@ -1,4 +1,5 @@
 import type { ControllerActions } from '../engine/gamepad';
+import type { Retry } from '../engine/quickRetry';
 import type { RunOutcome } from '../engine/runTypes';
 import type { PlaySettings } from '../engine/types';
 
@@ -7,8 +8,8 @@ export interface PlayActions {
   togglePlay: () => void;
   /** 曲を途中で終わらせて、FAILED の画面へ進む */
   stopSong: () => void;
-  /** FAILED が出ている間、E2＋E3 を押し続けたとき */
-  quickRetry: () => void;
+  /** FAILED が出ている間の、コントローラーからのやり直し */
+  quickRetry: (kind: Retry) => void;
   toggleFhsMode: () => void;
   updateWhiteCover: (patch: Partial<Pick<PlaySettings, 'suddenPlus' | 'suddenEnabled' | 'lift'>>) => void;
   adjustHiSpeedByStep: (direction: 1 | -1) => void;
