@@ -253,3 +253,20 @@ describe('判定幅の設定', () => {
     expect(() => parseBundle(raw)).toThrow('判定幅');
   });
 });
+
+describe('曲を途中で終わらせる', () => {
+  it('中断の記録が1つ残り、続きからは始まらない。判定の結果は、次に始めるまで残る', () => {
+    const { session, bundles } = makeSession();
+    const chart = generateChart(DEFAULT_GENERATOR_CONFIG);
+    session.loadChart(chart, 'regular', 1, 'normal');
+    session.resume(0);
+    for (const i of humanInputs(chart, 5).filter((x) => x.chartMs < 12_000)) session.input(i, true);
+    session.stop(12_000);
+    expect(bundles.map((b) => b.record.outcome)).toEqual(['interrupted']);
+    expect(session.judge.getSnapshot().judgedCount).toBeGreaterThan(0);
+    session.resume(12_000);
+    session.pause(13_000);
+    expect(bundles.length).toBe(1);
+    expect(verifyReplay(bundles[0]).matches).toBe(true);
+  });
+});

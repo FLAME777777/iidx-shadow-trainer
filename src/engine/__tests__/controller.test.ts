@@ -24,6 +24,7 @@ function play(playing: boolean, frames: Frame[], before?: (m: ControllerManager)
     isPlaying: () => playing,
     isStarting: () => starting,
     onTogglePlay: () => log.push('再生'),
+    onStopSong: () => log.push('終わらせる'),
     onToggleSudden: () => log.push('SUD+'),
     onToggleFhs: () => log.push('FHS'),
     onAdjustCoverByScratch: (n) => log.push(`カバー${n}`),
@@ -69,12 +70,12 @@ describe('コントローラーの読み取り（出入口を分ける前後で�
     expect(play(false, [{}, { keys: [10] }, {}, { keys: [11] }, {}]).log).toEqual(['接続 IIDX', '再生', '作り直す']);
   });
 
-  it('曲の中断は E2＋E3。E3 だけでは止まらず、どちらを先に押しても1回だけ', () => {
+  it('曲を終わらせるのは E2＋E3。E3 だけでは終わらず、どちらを先に押しても1回だけ', () => {
     const only = (playing: boolean, frames: Frame[]) => play(playing, [{}, ...frames, {}]).log.slice(1);
     expect(only(true, [{ keys: [10] }])).toEqual([]);
     expect(only(true, [{ keys: [9] }])).toEqual([]);
-    expect(only(true, [{ keys: [9] }, { keys: [9, 10] }, { keys: [9, 10] }, { keys: [10] }])).toEqual(['再生']);
-    expect(only(true, [{ keys: [10] }, { keys: [9, 10] }, { keys: [9] }])).toEqual(['再生']);
+    expect(only(true, [{ keys: [9] }, { keys: [9, 10] }, { keys: [9, 10] }, { keys: [10] }])).toEqual(['終わらせる']);
+    expect(only(true, [{ keys: [10] }, { keys: [9, 10] }, { keys: [9] }])).toEqual(['終わらせる']);
     // 始まる前の空白は、E3 だけでも E2＋E3 でも取りやめる
     expect(play(false, [{}, { keys: [9] }, { keys: [9, 10] }, {}], undefined, true).log.slice(1)).toEqual(['再生']);
     // 中断した指を離しきる前に、また始まらない

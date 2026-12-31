@@ -109,6 +109,16 @@ export function usePlayback({
     setIsPausing(true);
   };
 
+  /** 曲を途中で終わらせる。終わらせたら true。対戦は止められない */
+  const endSong = (): boolean => {
+    const engine = audioRef.current;
+    if (!engine?.isPlaying() || matchRef.current) return false;
+    session.stop(engine.pause());
+    engine.reset();
+    setIsPlaying(false);
+    return true;
+  };
+
   const togglePlay = () => {
     const engine = audioRef.current;
     if (!engine) return;
@@ -177,5 +187,5 @@ export function usePlayback({
     setIsPlaying(true);
   };
 
-  return { pausePlayback, startPlayback, cancelStartRef, togglePlay, holdCountdown, endStartPause, startPoint, startPauseRef, cancelWaitingStart, isPreparing, isPausing };
+  return { endSong, pausePlayback, startPlayback, cancelStartRef, togglePlay, holdCountdown, endStartPause, startPoint, startPauseRef, cancelWaitingStart, isPreparing, isPausing };
 }

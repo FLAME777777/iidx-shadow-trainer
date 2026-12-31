@@ -79,7 +79,7 @@ export function ControllerBar({
           <span className="kbd">E1/E4+E2</span>FHS切替(緑数字固定)
         </span>
         <span>
-          <span className="kbd">E3</span>再生　<span className="kbd">E2+E3</span>中断
+          <span className="kbd">E3</span>再生　<span className="kbd">E2+E3</span>曲を終わらせる
         </span>
       </div>
       )}

@@ -353,6 +353,20 @@
   line-height: 1.4;
 }
 
+/* 曲を途中で終わらせた直後 */
+.stage-failed {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  background: #000;
+  color: #e2e8f0;
+  font-size: 6vmin;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
 /* レーン幅ドラッグ調整ハンドル */
 .resize-handle {
   position: fixed;

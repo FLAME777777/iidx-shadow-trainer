@@ -155,7 +155,9 @@ export function ResultView({
                 ? '完走リザルト'
                 : result.outcome === 'partial'
                   ? '途中から開始したリザルト（分析の対象外）'
-                  : '途中・手動確認リザルト'}
+                  : result.stopped
+                    ? '途中で終わらせたリザルト（自己ベストと分析には入らない）'
+                    : '途中・手動確認リザルト'}
             </div>
           </div>
           {page ? (

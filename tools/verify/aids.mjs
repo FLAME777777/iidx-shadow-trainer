@@ -1,4 +1,4 @@
-/** AID-001〜005 の自動検証。ノーツの厚さ・数字・ハイスピードの目盛り・始まりの案内・中断を、本物の PC版で確かめる。`node tools/verify/aids.mjs [画面写しの保存先]` */
+/** AID-001〜007 の自動検証。ノーツの厚さ・数字・ハイスピードの目盛り・始まりの案内・中断を、本物の PC版で確かめる。`node tools/verify/aids.mjs [画面写しの保存先]` */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,7 +8,7 @@ import { openApp, sleep } from './app.mjs';
 const [, , shots = '', part] = process.argv;
 if (!part) {
   // 互いに関係しない組に分けて、同時に流す
-  const codes = await Promise.all(['play', '11', '20', 'views'].map((p) => new Promise((r) => spawn(process.execPath, [process.argv[1], shots, p], { stdio: 'inherit' }).on('exit', r))));
+  const codes = await Promise.all(['play', 'stop', '11', '20', 'views'].map((p) => new Promise((r) => spawn(process.execPath, [process.argv[1], shots, p], { stdio: 'inherit' }).on('exit', r))));
   process.exit(codes.every((c) => c === 0) ? 0 : 1);
 }
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'shadow-aids-'));
@@ -21,7 +21,7 @@ const canvas=()=>document.querySelector('.playfield-canvas');
 const count=(test,box)=>{const c=canvas(),x=Math.round(c.width*box[0]),y=Math.round(c.height*box[1]);const d=c.getContext('2d').getImageData(x,y,Math.round(c.width*box[2])-x,Math.round(c.height*box[3])-y).data;let n=0;for(let i=0;i<d.length;i+=4)if(test(d[i],d[i+1],d[i+2]))n++;return n};
 const green=(r,g,b)=>g>180&&r<120&&b<170;const gold=(r,g,b)=>r>200&&g>150&&g<215&&b<120;
 /* SUDDEN+ のすぐ下の、矢印が出る高さ */const ARROW=[0,0.215,1,0.25];const list=()=>{const e=document.querySelector('.hs-list');if(!e)return null;const a=e.getBoundingClientRect(),m=e.querySelector('i').getBoundingClientRect(),t=e.querySelector('.hs-list-bar > div').getBoundingClientRect(),c=canvas().getBoundingClientRect();return {gap:Math.round(Math.min(Math.abs(a.left-c.right),Math.abs(a.right-c.left))),width:a.width/innerHeight*1080,height:a.height/innerHeight*1080,inside:a.left>=0&&a.right<=innerWidth&&a.top>=0&&a.bottom<=innerHeight,at:(t.bottom-(m.top+m.bottom)/2)/t.height,now:e.querySelector('.hs-list-now b').innerText,numbers:!!e.querySelector('.hs-list-numbers')}};`;
-const app = await openApp(data, { port: 9480 + ['play', '11', '20', 'views'].indexOf(part) });
+const app = await openApp(data, { port: 9480 + ['play', 'stop', '11', '20', 'views'].indexOf(part) });
 await app.ready();
 const run = (code) => app.run(LIB + code);
 const size = (width, height) => app.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
@@ -59,9 +59,29 @@ try {
   check('押したまま黒鍵で速くなり、離すと消える', Number(moved[0]) > Number(L.now) && moved[1] === null, moved);
   // 中断
   check('E3 だけでは止まらない', await run(`await pad(10);await pad();await sleep(200);return playing()`));
-  check('E2＋E3 で止まり、離しても始まらない', await run(`await pad(9);await pad(9,10);await pad(10);await pad();await sleep(300);return !playing()`));
-  check('E3 で続きから始まる', await run(`await pad(10);await pad();await until(playing);return true`));
-  await run(`await pad(9,10);await pad()`);
+  } else if (part === 'stop') {
+  // 終わらせる → STAGE FAILED → リザルト → 先頭から。押し続けると、同じ譜面をもう一度
+  await settings({ placement: 'random', placementSeed: 4242, suddenEnabled: false, lift: 0 });
+  const hit = `for(let i=0;i<24;i++){await pad(i%7);await pad()}`;
+  const failed = `!!document.querySelector('.stage-failed')`;
+  const green = `await pad(8);const g=document.querySelector('.hs-list-numbers .green').innerText;await pad();`;
+  await run(`await pad(10);await pad();await until(playing);await sleep(2500);await pad(8);await pad(8,1);await pad(8);await pad();${hit}`);
+  const before = await run(`${green}return g`);
+  const at = await run(`await pad(9);await pad(9,10);await until(()=>${failed});window.t0=performance.now();await pad();return [playing(),!!document.querySelector('.result-page')]`);
+  await shot('STAGE FAILED');
+  check('E2＋E3 で終わり、STAGE FAILED が出る', !at[0] && !at[1], at);
+  const shown = await run(`await until(()=>document.querySelector('.result-page'));const ms=performance.now()-t0;return [Math.round(ms),document.querySelector('.result-lamp').innerText,document.querySelector('.result-page').innerText.includes('途中で終わらせた')]`);
+  await sleep(300);
+  await shot('中断のリザルト');
+  check('約2秒でリザルトへ進み、FAILED と途中までの結果が出る', Math.abs(shown[0] - 1950) < 250 && shown[1] === 'FAILED' && shown[2], shown);
+  const again = await run(`await sleep(800);all('button').find(b=>b.innerText.startsWith('始める前の画面へ')).click();await sleep(400);const bar=document.querySelector('.hud-column').innerText.match(/MEASURE\\s+(\\d+)/)?.[1];if(document.querySelector('.settings-overlay')){await pad(8);await pad()}await pad(10);await pad();const blank=!!(await until(()=>all('button').find(b=>b.innerText.startsWith('開始を取りやめる'))));await until(playing);return [bar,blank]`);
+  check('閉じて始めると、続きからではなく先頭から', again[0] === '0' && again[1], again);
+  const retried = await run(`await sleep(2500);${hit}await pad(9,10);await until(()=>${failed});const f=performance.now();await until(playing);const r=performance.now();await sleep(3500);const still=playing();await pad();return [Math.round(r-f),still]`);
+  check('押し続けると、FAILED が出てから1秒でやり直し、押したままでも終わらない', Math.abs(retried[0] - 1000) < 200 && retried[1], retried);
+  const after = await run(`${green}${hit}await pad(9,10);await pad();await until(()=>document.querySelector('.result-page'));await sleep(500);return g`);
+  check('緑数字を引き継ぐ', after === before, [before, after]);
+  const runs = await run(`return await new Promise(ok=>{const q=indexedDB.open('iidx-shadow-trainer-runs-v1');q.onsuccess=()=>{const g=q.result.transaction('runs').objectStore('runs').getAll();g.onsuccess=()=>{ok(g.result.map(r=>[r.outcome,r.chartHash,r.placementSeed].join()));q.result.close()}}})`);
+  check('3回とも中断の記録になり、同じ譜面・同じ配置', runs.length === 3 && new Set(runs).size === 1 && runs[0].startsWith('interrupted'), runs);
   } else if (part !== 'views') {
   // ノーツの厚さ。画素の境目に重なった分も、色の濃さで数える
   const thick = `const c=canvas(),d=c.getContext('2d').getImageData(0,0,c.width,Math.round(c.height*0.8)),runs=[];for(let x=2;x<c.width-2;x++){let n=0;for(let y=0;y<=d.height;y++){const i=(y*c.width+x)*4;const v=y<d.height&&d.data[i]>30&&d.data[i+1]<60&&Math.abs(d.data[i]-d.data[i+2])<30?d.data[i]/255:0;if(v)n+=v;else{if(n>1)runs.push(n);n=0}}}runs.sort((a,b)=>a-b);return runs[runs.length>>1]`;
@@ -70,7 +90,7 @@ try {
   await settings({});
   const now = await run(`const s=await invoke('settings_load');return JSON.parse(s[Object.keys(s).find(k=>k.endsWith('play-settings-v1'))]).colors`);
   await settings({ noteHeightPx, noteDesign: 'simple', suddenEnabled: false, lift: 0, bombLevel: 'off', judgeEnabled: false, colorPreset: 'custom', colors: { ...now, whiteKey: '#ff00ff', blueKey: '#ff00ff', scratch: '#ff00ff' } });
-  await run(`await pad(10);await pad();await until(playing);await sleep(5200);await pad(9,10);await pad();await sleep(200)`);
+  await run(`await pad(10);await pad();await until(playing);await sleep(5200);click('一時停止');await until(()=>!playing());await sleep(200)`);
   for (const [w, h] of [[1280, 720], [1920, 1080], [2560, 1440], [2560, 1080]]) {
     await size(w, h);
     await sleep(250);

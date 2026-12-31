@@ -26,7 +26,7 @@ function run(state: { playing: boolean; menu: boolean }, ops: readonly Op[], nat
   const actions: ControllerActions = {
     isPlaying: () => state.playing,
     menu: () => (state.menu ? { press: note('設定を出す'), release: note('設定を離す'), next: note('次の欄'), key: (lane) => (note('設定の鍵')(lane), lane === 1), scratch: note('設定に使った') } : null),
-    onTogglePlay: note('再生'), onToggleSudden: note('SUD+'), onToggleFhs: note('FHS'), onAdjustCoverByScratch: note('カバー'), onScratchScroll: note('送り'), onAdjustHiSpeed: note('HS'), onRerollChart: note('作り直す'), onConnectionChange: nothing, onCaptureComplete: nothing,
+    onTogglePlay: note('再生'), onStopSong: note('終わらせる'), onToggleSudden: note('SUD+'), onToggleFhs: note('FHS'), onAdjustCoverByScratch: note('カバー'), onScratchScroll: note('送り'), onAdjustHiSpeed: note('HS'), onRerollChart: note('作り直す'), onConnectionChange: nothing, onCaptureComplete: nothing,
     onLaneInput: (lane, kind) => log.push(`${lane} ${kind}`),
   };
   let now = 1000;

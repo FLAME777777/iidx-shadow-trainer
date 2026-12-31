@@ -5,6 +5,10 @@ import type { PlaySettings } from '../engine/types';
 /** 再生の最中や入力の中から呼ぶ操作。描画のたびに、最新の中身へ入れ替える */
 export interface PlayActions {
   togglePlay: () => void;
+  /** 曲を途中で終わらせて、FAILED の画面へ進む */
+  stopSong: () => void;
+  /** FAILED が出ている間、E2＋E3 を押し続けたとき */
+  quickRetry: () => void;
   toggleFhsMode: () => void;
   updateWhiteCover: (patch: Partial<Pick<PlaySettings, 'suddenPlus' | 'suddenEnabled' | 'lift'>>) => void;
   adjustHiSpeedByStep: (direction: 1 | -1) => void;

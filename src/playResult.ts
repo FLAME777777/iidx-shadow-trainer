@@ -16,6 +16,8 @@ import type { ChartData, GaugeSample, JudgeRecord, JudgeLiveSnapshot, PlacementO
 
 interface ResultInput {
   outcome: RunOutcome;
+  /** 途中で終わらせた。記録は中断のままで、画面には FAILED と出す */
+  stopped?: boolean;
   chart: ChartData;
   placement: PlacementOption;
   placementSeed: number;
@@ -27,9 +29,11 @@ interface ResultInput {
   best: BestRun | null;
 }
 
-export function buildPlayResult({ outcome, chart, placement, placementSeed, playbackRate, records, snapshot, gaugeHistory, refresh, best }: ResultInput): PlayResultPayload {
+export function buildPlayResult({ outcome, stopped = false, chart, placement, placementSeed, playbackRate, records, snapshot, gaugeHistory, refresh, best }: ResultInput): PlayResultPayload {
+  const summary = computeResultSummary(chart.notes, records, snapshot, outcome === 'full');
   return {
     outcome,
+    stopped,
     traitLabel: formatTags(analyzeGenerated(chart, playbackRate)),
     ...(chart.source ? { source: chart.source } : {}),
     levelLabel: chart.source ? chart.source.title : configLevelLabel(chart.config),
@@ -40,7 +44,7 @@ export function buildPlayResult({ outcome, chart, placement, placementSeed, play
     seed: chart.config.seed,
     snapshot,
     gaugeHistory: [...gaugeHistory],
-    summary: computeResultSummary(chart.notes, records, snapshot, outcome === 'full'),
+    summary: stopped ? { ...summary, clearLamp: 'FAILED' } : summary,
     analysis: analyzePlay(chart, records),
     laneOrder: laneOrderOf(chart.config, placement, placementSeed),
     best,

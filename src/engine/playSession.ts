@@ -145,6 +145,12 @@ export class PlaySession {
     this.save('interrupted');
   }
 
+  /** 途中で終わらせる。中断の記録として確定し、続きからは始められない。判定の結果は、次に始めるまで残す */
+  public stop(chartMs: number): void {
+    this.control({ type: 'pause', chartMs });
+    this.close('interrupted');
+  }
+
   public setRate(rate: number, chartMs: number): void {
     if (!this.run?.env || this.run.rate === rate) return;
     this.run.rate = rate;
