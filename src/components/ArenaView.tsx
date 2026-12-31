@@ -1,7 +1,7 @@
 import { useState, useSyncExternalStore } from 'react';
 import { bmsSongs, loadOwnChart, sourceOfSong } from '../bmsSongs';
 import { ARENA_PLACEMENTS, HASH_PREFIX, MAX_PLAYERS } from '../engine/arena/protocol';
-import type { ArenaChart, RoomChart } from '../engine/arena/protocol';
+import type { ArenaChart, PlayerOptions, RoomChart } from '../engine/arena/protocol';
 import type { BmsSong } from '../engine/bms/bmsFile';
 import { storageKey } from '../engine/identity';
 import type { PlacementOption, PlaySettings, SavedChartItem } from '../engine/types';
@@ -10,13 +10,18 @@ import type { Arena } from '../useArena';
 import { StandingsTable } from './ArenaStandings';
 import { BmsPicker } from './BmsPicker';
 import { PLACEMENT_LABELS } from './placementOptions';
-import { GAUGE_LABELS, TIMING_LABELS } from './ruleLabels';
+import { MatchGauge } from './MatchGauge';
+import type { MatchGaugeChoice } from './MatchGauge';
+import { GAUGE_LABELS, MATCH_SHIFT_LABELS, TIMING_LABELS } from './ruleLabels';
 import { storage } from '../platform/storage';
 
 const SERVER_KEY = storageKey('arena-server');
 const DEFAULT_SERVER = (import.meta.env.VITE_ARENA_URL as string | undefined) ?? 'localhost:8787';
 
 export type ArenaSpec = Omit<ArenaChart, 'chartHash'>;
+
+const optionsText = ({ placement, gaugeType, gaugeShift }: PlayerOptions): string =>
+  [PLACEMENT_LABELS[placement], GAUGE_LABELS[gaugeType], ...(gaugeType === 'normal' ? [] : [`なくなったら${MATCH_SHIFT_LABELS[gaugeShift]}`])].join('・');
 
 interface ArenaViewProps {
   arena: Arena;
@@ -77,7 +82,7 @@ function ChartLine({ chart, status }: { chart: RoomChart; status: keyof typeof C
         <>生成した譜面 Lv.{source.config.level} ／ {source.config.bpm} BPM ／ {source.config.measures} 小節 <span className="panel-sub">Seed {source.config.seed}</span></>
       )}
       <div className="panel-sub">
-        ゲージ {GAUGE_LABELS[chart.gaugeType]} ／ 判定 {TIMING_LABELS[chart.judgeTiming]}{source.kind === 'bms' && ` ／ ${CHART_NOTES[status]}`}
+        判定 {TIMING_LABELS[chart.judgeTiming]}{source.kind === 'bms' && ` ／ ${CHART_NOTES[status]}`}
       </div>
     </div>
   );
@@ -87,6 +92,7 @@ export function ArenaView({ arena, current, savedCharts, settings }: ArenaViewPr
   const { client, state } = arena;
   const { room, myId } = state;
   const [placement, setPlacement] = useState<PlacementOption>(ARENA_PLACEMENTS.includes(settings.placement) ? settings.placement : 'regular');
+  const [gauge, setGauge] = useState<MatchGaugeChoice>({ gaugeType: settings.gaugeType, gaugeShift: 'freeze' });
   const [problem, setProblem] = useState<string | null>(null);
   const songs = useSyncExternalStore(bmsSongs.subscribe, bmsSongs.get);
 
@@ -145,7 +151,7 @@ export function ArenaView({ arena, current, savedCharts, settings }: ArenaViewPr
               <ul className="weak-retry">
                 {room.players.map((p) => (
                   <li key={p.id}>
-                    {p.name}{p.id === room.hostId && '（部屋主）'}{p.id === myId && '（あなた）'} — {p.state === 'ready' ? `準備完了${p.placement ? `（${PLACEMENT_LABELS[p.placement]}）` : ''}` : '準備中'}
+                    {p.name}{p.id === room.hostId && '（部屋主）'}{p.id === myId && '（あなた）'} — {p.state === 'ready' ? `準備完了${p.options ? `（${optionsText(p.options)}）` : ''}` : '準備中'}
                   </li>
                 ))}
               </ul>
@@ -180,14 +186,15 @@ export function ArenaView({ arena, current, savedCharts, settings }: ArenaViewPr
                   <button key={p} className={`pill ${p === placement ? 'active' : ''}`} aria-pressed={p === placement} disabled={me?.state === 'ready'} onClick={() => setPlacement(p)}>{PLACEMENT_LABELS[p]}</button>
                 ))}
               </div>
+              <MatchGauge value={gauge} disabled={me?.state === 'ready'} onChange={setGauge} />
               <p className="panel-sub">同じ配置を選んだ人どうしは、RANDOM や S-RAN でも同じ並びになります。並びは部屋が対戦ごとに決めます。アシスト扱いになる配置（H-RAN、ALL-SCR、皿抜きなど）は選べません。</p>
               <div className="bms-tools">
-                <button className="btn btn-sm btn-primary" disabled={!usable} onClick={() => attempt(() => client.ready(me?.state !== 'ready', placement))}>
+                <button className="btn btn-sm btn-primary" disabled={!usable} onClick={() => attempt(() => client.ready(me?.state !== 'ready', { placement, ...gauge }))}>
                   {me?.state === 'ready' ? '準備を取り消す' : '準備完了'}
                 </button>
                 {isHost && <button className="btn btn-sm btn-primary" disabled={!everyoneReady} onClick={() => client.send({ type: 'start' })}>対戦を始める</button>}
               </div>
-              <p className="panel-sub">始まると、ゲージ・判定幅は部屋の設定に、速度は等倍に変わり、終わると自分の設定に戻ります。途中で止めると棄権です。別のタブに移っても曲は止まらず、その間のノーツは見逃しになります。</p>
+              <p className="panel-sub">始まると、判定幅は部屋の設定に、速度は等倍に変わり、終わると自分の設定に戻ります。途中で止めると棄権です。別のタブに移っても曲は止まらず、その間のノーツは見逃しになります。</p>
 
               <details>
                 <summary>全員が持っている BMS を探す</summary>

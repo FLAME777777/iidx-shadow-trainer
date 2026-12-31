@@ -40,6 +40,7 @@ import { measureScratchKeys, scratchKeyGroup } from './engine/scratchKeys';
 import { JUDGE_OFFSET_MAX, JUDGE_OFFSET_MIN } from './engine/limits';
 import { PlaySession } from './engine/playSession';
 import { randomSeed } from './engine/prng';
+import { isMatchShift } from './engine/gaugeShift';
 import { stageFailedMs } from './engine/quickRetry';
 import { ResultRetry, isRetryLane } from './engine/resultRetry';
 import type { Retry } from './engine/quickRetry';
@@ -364,7 +365,7 @@ export default function App() {
     }
   };
 
-  const { giveBackSetup, borrowSetup } = useOwnSetup({ isPlaying, playedGreenRef, settings, genConfig, bmsChart, targetTags, selectedPresetId, setSettings, setGenConfig, setBmsChart, setTargetTags, setSelectedPresetId, setAttempt });
+  const { giveBackSetup, borrowSetup, borrowed } = useOwnSetup({ isPlaying, playedGreenRef, settings, genConfig, bmsChart, targetTags, selectedPresetId, setSettings, setGenConfig, setBmsChart, setTargetTags, setSelectedPresetId, setAttempt });
 
   const retireMatch = () => {
     if (!matchRef.current) return;
@@ -504,13 +505,14 @@ export default function App() {
     menuRef.current?.scrollTo(0, 0);
   };
   const after = <T extends { id: unknown }>(list: readonly T[], id: unknown): T => list[(list.findIndex((x) => x.id === id) + 1) % list.length];
-  const placementLocked = drawPlacement !== null || arena.state.room?.phase === 'playing';
+  const inArenaMatch = arena.state.room?.phase === 'playing';
+  const placementLocked = drawPlacement !== null || inArenaMatch;
   const quickItems: QuickItem[] = [
     { name: '配置', value: PLACEMENT_OPTIONS.find((o) => o.id === settings.placement)?.label ?? '', disabled: placementLocked, run: () => setSettings((s) => {
       const { id } = after(PLACEMENT_OPTIONS, s.placement);
       return { ...s, placement: id, placementSeed: RANDOM_PLACEMENTS.includes(id) ? randomSeed() : s.placementSeed };
     }) },
-    { name: 'ゲージ', value: GAUGE_ORDER.find((g) => g.id === settings.gaugeType)?.label ?? '', disabled: !settings.judgeEnabled, run: () => setSettings((s) => ({ ...s, gaugeType: after(GAUGE_ORDER, s.gaugeType).id })) },
+    { name: 'ゲージ', value: GAUGE_ORDER.find((g) => g.id === settings.gaugeType)?.label ?? '', disabled: !settings.judgeEnabled || inArenaMatch, run: () => setSettings((s) => ({ ...s, gaugeType: after(GAUGE_ORDER, s.gaugeType).id })) },
     { name: 'SUDDEN+', value: settings.suddenEnabled ? '入' : '切', run: () => updateWhiteCover({ suddenEnabled: !settingsRef.current.suddenEnabled }) },
     { name: '集中モード', value: settings.theaterMode ? '入' : '切', run: () => setSettings((s) => ({ ...s, theaterMode: !s.theaterMode })) },
     { name: 'ハイスピード', value: '下げる', run: () => adjustHiSpeedByStep(-1) },
@@ -823,7 +825,7 @@ export default function App() {
           judgeSkins={judgeSkins}
           mediaError={mediaError}
           arena={arena}
-          arenaSpec={{ source: { kind: 'generated', config: genConfig }, gaugeType: settings.gaugeType, judgeTiming: settings.judgeTiming }}
+          arenaSpec={{ source: { kind: 'generated', config: genConfig }, judgeTiming: settings.judgeTiming }}
           onStartTraining={openTraining}
           onLaunchSpec={handleLaunchSpec}
           onLoadSavedChart={handleLoadSavedChart}
@@ -1020,6 +1022,8 @@ export default function App() {
             {shownTab === 'display' && (
               <div className="home-stack">
                 <JudgePanel
+                  gaugeLocked={inArenaMatch}
+                  inMatch={borrowed && isMatchShift(settings.gaugeShift)}
                   settings={settings}
                   setSettings={setSettings}
                   dailyStore={dailyStore}

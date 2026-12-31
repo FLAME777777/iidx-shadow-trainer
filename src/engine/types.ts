@@ -138,6 +138,8 @@ export interface JudgeLiveSnapshot {
   gaugeType: GaugeType;
   gauge: number;
   gaugeDead: boolean;
+  /** ゲージがなくなり、ノーツが反応しなくなっている */
+  frozen: boolean;
   gaugeDeadAtMs: number | null;
   exScore: number;
   maxPossibleEx: number;
@@ -356,7 +358,9 @@ export type ScoreTarget = 'AAA' | 'AA' | 'A';
  * end: その場で終わる（NONE） / continue: 最後まで流す（CONTINUE） / groove: NORMAL へ移る（SURVIVAL TO GROOVE）
  * best: いつも、クリアできるいちばん上のゲージ（BEST CLEAR） / under: 選んだゲージから下で、クリアできるいちばん上（SELECT TO UNDER）
  */
-export type GaugeShift = 'end' | 'continue' | 'groove' | 'best' | 'under';
+export type GaugeShift = 'end' | 'continue' | 'groove' | 'best' | 'under' | MatchShift;
+/** 大会とアリーナで選べるもの。freeze: 曲は流れるが、押してもノーツが反応しない（AID-010） / under: 上と同じ */
+export type MatchShift = 'freeze' | 'under';
 
 export type LaneBase = 'ac' | 'beatoraja' | 'lr2';
 export type LanePreset = LaneBase | 'custom';

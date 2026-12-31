@@ -12,7 +12,7 @@ import type {
   LaneHit,
 } from './types';
 import { GAUGE_LADDER, pickGauge } from './gaugeShift';
-import type { MovingShift } from './gaugeShift';
+import type { KeptShift, MovingShift } from './gaugeShift';
 
 /** 判定幅（ms、前後それぞれ） */
 export interface JudgeWindow {
@@ -132,6 +132,8 @@ export class JudgeEngine {
   /** 選んだゲージ。自動の切り替えがなければ、gaugeType と同じ */
   private selectedGauge: GaugeType = 'normal';
   private shift: MovingShift | null = null;
+  /** ゲージがなくなったら、ノーツを反応させない */
+  private freezes = false;
   /** 自動の切り替えがあるときだけ使う、同時に進めているゲージ */
   private runningGauges: { type: GaugeType; value: number; deadAtMs: number | null; history: GaugeSample[] }[] = [];
   private gaugeType: GaugeType = 'normal';
@@ -171,10 +173,11 @@ export class JudgeEngine {
     notes: ChartNote[],
     gaugeType: GaugeType,
     windows: JudgeWindows = JUDGE_TIMINGS.normal,
-    shift: MovingShift | null = null
+    shift: KeptShift | null = null
   ): void {
     this.windows = windows;
-    this.shift = shift;
+    this.freezes = shift === 'freeze';
+    this.shift = shift === 'freeze' ? null : shift;
     this.notes = notes;
     this.states = new Array<NoteState>(notes.length).fill('pending');
     this.holdingByLane.clear();
@@ -309,6 +312,7 @@ export class JudgeEngine {
     // 打鍵より前に期限が切れていた見逃しを先に確定させる。
     // これを描画フレーム任せにすると、同じ打鍵でもコンボとゲージの結果が変わる。
     this.update(chartTimeMs, perfNowMs);
+    if (this.isFrozen) return null;
 
     if (kind === 'release') {
       return this.handleRelease(lane, chartTimeMs, perfNowMs);
@@ -354,6 +358,7 @@ export class JudgeEngine {
   private turnScratch(idx: number, chartTimeMs: number, perfNowMs: number): JudgeRecord | null {
     const note = this.notes[idx];
     const tail = this.handleRelease(0, chartTimeMs, perfNowMs);
+    if (this.isFrozen) return tail;
     const hell = this.brokenHellAt(0, chartTimeMs);
     if (hell) this.setHellHeld(hell, true);
     if (note.mss === undefined) return tail;
@@ -518,6 +523,7 @@ export class JudgeEngine {
 
   /** 押していればゲージが増え、離していれば空POORと同じだけ減る */
   private applyHellTick(hell: HellNote, atMs: number, perfNowMs: number): void {
+    if (this.isFrozen) return;
     const state = this.states[hell.idx];
     if (state === 'holding' || (hell.broken && hell.held)) this.updateGauge('GREAT', false, atMs);
     else if (hell.broken) this.applyEmptyPoor(this.notes[hell.idx].l, atMs, perfNowMs);
@@ -564,6 +570,10 @@ export class JudgeEngine {
     return this.states[0] !== 'skipped';
   }
 
+  private get isFrozen(): boolean {
+    return this.freezes && this.gaugeDead;
+  }
+
   public get isGaugeDead(): boolean {
     return this.gaugeDead;
   }
@@ -589,6 +599,7 @@ export class JudgeEngine {
       gaugeType: this.gaugeType,
       gauge: Number(this.gauge.toFixed(1)),
       gaugeDead: this.gaugeDead,
+      frozen: this.isFrozen,
       gaugeDeadAtMs: this.gaugeDeadAtMs,
       exScore: this.exScore,
       maxPossibleEx,
@@ -757,11 +768,19 @@ export class JudgeEngine {
       this.shiftGauge();
       return;
     }
+    if (this.isFrozen) return;
     this.gauge = this.nextGauge(this.gaugeType, this.gauge, judge, isEmptyPoor);
     if (this.gauge === 0 && !this.gaugeDead) {
       this.gaugeDead = true;
       this.gaugeDeadAtMs = Math.max(0, Math.round(atTimeMs));
+      if (this.freezes) this.dropHeld();
     }
+  }
+
+  /** 押さえている CN も、離したのと同じ見た目にする。終点は見逃しになる */
+  private dropHeld(): void {
+    for (const id of this.holdingNoteIds) this.failedCnIds.add(id);
+    this.holdingNoteIds.clear();
   }
 
   private nextGauge(type: GaugeType, now: number, judge: JudgeKind, isEmptyPoor: boolean): number {

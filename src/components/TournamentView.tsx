@@ -6,7 +6,7 @@ import { bmsToChart } from '../engine/bms/bmsChart';
 import type { BmsSong } from '../engine/bms/bmsFile';
 import { loadRunBundle } from '../engine/runStore';
 import type { RunRecord } from '../engine/runTypes';
-import type { ChartData, ChartSource, GaugeType, JudgeTiming, PlacementOption, PlaySettings } from '../engine/types';
+import type { ChartData, ChartSource, JudgeTiming, PlacementOption, PlaySettings } from '../engine/types';
 import { nextDraw } from '../engine/versus/draws';
 import { cleanName, loadProfile, saveProfile } from '../engine/versus/profile';
 import { loadTournaments, removeTournament, saveTournament } from '../engine/versus/rivalStore';
@@ -15,6 +15,8 @@ import { DEFAULT_DAYS, MAX_SONGS, PERIOD_DAYS, bestRuns, createTournament, hasGe
 import type { TournamentSong } from '../engine/versus/tournament';
 import { BmsPicker } from './BmsPicker';
 import { FilePick } from './FilePick';
+import { MatchGauge } from './MatchGauge';
+import type { MatchGaugeChoice } from './MatchGauge';
 import { PLACEMENT_LABELS } from './placementOptions';
 import { GAUGE_LABELS, TIMING_LABELS } from './ruleLabels';
 import { saveJson } from '../platform/files';
@@ -63,7 +65,6 @@ function Pills<T extends string | number>({ label, options, text, isOn, onPick }
 function CreateForm({ settings, run, onCreated }: { settings: PlaySettings; run: Run; onCreated: (t: StoredTournament) => Promise<void> }) {
   const [title, setTitle] = useState('');
   const [days, setDays] = useState<number>(DEFAULT_DAYS);
-  const [gaugeType, setGauge] = useState<GaugeType>(settings.gaugeType);
   const [judgeTiming, setTiming] = useState<JudgeTiming>(settings.judgeTiming);
   const [placements, setPlacements] = useState<PlacementOption[]>([...ARENA_PLACEMENTS]);
   const [freeOrder, setFreeOrder] = useState(false);
@@ -84,7 +85,7 @@ function CreateForm({ settings, run, onCreated }: { settings: PlaySettings; run:
   const create = () => run(async () => {
     const host = loadProfile();
     if (host.name === '') throw new Error('先に、名前を決めてください');
-    const tournament = createTournament({ title, host, startsAt: Date.now(), days, rules: { gaugeType, judgeTiming, placements, freeOrder }, songs });
+    const tournament = createTournament({ title, host, startsAt: Date.now(), days, rules: { judgeTiming, placements, freeOrder }, songs });
     await onCreated({ id: tournament.id, tournament, entries: [] });
     saveJson(serializeTournament(tournament), `tournament-${tournament.id}.json`);
     setTitle('');
@@ -99,7 +100,6 @@ function CreateForm({ settings, run, onCreated }: { settings: PlaySettings; run:
         <label className="panel-sub">大会の名前 <input type="text" value={title} maxLength={24} onChange={(e) => setTitle(e.target.value)} /></label>
       </div>
       <Pills label="開催期間" options={PERIOD_DAYS} text={(d) => `${d}日`} isOn={(d) => d === days} onPick={setDays} />
-      <Pills label="ゲージ" options={['normal', 'hard', 'ex-hard'] as const} text={(g) => GAUGE_LABELS[g]} isOn={(g) => g === gaugeType} onPick={setGauge} />
       <Pills label="判定幅" options={['easy', 'normal', 'hard'] as const} text={(j) => TIMING_LABELS[j]} isOn={(j) => j === judgeTiming} onPick={setTiming} />
       <Pills
         label="使ってよい配置"
@@ -130,6 +130,8 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
   onRemove: () => void;
 }) {
   const { tournament: t, entries } = stored;
+  const fixedGauge = t.rules.gaugeType;
+  const [gauge, setGauge] = useState<MatchGaugeChoice>({ gaugeType: settings.gaugeType, gaugeShift: 'freeze' });
   const me = loadProfile();
   const best = useMemo(() => bestRuns(t, runs, me.id), [t, runs, me.id]);
   // 自分の記録は保存せず、いつも手元の履歴から出す
@@ -143,7 +145,7 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
     const draw = needsDraw(t, placement) ? () => nextDraw(t.id, song.chartHash, me.id) : null;
     const seed = draw?.();
     onBorrowSetup();
-    onUpdateSettings((s) => ({ ...s, placement, ...(seed === undefined ? {} : { placementSeed: seed }), gaugeType: t.rules.gaugeType, gaugeShift: 'continue', judgeTiming: t.rules.judgeTiming, playbackRate: 1, judgeEnabled: true }));
+    onUpdateSettings((s) => ({ ...s, placement, ...(seed === undefined ? {} : { placementSeed: seed }), ...(fixedGauge ? { gaugeType: fixedGauge, gaugeShift: 'continue' as const } : gauge), judgeTiming: t.rules.judgeTiming, playbackRate: 1, judgeEnabled: true }));
     onPlayBms(base);
     onAttempt(draw && { target: base, draw });
     return null;
@@ -171,9 +173,10 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
         <span className="panel-sub">主催 {t.host.name} ／ {when(t.startsAt)} 〜 {when(t.endsAt)}</span>
       </div>
       <div className="panel-sub">
-        ゲージ {GAUGE_LABELS[t.rules.gaugeType]} ／ 判定幅 {TIMING_LABELS[t.rules.judgeTiming]} ／ 等倍 ／ 配置 {t.rules.placements.map((p) => PLACEMENT_LABELS[p]).join('・')}
+        ゲージ {fixedGauge ? `${GAUGE_LABELS[fixedGauge]}（主催者が決める、前の版の大会。なくなっても最後まで反応する）` : '参加者が選ぶ'} ／ 判定幅 {TIMING_LABELS[t.rules.judgeTiming]} ／ 等倍 ／ 配置 {t.rules.placements.map((p) => PLACEMENT_LABELS[p]).join('・')}
         {t.rules.freeOrder === undefined ? '（並びの指定を制限しない、前の版の大会）' : t.rules.freeOrder ? '（並びの指定を認める）' : '（並びは挑戦ごとに自動で決まる）'}
       </div>
+      {!fixedGauge && <MatchGauge value={gauge} disabled={!open} onChange={setGauge} />}
       <ol className="weak-retry">
         {t.songs.map((s, i) => (
           <li key={s.chartHash}>

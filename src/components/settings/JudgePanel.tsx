@@ -5,8 +5,13 @@ import { Live } from '../../liveStore';
 import type { LiveStore } from '../../liveStore';
 import type { DailyPractice } from '../../useDailyPractice';
 import { InlineNumberInput } from '../InlineNumberInput';
+import { MATCH_SHIFT_LABELS } from '../ruleLabels';
 
 interface JudgePanelProps {
+  /** 対戦中は、準備完了のときに決めたゲージから変えられない */
+  gaugeLocked: boolean;
+  /** 大会とアリーナでは、選べるものが違う */
+  inMatch: boolean;
   settings: PlaySettings;
   setSettings: Dispatch<SetStateAction<PlaySettings>>;
   dailyStore: LiveStore<DailyPractice>;
@@ -23,14 +28,23 @@ const GAUGE_SHIFT_CHOICES: { id: GaugeShift; label: string; note: string }[] = [
   { id: 'continue', label: '最後まで流す', note: '0のまま続け、最後に FAILED になる（CONTINUE）' },
 ];
 
+/** 大会とアリーナで選べるもの（AID-010） */
+const MATCH_CHOICES: typeof GAUGE_SHIFT_CHOICES = [
+  { id: 'freeze', label: MATCH_SHIFT_LABELS.freeze, note: '曲は最後まで流れ、点数は増えない' },
+  { id: 'under', label: MATCH_SHIFT_LABELS.under, note: '選んだゲージから下で、クリアできるいちばん上のゲージになる' },
+];
+
 /** 判定・ゲージ・判定文字の設定 */
 export function JudgePanel({
+  gaugeLocked,
+  inMatch,
   settings,
   setSettings,
   dailyStore,
   continuousStore,
   setContinuousPlaySec,
 }: JudgePanelProps) {
+  const shifts = inMatch ? MATCH_CHOICES : GAUGE_SHIFT_CHOICES;
   return (
     <div className="panel">
       <div className="panel-header">
@@ -60,7 +74,7 @@ export function JudgePanel({
             key={g.id}
             className={`pill ${settings.gaugeType === g.id ? 'active' : ''}`}
             style={{ padding: '3px 9px', fontSize: 12 }}
-            disabled={!settings.judgeEnabled}
+            disabled={!settings.judgeEnabled || gaugeLocked}
             onClick={() => setSettings((s) => ({ ...s, gaugeType: g.id }))}
           >
             {g.label}
@@ -70,19 +84,19 @@ export function JudgePanel({
 
       <div className="inline-row" style={{ marginBottom: 10 }}>
         <span className="panel-sub">ゲージが0になったら:</span>
-        {GAUGE_SHIFT_CHOICES.map((g) => (
+        {shifts.map((g) => (
           <button
             key={g.id}
             className={`pill ${settings.gaugeShift === g.id ? 'active' : ''}`}
             style={{ padding: '3px 9px', fontSize: 12 }}
-            disabled={!settings.judgeEnabled}
+            disabled={!settings.judgeEnabled || gaugeLocked}
             aria-pressed={settings.gaugeShift === g.id}
             onClick={() => setSettings((s) => ({ ...s, gaugeShift: g.id }))}
           >
             {g.label}
           </button>
         ))}
-        <span className="panel-sub">{GAUGE_SHIFT_CHOICES.find((g) => g.id === settings.gaugeShift)?.note}。次に始めるときから</span>
+        <span className="panel-sub">{shifts.find((g) => g.id === settings.gaugeShift)?.note}。次に始めるときから</span>
       </div>
 
       <div className="inline-row" style={{ marginBottom: 10 }}>

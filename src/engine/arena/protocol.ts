@@ -1,8 +1,8 @@
 import { GENERATOR_VERSION, JUDGE_VERSION } from '../limits';
-import type { ChartSource, GaugeType, GeneratorConfig, JudgeTiming, PlacementOption } from '../types';
+import type { ChartSource, GaugeType, GeneratorConfig, JudgeTiming, MatchShift, PlacementOption } from '../types';
 
 /** 話し方が変わったら上げる。サーバーとアプリで違うと、入室を断る */
-export const ARENA_PROTOCOL = 2;
+export const ARENA_PROTOCOL = 3;
 export const versionsText = `${ARENA_PROTOCOL}/${GENERATOR_VERSION}/${JUDGE_VERSION}`;
 
 export const MAX_PLAYERS = 8;
@@ -31,7 +31,6 @@ export type ArenaSource = { kind: 'generated'; config: GeneratorConfig } | Chart
 
 export interface ArenaChart {
   source: ArenaSource;
-  gaugeType: GaugeType;
   judgeTiming: JudgeTiming;
   /** 配置をかける前の譜面のハッシュ */
   chartHash: string;
@@ -51,14 +50,22 @@ export interface Progress {
   dead: boolean;
 }
 
+/** 曲の直前に、参加者が自分で決めるもの */
+export interface PlayerOptions {
+  placement: PlacementOption;
+  gaugeType: GaugeType;
+  gaugeShift: MatchShift;
+}
+
 export type PlayerState = 'waiting' | 'ready' | 'playing' | 'finished' | 'retired' | 'gone';
 
 export interface ArenaPlayer {
   id: string;
   name: string;
   state: PlayerState;
-  /** 準備完了のときに選んだ配置と、それをかけた譜面のハッシュ */
-  placement: PlacementOption | null;
+  /** 準備完了のときに選んだもの */
+  options: PlayerOptions | null;
+  /** 選んだ配置をかけた譜面のハッシュ */
   chartHash: string | null;
   rank: number | null;
   progress: Progress | null;
@@ -89,7 +96,7 @@ export type ClientMessage =
   | { type: 'chart'; chart: ArenaChart; data?: unknown }
   /** 譜面を持っていないので、中身がほしい */
   | { type: 'need' }
-  | { type: 'ready'; chartHash: string | null; placement: PlacementOption }
+  | { type: 'ready'; chartHash: string | null; options: PlayerOptions }
   | { type: 'library'; hashes: string[] }
   | { type: 'start' }
   | { type: 'progress'; progress: Progress; events?: number[] }

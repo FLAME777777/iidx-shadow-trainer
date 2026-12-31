@@ -171,9 +171,12 @@ export async function putLegacyRun(run: Extract<StoredRun, { kind: 'legacy' }>):
   await done(tx);
 }
 
+/** 途中からノーツが反応しなくなったプレイ。残りの見逃しは、腕前を表さない */
+const wasFrozen = (r: RunRecord): boolean => r.gaugeShift === 'freeze' && r.digest.gaugeDeadAtMs !== null;
+
 /** 最初から最後まで通したプレイ。鍵盤を減らした譜面は、元の譜面と比べられないので除く */
 const isComplete = (r: RunRecord): boolean =>
-  r.schemaVersion <= RUN_SCHEMA_VERSION && r.outcome === 'full' && !r.source && !isReduced(r.config);
+  r.schemaVersion <= RUN_SCHEMA_VERSION && r.outcome === 'full' && !wasFrozen(r) && !r.source && !isReduced(r.config);
 
 /** 通しで遊んだ BMS。生成した譜面の分析には混ぜない */
 export const bmsRuns = (runs: readonly StoredRun[]): RunRecord[] =>

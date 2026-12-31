@@ -73,5 +73,5 @@ export function useOwnSetup({
     setAttempt(null);
   };
 
-  return { giveBackSetup, borrowSetup };
+  return { giveBackSetup, borrowSetup, borrowed: ownSetup !== null };
 }

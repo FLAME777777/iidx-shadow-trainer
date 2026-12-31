@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ArenaPlayer, PlayerState, RoomView } from '../engine/arena/protocol';
 import type { Arena } from '../useArena';
 import { PLACEMENT_LABELS } from './placementOptions';
+import { GAUGE_LABELS } from './ruleLabels';
 
 const STATES: Record<PlayerState, string> = { waiting: '準備中', ready: '準備完了', playing: 'プレイ中', finished: '終了', retired: '棄権', gone: '切断' };
 
@@ -18,13 +19,13 @@ export function StandingsTable({ room, myId }: { room: RoomView; myId: string })
             <td>{p.rank ?? '—'}</td>
             <td>
               {p.name}
-              {p.placement && p.placement !== 'regular' && <span className="panel-sub"> {PLACEMENT_LABELS[p.placement]}</span>}
+              {p.options && p.options.placement !== 'regular' && <span className="panel-sub"> {PLACEMENT_LABELS[p.options.placement]}</span>}
               {p.state !== 'playing' && <span className="panel-sub"> {p.state === 'finished' ? (p.verified ? (p.lamp ?? '') : '確認できず') : STATES[p.state]}</span>}
               {p.remarks.map((r) => <div key={r} className="error-text">{r}</div>)}
             </td>
             <td>{p.progress?.exScore ?? 0}</td>
             <td>{p.progress?.bp ?? 0}</td>
-            <td>{p.progress ? `${Math.floor(p.progress.gauge)}%` : '—'}</td>
+            <td>{p.options && <span className="panel-sub">{GAUGE_LABELS[p.options.gaugeType]} </span>}{p.progress ? `${Math.floor(p.progress.gauge)}%` : '—'}</td>
           </tr>
         ))}
       </tbody>

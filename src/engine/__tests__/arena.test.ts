@@ -3,7 +3,7 @@ import { ArenaClient, describeChart, roomUrl } from '../arena/client';
 import { ServerClock } from '../arena/clock';
 import { ArenaLobby } from '../arena/lobby';
 import { LEAD_MS, RESULT_WAIT_MS, versionsText } from '../arena/protocol';
-import type { ArenaChart, ClientMessage, RoomView, ServerMessage } from '../arena/protocol';
+import type { ArenaChart, ClientMessage, PlayerOptions, RoomView, ServerMessage } from '../arena/protocol';
 import { generateChart } from '../generator';
 import { placeChart, placedHash } from '../arena/chart';
 import { GhostLane, cleanEvents } from '../arena/ghost';
@@ -13,10 +13,11 @@ import { createRng } from '../prng';
 import { serializeBundle } from '../runArchive';
 import type { RunBundle } from '../runTypes';
 import { DEFAULT_GENERATOR_CONFIG, DEFAULT_PLAY_SETTINGS } from '../share';
-import type { PlacementOption } from '../types';
+import type { GaugeShift, GaugeType, MatchShift, PlacementOption } from '../types';
 
 const CONFIG = { ...DEFAULT_GENERATOR_CONFIG, measures: 8, seed: 4 };
-const SPEC: Omit<ArenaChart, 'chartHash'> = { source: { kind: 'generated', config: CONFIG }, gaugeType: 'normal', judgeTiming: 'normal' };
+const SPEC: Omit<ArenaChart, 'chartHash'> = { source: { kind: 'generated', config: CONFIG }, judgeTiming: 'normal' };
+const optionsOf = (placement: PlacementOption, gaugeType: GaugeType = 'normal', gaugeShift: MatchShift = 'freeze'): PlayerOptions => ({ placement, gaugeType, gaugeShift });
 const CHART = describeChart(SPEC);
 const BASE = generateChart(CONFIG);
 
@@ -25,12 +26,13 @@ const BMS_TEXT = `#TITLE ひみつ\n#WAV01 kick.wav\n#BPM 150\n${Array.from({ le
 const BMS = readBmsChart(new TextEncoder().encode(BMS_TEXT)).data;
 const BMS_SPEC: Omit<ArenaChart, 'chartHash'> = { ...SPEC, source: { kind: 'bms', md5: 'b'.repeat(32), title: 'ひみつ', artist: 'X', level: '12' } };
 
-function play(startedAt: number, skip: number, seed: number, placement: PlacementOption = 'random', base = BASE): RunBundle {
+function play(startedAt: number, skip: number, seed: number, placement: PlacementOption = 'random', base = BASE, gaugeType: GaugeType = 'normal', gaugeShift: GaugeShift = 'freeze'): RunBundle {
   const out: RunBundle[] = [];
   const chart = placeChart(base, placement, seed);
   const rng = createRng(skip);
   const s = new PlaySession(() => ({ settings: DEFAULT_PLAY_SETTINGS, rate: 1, gamepadId: null, estimatedHz: 60, appVersion: 't' }), (b) => out.push(b));
-  s.loadChart(chart, placement, seed, 'normal');
+  s.setGaugeShift(gaugeShift);
+  s.loadChart(chart, placement, seed, gaugeType);
   s.resume(0);
   chart.notes.forEach((n, i) => {
     if (i % skip === 0) return;
@@ -65,7 +67,7 @@ function setup(count = 2) {
     all.forEach((p) => p.send(ready()));
     host.send({ type: 'start' });
   };
-  const ready = (placement: PlacementOption = 'random', base = BASE): ClientMessage => ({ type: 'ready', placement, chartHash: placedHash(base, placement, host.got.room.chart!.placementSeed) });
+  const ready = (placement: PlacementOption = 'random', base = BASE, options = optionsOf(placement)): ClientMessage => ({ type: 'ready', options, chartHash: placedHash(base, placement, host.got.room.chart!.placementSeed) });
   const seed = () => host.got.room.chart!.placementSeed;
   return { lobby, join, host, others, all, start, ready, seed, wait: (ms: number) => void (now += ms), now: () => now };
 }
@@ -79,7 +81,7 @@ describe('アリーナの部屋', () => {
     expect(host.got.errors.at(-1)).toContain('準備のできていない人');
     b.send({ type: 'start' });
     expect(b.got.errors.at(-1)).toContain('部屋主だけ');
-    b.send({ type: 'ready', chartHash: 'ちがう', placement: 'random' });
+    b.send({ type: 'ready', chartHash: 'ちがう', options: optionsOf('random') });
     expect(b.got.errors.at(-1)).toContain('同じ譜面を作れません');
     b.send(ready('mirror'));
     host.send({ type: 'start' });
@@ -184,7 +186,7 @@ describe('配置とアシスト', () => {
     all.forEach((p) => p.send({ type: 'retire' }));
     host.send({ type: 'lobby' });
     expect(seed()).not.toBe(first);
-    expect(host.got.room.players.every((p) => p.placement === null && p.state === 'waiting')).toBe(true);
+    expect(host.got.room.players.every((p) => p.options === null && p.state === 'waiting')).toBe(true);
     wait(1);
   });
 
@@ -199,6 +201,38 @@ describe('配置とアシスト', () => {
     host.send(resultOf(play(startAt, 4, seed(), 'mirror')));
     b.send(resultOf(play(startAt, 9, seed(), 'mirror')));
     expect(host.got.room.players.map((p) => p.verified)).toEqual([false, true]);
+  });
+
+  it('ゲージとなくなったときの扱いは各自が選ぶ。準備完了のときと違う成績は認めない', () => {
+    const { host, others: [b, c, d], all, ready, seed, wait } = setup(4);
+    host.send({ type: 'chart', chart: CHART });
+    host.send(ready('random', BASE, optionsOf('random', 'ex-hard')));
+    b.send(ready('random', BASE, optionsOf('random', 'ex-hard', 'under')));
+    c.send(ready('random', BASE, optionsOf('random', 'hard')));
+    d.send(ready('random', BASE, optionsOf('random', 'ex-hard')));
+    expect(host.got.room.players.map((p) => p.options?.gaugeType)).toEqual(['ex-hard', 'ex-hard', 'hard', 'ex-hard']);
+    host.send({ type: 'start' });
+    const startAt = host.got.room.startAt!;
+    wait(LEAD_MS + 20_000);
+    const run = (gaugeType: GaugeType, shift: GaugeShift) => resultOf(play(startAt, 4, seed(), 'random', BASE, gaugeType, shift));
+    host.send(run('ex-hard', 'freeze'));
+    b.send(run('ex-hard', 'under'));
+    c.send(run('ex-hard', 'freeze'));
+    d.send(run('ex-hard', 'continue'));
+    const { players } = host.got.room;
+    expect(players.map((p) => p.verified)).toEqual([true, true, false, false]);
+    // 反応しなくなった人は、そこから点数が増えない
+    expect(players.map((p) => p.rank)).toEqual([2, 1, null, null]);
+    expect(players[0].progress!.exScore).toBeLessThan(players[1].progress!.exScore);
+    expect(all).toHaveLength(4);
+  });
+
+  it('アリーナで選べない扱いでは準備できない', () => {
+    const { host, ready } = setup();
+    host.send({ type: 'chart', chart: CHART });
+    host.send(ready('random', BASE, { ...optionsOf('random', 'hard'), gaugeShift: 'continue' as MatchShift }));
+    expect(host.got.errors.at(-1)).toContain('ゲージの指定');
+    expect(host.got.room.players[0].state).toBe('waiting');
   });
 
   it.each(['h-random', 'all-scratch', 'no-scratch', 'alt-mirror'] as const)('アシスト扱いの配置（%s）では準備できない', (placement) => {
@@ -272,11 +306,12 @@ describe('相手のレーン', () => {
     expect(cleanEvents([1, 0, Number.NaN])).toBeNull();
   });
 
-  it('遅れて届いた打鍵から、相手の成績を再現する', () => {
-    const run = play(0, 5, 9);
+  it.each(['normal', 'ex-hard'] as const)('遅れて届いた打鍵から、相手の成績を再現する（%s）', (gaugeType) => {
+    const run = play(0, 5, 9, 'random', BASE, gaugeType);
+    expect(run.record.digest.gaugeDeadAtMs !== null).toBe(gaugeType === 'ex-hard');
     const { inputs, record } = run;
     const events = Array.from({ length: inputs.count }, (_, i) => [inputs.lane[i], inputs.kind[i], inputs.chartMs[i]]).flat();
-    const ghost = new GhostLane(placeChart(BASE, 'random', 9), 'normal', 'normal');
+    const ghost = new GhostLane(placeChart(BASE, 'random', 9), { gaugeType, gaugeShift: 'freeze' }, 'normal');
     const received: number[] = [];
     for (let ms = 0; ms < BASE.totalDurationMs + 2000; ms += 500) {
       while (events.length > 0 && events[2] <= ms) received.push(...events.splice(0, 3));
@@ -328,8 +363,8 @@ describe('中継サーバーとの通信', () => {
       a.proposeChart(BMS_SPEC, BMS);
       // 持っている人は手元のものを使い、持っていない人は受け取る
       await until(() => a.getState().chartStatus === 'own' && b.getState().chartStatus === 'received');
-      a.ready(true, 's-random');
-      b.ready(true, 's-random');
+      a.ready(true, optionsOf('s-random'));
+      b.ready(true, optionsOf('s-random'));
       await until(() => a.getState().room!.players.every((p) => p.state === 'ready'));
       a.send({ type: 'start' });
       await until(() => b.getState().room!.phase === 'playing' && a.getState().room!.phase === 'playing');

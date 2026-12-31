@@ -1,5 +1,6 @@
-/** AID-001〜008 の自動検証。ノーツの厚さ・数字・ハイスピードの目盛り・始まりの案内・中断を、本物の PC版で確かめる。`node tools/verify/aids.mjs [画面写しの保存先]` */
+/** AID-001〜010 の自動検証。ノーツの厚さ・数字・ハイスピードの目盛り・始まりの案内・中断を、本物の PC版で確かめる。`node tools/verify/aids.mjs [画面写しの保存先]` */
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,16 +9,16 @@ import { openApp, sleep } from './app.mjs';
 const [, , shots = '', part] = process.argv;
 if (!part) {
   // 互いに関係しない組に分けて、同時に流す
-  const codes = await Promise.all(['play', 'stop', 'retry', 'bms', 'away', 'gauge', '11', '20', 'views'].map((p) => new Promise((r) => spawn(process.execPath, [process.argv[1], shots, p], { stdio: 'inherit' }).on('exit', r))));
+  const codes = await Promise.all(['play', 'stop', 'retry', 'bms', 'away', 'gauge', 'match', '11', '20', 'views'].map((p) => new Promise((r) => spawn(process.execPath, [process.argv[1], shots, p], { stdio: 'inherit' }).on('exit', r))));
   process.exit(codes.every((c) => c === 0) ? 0 : 1);
 }
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'shadow-aids-'));
-if (part === 'bms' || part === 'away' || part === 'gauge') {
+if (part === 'bms' || part === 'away' || part === 'gauge' || part === 'match') {
   // 公式の譜面は使わず、その場で作る
   const songs = path.join(data, 'songs');
   fs.mkdirSync(songs);
-  // gauge は、16ノーツの短い曲
-  const notes = Array.from({ length: part === 'gauge' ? 4 : 40 }, (_, i) => `#${String(i + 1).padStart(3, '0')}${['18', '19', '11', '12', '13', '14', '15', '16'][i % 8]}:01010101`);
+  // gauge と match は、16ノーツの短い曲
+  const notes = Array.from({ length: part === 'gauge' || part === 'match' ? 4 : 40 }, (_, i) => `#${String(i + 1).padStart(3, '0')}${['18', '19', '11', '12', '13', '14', '15', '16'][i % 8]}:01010101`);
   fs.writeFileSync(path.join(songs, 'verify.bms'), ['#PLAYER 1', '#TITLE VERIFY SONG', '#ARTIST NONE', '#BPM 150', '#PLAYLEVEL 5', '#RANK 3', '#TOTAL 200', ...notes].join('\r\n'));
   fs.writeFileSync(path.join(data, 'song-folders.json'), JSON.stringify([{ id: 1, path: songs }]));
 }
@@ -31,13 +32,13 @@ const canvas=()=>document.querySelector('.playfield-canvas');
 const count=(test,box)=>{const c=canvas(),x=Math.round(c.width*box[0]),y=Math.round(c.height*box[1]);const d=c.getContext('2d').getImageData(x,y,Math.round(c.width*box[2])-x,Math.round(c.height*box[3])-y).data;let n=0;for(let i=0;i<d.length;i+=4)if(test(d[i],d[i+1],d[i+2]))n++;return n};
 const green=(r,g,b)=>g>180&&r<120&&b<170;const gold=(r,g,b)=>r>200&&g>150&&g<215&&b<120;
 /* SUDDEN+ のすぐ下の、矢印が出る高さ */const ARROW=[0,0.215,1,0.25];const list=()=>{const e=document.querySelector('.hs-list');if(!e)return null;const a=e.getBoundingClientRect(),m=e.querySelector('i').getBoundingClientRect(),t=e.querySelector('.hs-list-bar > div').getBoundingClientRect(),c=canvas().getBoundingClientRect();return {gap:Math.round(Math.min(Math.abs(a.left-c.right),Math.abs(a.right-c.left))),width:a.width/innerHeight*1080,height:a.height/innerHeight*1080,inside:a.left>=0&&a.right<=innerWidth&&a.top>=0&&a.bottom<=innerHeight,at:(t.bottom-(m.top+m.bottom)/2)/t.height,now:e.querySelector('.hs-list-now b').innerText,numbers:!!e.querySelector('.hs-list-numbers')}};`;
-const app = await openApp(data, { port: 9480 + ['play', 'stop', 'retry', 'bms', 'away', 'gauge', '11', '20', 'views'].indexOf(part) });
+const app = await openApp(data, { port: 9480 + ['play', 'stop', 'retry', 'bms', 'away', 'gauge', 'match', '11', '20', 'views'].indexOf(part) });
 await app.ready();
 const run = (code) => app.run(LIB + code);
 const size = (width, height) => app.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
 const shot = async (name) => shots && fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from((await app.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
 const settings = async (patch) => {
-  await run(`const s=await invoke('settings_load');const k=Object.keys(s).find(k=>k.endsWith('play-settings-v1'));await invoke('settings_save',{changes:{[k]:JSON.stringify({...JSON.parse(s[k]),...${JSON.stringify(patch)}})}});setTimeout(()=>location.reload(),20)`);
+  await run(`let s;const k=await until(async()=>{s=await invoke('settings_load');return Object.keys(s).find(k=>k.endsWith('play-settings-v1'))});await invoke('settings_save',{changes:{[k]:JSON.stringify({...JSON.parse(s[k]),...${JSON.stringify(patch)}})}});setTimeout(()=>location.reload(),20)`);
   await sleep(900);
   await app.ready();
   await run(`click('トレーニング画面へ');await sleep(300);NATIVE({kind:'pad',name:'PHOENIXWAN 検証',buttons:12,axes:1,atSec:0});await sleep(100);if(document.querySelector('.settings-overlay')){await pad(8);await pad();}await sleep(200);if(document.querySelector('.settings-overlay')){await pad(8);await pad()}`);
@@ -153,6 +154,60 @@ try {
   await run(`await pad(8,9);await until(()=>${failed});await pad();await until(()=>document.querySelector('.result-page'));await sleep(1100);await pad(0);await pad();await sleep(400);`);
   const skip = await run(`click('← ホーム');await sleep(400);(await until(()=>all('button').find(b=>/^BMS 選曲$/.test(b.innerText.trim())&&b.offsetParent))).click();(await until(()=>all('.bms-row').find(b=>b.innerText.includes('VERIFY SONG')))).click();(await until(()=>all('button').find(b=>b.innerText.startsWith('この譜面を練習する')))).click();await sleep(500);if(document.querySelector('.settings-overlay')){await pad(8);await pad()}await pad(10);await pad();await until(()=>all('button').some(b=>b.innerText.startsWith('曲を終わらせる')));const poor=()=>Number(document.querySelector('.hud-column').innerText.match(/BP:(\\d+)/)[1]);await until(()=>poor()===16,15000);const on=!document.querySelector('.result-page');await pad(8);const seen=${failed};await until(()=>document.querySelector('.result-page'),1000);await pad();return [on,seen,document.querySelector('.result-page').innerText.includes('完走リザルト')]`);
   check('最後のノーツの後は、E1 を1回押すとリザルトへ進み、完走になる', skip[0] && !skip[1] && skip[2], skip);
+  } else if (part === 'match') {
+  const { runnerImport } = await import('vite');
+  const load = async (file) => (await runnerImport(file)).module;
+  const [bms, versus, arena, { ArenaClient }] = await Promise.all(['./src/engine/bms/bmsChart.ts', './src/engine/versus/tournament.ts', './tools/arena/server.ts', './src/engine/arena/client.ts'].map(load));
+  // ゲージを参加者が決める大会と、主催者が決めていた前の版の大会
+  const bytes = fs.readFileSync(path.join(data, 'songs', 'verify.bms'));
+  const source = { kind: 'bms', md5: createHash('md5').update(bytes).digest('hex'), title: 'VERIFY SONG', artist: 'NONE', level: '5' };
+  const songs = [versus.songOf(source, bms.bmsToChart(bms.readBmsChart(new Uint8Array(bytes)).data, source))];
+  const cup = (title, rules) => versus.createTournament({ title, host: { id: '1'.repeat(32), name: '主催' }, startsAt: Date.now() - 60_000, days: 7, songs, rules: { judgeTiming: 'normal', placements: ['regular'], ...rules } });
+  const cups = [cup('今の大会', {}), cup('前の版の大会', { gaugeType: 'hard' })].map((tournament) => ({ id: tournament.id, tournament, entries: [] }));
+  await settings({ suddenEnabled: false, lift: 0, gaugeType: 'normal', gaugeShift: 'end' });
+  await run(`await new Promise((ok,no)=>{const q=indexedDB.open('iidx-shadow-trainer-bms-v1');q.onerror=no;q.onsuccess=()=>{const t=q.result.transaction('tournaments','readwrite');for(const c of ${JSON.stringify(cups)})t.objectStore('tournaments').put(c);t.oncomplete=()=>{q.result.close();ok()}}})`);
+  const cardOf = (title) => `all('.weak-card').find(c=>c.querySelector('strong').innerText==='${title}')`;
+  const openCup = `click('← ホーム');await sleep(400);all('.hub-card').find(c=>c.innerText.includes('カジュアル大会')).click();await until(()=>${cardOf('今の大会')});click('あとで決める');await sleep(100);`;
+  const press = (title, text) => `[...${cardOf(title)}.querySelectorAll('button')].find(b=>b.innerText===${JSON.stringify(text)}).click();await sleep(150);`;
+  const pills = (title) => `[...${cardOf(title)}.querySelectorAll('.pill')].map(b=>[b.innerText,b.getAttribute('aria-pressed')==='true',b.disabled])`;
+  const hits = `[...document.querySelector('.hud-column').innerText.matchAll(/(?:PG|GR|GD):(\\d+)/g)].reduce((n,m)=>n+Number(m[1]),0)`;
+  const label = `document.querySelector('.gauge-row .hud-label').innerText.trim()`;
+  const mash = `await pad(0,1,2,3,4,5,6);await pad();`;
+  const begin = `await sleep(500);if(document.querySelector('.settings-overlay')){await pad(8);await pad()}await pad(10);await pad();`;
+  const first = await run(`${openCup}const before=${pills('今の大会')};${press('今の大会', 'EX-HARD')}return [before,${pills('今の大会')},${pills('前の版の大会')}.length]`);
+  await shot('大会のゲージ');
+  check('大会は、曲の前に自分でゲージを決める。初めは「ノーツが反応しなくなる」。NORMAL では選べない', first[0][0][1] && first[0][3].join() === 'ノーツが反応しなくなる,true,true' && first[0][4].join() === '次のゲージへ移る,false,true' && first[1][2][1] && !first[1][4][2] && first[2] === 0, first);
+  const toResult = `await until(()=>document.querySelector('.result-page'),12000);`;
+  const freeze = await run(`${press('今の大会', '挑戦する')}${begin}await until(()=>${label}.includes('DEAD'),12000);const failed=${failed};let n=0;while(!document.querySelector('.result-page')&&n<30){${mash}n++;if(n===4)window.seen=${hits}}${toResult}return [failed,window.seen,n,document.querySelector('.result-lamp').innerText,document.querySelector('.result-page').innerText.includes('完走リザルト'),document.querySelector('.result-page').innerText.match(/EX SCORE\\s+(\\d+)/)?.[1]]`);
+  await shot('反応しなくなったリザルト');
+  check('ゲージがなくなると、押してもノーツが反応しない。曲は最後まで流れて FAILED になる', !freeze[0] && freeze[1] === 0 && freeze[2] > 4 && freeze[3] === 'FAILED' && freeze[4] && freeze[5] === '0', freeze);
+  await sleep(1100);
+  const under = await run(`await pad(0);await pad();await sleep(400);${openCup}const kept=(await until(()=>${cardOf('今の大会')}.innerText.includes('自己ベスト')&&${cardOf('今の大会')})).innerText.match(/自己ベスト EX \\d+（\\S+?）/)?.[0];${press('今の大会', 'EX-HARD')}${press('今の大会', '次のゲージへ移る')}${press('今の大会', '挑戦する')}${begin}await until(()=>${label}==='HARD',12000);let n=0;for(let i=0;i<8;i++){${mash}n=Math.max(n,document.querySelector('.hud-column')?${hits}:0)}${toResult}return [kept,n]`);
+  check('「次のゲージへ移る」なら HARD になり、ノーツも反応する。どちらも大会の記録になる', under[0] === '自己ベスト EX 0（FAILED）' && under[1] > 0, under);
+  await sleep(1100);
+  const old = await run(`await pad(0);await pad();await sleep(400);${openCup}${press('前の版の大会', '挑戦する')}${begin}await until(()=>${label}.includes('DEAD'),12000);let n=0;for(let i=0;i<3;i++){${mash}n=Math.max(n,document.querySelector('.hud-column')?${hits}:0)}${toResult}return [document.querySelector('.result-page').innerText.includes('HARD')]`);
+  check('前の版の大会は、主催者の決めたゲージのまま遊べる', old[0], old);
+  await sleep(1100);
+  // アリーナ。相手は、この検証の中で動かす
+  const server = await arena.startArenaServer(0, '127.0.0.1');
+  const rival = new ArenaClient();
+  try {
+    const code = await run(`await pad(0);await pad();await sleep(400);click('← ホーム');await sleep(400);all('.hub-card').find(c=>c.innerText.includes('アリーナを開く')).click();await sleep(300);const type=(e,v)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);e.dispatchEvent(new Event('input',{bubbles:true}))};const boxes=await until(()=>{const b=all('.bms-tools input[type=text]');return b.length>=3&&b});type(boxes[0],'A');type(boxes[1],'127.0.0.1:${server.port}');await sleep(100);click('部屋を作る');const code=(await until(()=>document.querySelector('.arena-code'))).innerText;click('今のトレーニング設定の譜面にする');await until(()=>all('button').find(b=>b.innerText==='準備完了'&&!b.disabled));return code`);
+    rival.connect(`127.0.0.1:${server.port}`, code, 'B');
+    const until = async (test) => { for (let i = 0; i < 100; i++) { const v = test(); if (v) return v; await sleep(100); } throw new Error(`こない: ${test}`); };
+    await until(() => rival.baseChart());
+    rival.ready(true, { placement: 'regular', gaugeType: 'hard', gaugeShift: 'under' });
+    const lobby = await run(`const one=(t)=>all('button').find(b=>b.innerText===t).click();one('EX-HARD');await sleep(100);one('準備完了');await until(()=>all('li').filter(l=>l.innerText.includes('準備完了（')).length===2);return all('li').filter(l=>l.innerText.includes('準備完了（')).map(l=>l.innerText)`);
+    await shot('アリーナの準備');
+    check('アリーナは、準備完了のときに各自がゲージを決め、部屋の全員に見える', lobby[0].includes('EX-HARD・なくなったらノーツが反応しなくなる') && lobby[1].includes('HARD・なくなったら次のゲージへ移る'), lobby);
+    const fight = await run(`click('対戦を始める');await until(()=>document.querySelector('.gauge-row')&&${label}.includes('DEAD'),20000);const a=${hits};for(let i=0;i<8;i++){${mash}}return [a,${hits},!!document.querySelector('.playfield-canvas')&&!document.querySelector('.result-page')]`);
+    const seen = await until(() => rival.getState().room.players.find((p) => p.name === 'A' && p.progress?.dead));
+    await shot('アリーナで反応しなくなった');
+    check('対戦中も、なくなると反応しなくなる。曲は流れ続け、相手には点数が止まって見える', fight[0] === 0 && fight[1] === 0 && fight[2] && seen.progress.exScore === 0 && seen.progress.gauge === 0, [fight, seen.progress]);
+  } finally {
+    rival.disconnect();
+    server.close();
+  }
   } else if (part === 'bms') {
   await settings({ suddenEnabled: false, lift: 0 });
   const open = `click('← ホーム');await sleep(400);const go=await until(()=>all('button').find(b=>/^BMS 選曲$/.test(b.innerText.trim())&&b.offsetParent));go.click();(await until(()=>all('.bms-row').find(b=>b.innerText.includes('VERIFY SONG')))).click();`;
