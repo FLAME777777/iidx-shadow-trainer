@@ -14,3 +14,12 @@ export function openDatabase(name: string, version: number, upgrade: (db: IDBDat
     request.onerror = () => reject(request.error ?? new Error(failed));
   });
 }
+
+/** 記録や曲に、あとどれだけ使えるか。分からない端末では null */
+export async function storageRoom(): Promise<number | null> {
+  const { quota, usage } = (await navigator.storage?.estimate?.().catch(() => null)) ?? {};
+  return quota === undefined ? null : Math.max(0, quota - (usage ?? 0));
+}
+
+/** 空きが減ったときに、ブラウザが勝手に消さないように頼む */
+export const keepStorage = async (): Promise<void> => void (await navigator.storage?.persist?.().catch(() => false));

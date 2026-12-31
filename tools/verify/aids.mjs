@@ -9,7 +9,7 @@ import { openApp, sleep } from './app.mjs';
 const [, , shots = '', part] = process.argv;
 if (!part) {
   // 互いに関係しない組に分けて、同時に流す
-  const codes = await Promise.all(['play', 'stop', 'retry', 'bms', 'away', 'gauge', 'match', 'share', '11', '20', 'views'].map((p) => new Promise((r) => spawn(process.execPath, [process.argv[1], shots, p], { stdio: 'inherit' }).on('exit', r))));
+  const codes = await Promise.all(['play', 'stop', 'retry', 'bms', 'away', 'gauge', 'match', 'share', 'table', '11', '20', 'views'].map((p) => new Promise((r) => spawn(process.execPath, [process.argv[1], shots, p], { stdio: 'inherit' }).on('exit', r))));
   process.exit(codes.every((c) => c === 0) ? 0 : 1);
 }
 // 検証用の配布元は、この PC の中で動かす
@@ -53,7 +53,7 @@ const canvas=()=>document.querySelector('.playfield-canvas');
 const count=(test,box)=>{const c=canvas(),x=Math.round(c.width*box[0]),y=Math.round(c.height*box[1]);const d=c.getContext('2d').getImageData(x,y,Math.round(c.width*box[2])-x,Math.round(c.height*box[3])-y).data;let n=0;for(let i=0;i<d.length;i+=4)if(test(d[i],d[i+1],d[i+2]))n++;return n};
 const green=(r,g,b)=>g>180&&r<120&&b<170;const gold=(r,g,b)=>r>200&&g>150&&g<215&&b<120;
 /* SUDDEN+ のすぐ下の、矢印が出る高さ */const ARROW=[0,0.215,1,0.25];const list=()=>{const e=document.querySelector('.hs-list');if(!e)return null;const a=e.getBoundingClientRect(),m=e.querySelector('i').getBoundingClientRect(),t=e.querySelector('.hs-list-bar > div').getBoundingClientRect(),c=canvas().getBoundingClientRect();return {gap:Math.round(Math.min(Math.abs(a.left-c.right),Math.abs(a.right-c.left))),width:a.width/innerHeight*1080,height:a.height/innerHeight*1080,inside:a.left>=0&&a.right<=innerWidth&&a.top>=0&&a.bottom<=innerHeight,at:(t.bottom-(m.top+m.bottom)/2)/t.height,now:e.querySelector('.hs-list-now b').innerText,numbers:!!e.querySelector('.hs-list-numbers')}};`;
-const app = await openApp(data, { port: 9480 + ['play', 'stop', 'retry', 'bms', 'away', 'gauge', 'match', 'share', '11', '20', 'views'].indexOf(part) });
+const app = await openApp(data, { port: 9480 + ['play', 'stop', 'retry', 'bms', 'away', 'gauge', 'match', 'share', 'table', '11', '20', 'views'].indexOf(part) });
 await app.ready();
 const run = (code) => app.run(LIB + code);
 const size = (width, height) => app.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
@@ -305,7 +305,7 @@ try {
     check('持っていなかった人も、曲の音つきで遊べ、2人とも成績が認められる', tables.every((t) => /\+1/.test(t) && !t.includes('確認できず')), [sound, tables[1]]);
     const kept = await b(`${type}one('部屋を出る').click();await sleep(300);click('← ホーム');await sleep(400);(await until(()=>all('button').find(b=>/^BMS 選曲$/.test(b.innerText.trim())&&b.offsetParent))).click();await sleep(300);click('あとで決める');const d=await until(()=>all('details').find(d=>d.innerText.includes('アプリの中に置いた曲')));d.open=true;await sleep(150);return [d.innerText,all('.bms-row').length]`);
     await shotB('受け取った曲の一覧');
-    check('受け取った曲はアプリの中に残り、消せる。選曲の一覧には出ない', kept[0].includes('SHARE SONG') && kept[0].includes('消す') && kept[1] === 0, kept);
+    check('受け取った曲は、初めの設定では部屋を出ると残らない。選曲の一覧にも出ない', !kept[0].includes('SHARE SONG') && kept[1] === 0, kept);
 
     // 配布元から読み込む
     const open = `${type}const box=()=>all('.song-link').at(-1);const load=async(u)=>{const p=box();type(p.querySelector('input[type=url]'),u);await sleep(80);[...p.querySelectorAll('button')].find(x=>x.innerText==='リンクから読み込む').click();await sleep(80);await until(()=>!p.innerText.includes('読み込んでいます'));await sleep(80);return p.innerText};`;
@@ -321,6 +321,98 @@ try {
   } finally {
     await second.close();
     fs.rmSync(theirs, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    web.close();
+    server.close();
+  }
+  } else if (part === 'table') {
+  // 難易度表も配布元も、この場で作った物。表の曲を、1つも持っていないところから選ぶ
+  const { execFileSync } = await import('node:child_process');
+  const { createHash } = await import('node:crypto');
+  const http = await import('node:http');
+  const site = path.join(data, 'site');
+  const pack = (name, title, first, seconds) => {
+    fs.mkdirSync(path.join(site, name), { recursive: true });
+    fs.writeFileSync(path.join(site, name, 'a.bme'), chart(title, first));
+    fs.writeFileSync(path.join(site, name, 'key.wav'), wav(0.2, 880));
+    fs.writeFileSync(path.join(site, name, 'bgm.wav'), wav(seconds, 220));
+    execFileSync('C:\\Windows\\System32\\tar.exe', ['-c', '--format=7zip', '-f', `${name}.7z`, name], { cwd: site });
+    return fs.readFileSync(path.join(site, `${name}.7z`));
+  };
+  const one = pack('one', 'TABLE SONG', '18', 3);
+  const slow = pack('slow', 'SLOW SONG', '12', 40);
+  const cup = pack('cup', 'CUP SONG', '13', 3);
+  const diff = chart('TABLE SONG [ANOTHER]', '13').replace('#00219', '#00218');
+  const md5 = (t) => createHash('md5').update(t).digest('hex');
+  const hits = [];
+  let at = '';
+  const row = (title, text, url, url_diff = '') => ({ level: '1', title, artist: 'NONE', md5: md5(text), url: url && at + url, url_diff: url_diff && at + url_diff });
+  const web = http.createServer((q, a) => {
+    hits.push(q.url);
+    const send = (type, body) => a.writeHead(200, { 'content-type': type, 'access-control-allow-origin': '*', 'content-length': body.length }).end(body);
+    const json = (v) => send('application/json', Buffer.from(JSON.stringify(v)));
+    if (q.url === '/header.json') return json({ name: '検証の表', symbol: 'v', data_url: 'data.json' });
+    if (q.url === '/data.json') return json([row('TABLE SONG', chart('TABLE SONG', '18'), '/page'), row('TABLE SONG [ANOTHER]', diff, '/page', '/diff.bms'), row('DEAD SONG', 'x', '/none'), row('BARE SONG', 'y', ''), row('SLOW SONG', chart('SLOW SONG', '12'), '/slow.7z'), row('CUP SONG', chart('CUP SONG', '13'), '/cup.7z')]);
+    if (q.url === '/page') return send('text/html', Buffer.from('<html><body>TABLE SONG <a href="/bga.7z">BGA</a> <a href="/one.7z">本体</a></body></html>'));
+    if (q.url === '/one.7z') return send('application/octet-stream', one);
+    if (q.url === '/cup.7z') return send('application/octet-stream', cup);
+    if (q.url === '/diff.bms') return send('text/plain', Buffer.from(diff));
+    if (q.url === '/slow.7z') {
+      a.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': slow.length });
+      let sent = 0;
+      const id = setInterval(() => {
+        if (sent >= slow.length || a.destroyed) return clearInterval(id), a.end();
+        a.write(slow.subarray(sent, (sent += Math.ceil(slow.length / 20))));
+      }, 150);
+      return;
+    }
+    a.writeHead(404).end();
+  });
+  await new Promise((ok) => web.listen(0, '127.0.0.1', ok));
+  at = `http://127.0.0.1:${web.address().port}`;
+  const { runnerImport } = await import('vite');
+  const server = await (await runnerImport('./tools/arena/server.ts')).module.startArenaServer(0, '127.0.0.1');
+  const { ArenaClient } = (await runnerImport('./src/engine/arena/client.ts')).module;
+  const rival = new ArenaClient();
+  const until = async (test) => { for (let i = 0; i < 150; i++) { const v = test(); if (v) return v; await sleep(100); } throw new Error(`こない: ${test}`); };
+  try {
+    await settings({ suddenEnabled: false, lift: 0 });
+    const L = `const type=(e,v)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);e.dispatchEvent(new Event('input',{bubbles:true}))};const one=t=>all('button').find(x=>x.innerText===t&&!x.disabled);const rowOf=t=>all('.bms-row').find(b=>b.innerText.includes(t));const pickTable=async()=>{const s=await until(()=>all('.mode-pills .pill').find(b=>b.innerText.includes('検証の表'))??all('select').find(s=>s.offsetParent&&[...s.options].some(o=>o.text.includes('検証の表'))));if(s.tagName==='BUTTON'){s.click();return sleep(200)}const o=[...s.options].find(o=>o.text.includes('検証の表'));Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,o.value);s.dispatchEvent(new Event('change',{bubbles:true}));await sleep(200)};`;
+    const listed = await run(`${L}click('← ホーム');await sleep(400);(await until(()=>all('button').find(b=>/^BMS 選曲$/.test(b.innerText.trim())&&b.offsetParent))).click();await sleep(300);click('あとで決める');const box=await until(()=>document.querySelector('input[aria-label="難易度表のページの URL"]'));box.closest('details').open=true;await sleep(80);type(box,'${at}/header.json');await sleep(80);click('URL から追加');await pickTable();await until(()=>rowOf('BARE SONG'));return all('.bms-row').map(r=>r.innerText.replace(/\\s+/g,' '))`);
+    await shot('表の一覧');
+    check('持っていない表の曲も一覧に並び、未取得・入手先なしが見分けられる', listed.length === 6 && listed.filter((t) => t.includes('未取得')).length === 5 && listed.find((t) => t.includes('BARE')).includes('入手先なし'), listed);
+    const dead = await run(`${L}rowOf('DEAD SONG').click();(await until(()=>one('取得して練習する'))).click();await until(()=>one('やり直す'));return [document.querySelector('.song-fetch').innerText,rowOf('DEAD SONG').innerText]`);
+    await shot('取得できない');
+    check('取得できないときは、理由・やり直す・ブラウザで開く先・検索が出て、一覧にも印が付く', ['リンクが切れています', 'やり直す', '配布元のページ', '検索する'].every((t) => dead[0].includes(t)) && dead[1].includes('取得できず'), dead);
+    hits.length = 0;
+    await run(`${L}window.loaded=[];const f=window.fetch;window.fetch=(u,i)=>{if(String(u?.url??u).endsWith('/sound_load'))loaded.push(i.body.byteLength??i.body.length);return f(u,i)};rowOf('TABLE SONG').click();await sleep(100);(await until(()=>one('取得して練習する'))).click();await until(()=>canvas()&&!document.querySelector('.bms-row'));await until(()=>loaded.some(n=>n>1e6))`);
+    await shot('取得してそのまま練習');
+    check('選んで取得すると、ページから曲の書庫を見分けて読み、そのまま音つきで練習画面になる。BGA は落とさない', hits.join() === '/page,/one.7z', hits);
+    hits.length = 0;
+    const again = await run(`${L}click('← ホーム');await sleep(400);(await until(()=>all('button').find(b=>/^BMS 選曲$/.test(b.innerText.trim())&&b.offsetParent))).click();await sleep(300);await pickTable();const r=await until(()=>all('.bms-row').find(b=>b.innerText.includes('TABLE SONG')&&!b.innerText.includes('ANOTHER')));const have=r.innerText;rowOf('ANOTHER').click();(await until(()=>one('取得して練習する'))).click();await until(()=>canvas()&&!document.querySelector('.bms-row'));return have`);
+    check('取得済みの曲は印が消え、同じ曲の差分は、差分だけを読んで音つきになる', !again.includes('未取得') && hits.join() === '/diff.bms', [again, hits]);
+
+    // アリーナ。持っていない曲を選ぶと、取得の進み具合が相手にも見え、終わると部屋の譜面になる
+    const code = await run(`${L}click('← ホーム');await sleep(400);all('.hub-card').find(c=>c.innerText.includes('アリーナを開く')).click();const boxes=await until(()=>{const b=all('.bms-tools input[type=text]');return b.length>=3&&b});type(boxes[0],'A');type(boxes[1],'127.0.0.1:${server.port}');await sleep(100);click('部屋を作る');click('あとで決める');return (await until(()=>document.querySelector('.arena-code'))).innerText`);
+    rival.connect(`127.0.0.1:${server.port}`, code, 'B');
+    await until(() => rival.getState().room?.players.length === 2);
+    check('部屋の人数は、初めは4人', rival.getState().room.size === 4, rival.getState().room.size);
+    await run(`${L}await pickTable();(await until(()=>rowOf('SLOW SONG'))).click();await until(()=>document.querySelector('.song-fetch [role=progressbar]'))`);
+    const seen = await until(() => (rival.getState().room.picking?.percent > 0 ? { ...rival.getState().room.picking } : null));
+    await shot('アリーナで取得中');
+    const chosen = await until(() => rival.getState().room.chart?.source.title);
+    await sleep(500);
+    await shot('アリーナで決まった');
+    check('アリーナでは、取得の進み具合が相手にも見え、終わると自動で部屋の譜面になる', seen.title === 'SLOW SONG' && chosen === 'SLOW SONG' && rival.getState().room.picking === null, [seen, chosen]);
+    rival.disconnect();
+
+    // 大会。持っていない課題曲を、表から取得する
+    hits.length = 0;
+    const cupped = await run(`${L}one('部屋を出る').click();await sleep(300);all('button').find(x=>x.innerText.trim()==='大会').click();await sleep(300);click('あとで決める');const d=await until(()=>all('details').find(d=>d.innerText.includes('大会を開く')));d.open=true;await sleep(100);await pickTable();(await until(()=>rowOf('CUP SONG'))).click();return (await until(()=>all('ol li').find(l=>l.innerText.includes('CUP SONG')))).innerText`);
+    await shot('大会の課題曲を取得');
+    check('大会の課題曲も、持っていない表の曲から選べる', cupped.includes('外す') && hits.join() === '/cup.7z', [cupped, hits]);
+  } finally {
+    rival.disconnect();
+    web.closeAllConnections();
     web.close();
     server.close();
   }

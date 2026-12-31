@@ -84,6 +84,15 @@ export async function loadOwnChart({ md5, sha256 }: Pick<ChartSource, 'md5' | 's
 const soundsOf = async ({ list }: SongFile, files: ReadonlyMap<string, string>, folder: string): Promise<ReadonlyMap<string, readonly SongFile[]>> =>
   list ? new Map(await Promise.all([...soundFolders(files, folder)].map(async (at) => [at, (await list(at)).filter((f) => isSoundName(f.name))] as const))) : soundFiles;
 
+/** 差分の譜面を、手元の曲の音と合わせる。鳴らす音の半分以上が見つかれば、譜面とその音を写しで返す */
+export async function soundsFor(chart: Uint8Array<ArrayBuffer>, near: BmsSong): Promise<SongPart[] | null> {
+  const { files, bgm, keys } = parseBms(decodeBms(chart)).sound;
+  const used = new Set([...bgm.map((b) => b.id), ...keys.values()].filter((id) => files.has(id))).size;
+  const folder = folderOf(near.file.path);
+  const parts = await packSong(chart, folder, await soundsOf(near.file, files, folder));
+  return used > 0 && (parts.length - 1) * 2 >= used ? parts : null;
+}
+
 /** 対戦相手に渡すために、譜面とその音をまとめる。渡せるのは、選曲の一覧にある自分の曲だけ */
 export async function packOwnSong({ md5 }: Pick<ChartSource, 'md5'>): Promise<SongPart[]> {
   const song = bmsSongs.get().get(md5);

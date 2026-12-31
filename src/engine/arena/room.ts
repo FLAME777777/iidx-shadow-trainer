@@ -12,7 +12,7 @@ import { cleanName } from '../versus/profile';
 import { chartOfSource, cleanArenaSource, placeChart, placedHash } from './chart';
 import { cleanEvents } from './ghost';
 import { MAX_POINT, placeOf, pointsFor } from './points';
-import { ARENA_PLACEMENTS, HASH_PREFIX, LEAD_MS, MAX_HASHES, MAX_ROOM, MAX_SHARED, MAX_SONG_COUNT, MIN_ROOM, PROGRESS_MS, RESULT_WAIT_MS } from './protocol';
+import { ARENA_PLACEMENTS, HASH_PREFIX, DEFAULT_ROOM, LEAD_MS, MAX_HASHES, MAX_ROOM, MAX_SHARED, MAX_SONG_COUNT, MIN_ROOM, PROGRESS_MS, RESULT_WAIT_MS } from './protocol';
 import type { ArenaChart, ArenaPlayer, ClientMessage, PlayerOptions, Progress, RoomChart, RoomView, ServerMessage, SongState } from './protocol';
 import { SongBudget, SongRelay } from './songRelay';
 
@@ -71,8 +71,9 @@ export class ArenaRoom {
   private base: ChartData | null = null;
   /** BMS の譜面の中身。ほしいと言われたときだけ渡し、次の譜面に変わると消える */
   private data: unknown = null;
-  private size = MAX_ROOM;
+  private size = DEFAULT_ROOM;
   private points: number[] | null = null;
+  private picking: { id: string; title: string; percent: number } | null = null;
   private readonly relaySong: SongRelay;
   private ratesOn = false;
   private rates = DEFAULT_RATES;
@@ -144,6 +145,7 @@ export class ArenaRoom {
     else if (seat.state !== 'finished') seat.state = 'gone';
     seat.left = true;
     this.relaySong.left(id);
+    if (this.picking?.id === id) this.picking = null;
     seat.send = () => {};
     seat.hashes = null;
     if (this.hostId === id || !this.seats.has(this.hostId)) {
@@ -202,6 +204,7 @@ export class ArenaRoom {
         this.maxEx = checked.base.notes.length * 4;
         this.chart = { ...checked.chart, placementSeed: 0 };
         this.chartFor = this.pickerId;
+        this.picking = null;
         for (const s of this.seats.values()) s.song = null;
         if (checked.chart.source.kind === 'bms') this.relaySong.open(seat.id);
         else this.relaySong.close();
@@ -272,6 +275,15 @@ export class ArenaRoom {
         const state = SONG_STATES.find((s) => s === message.state);
         if (!state || !this.chart) return;
         seat.song = { state, percent: Math.floor(amount(message.percent, 100)) };
+        this.dirty = true;
+        return;
+      }
+      case 'picking': {
+        const { title } = message;
+        if (this.phase !== 'lobby' || (seat.id !== this.pickerId && seat.id !== this.hostId)) return;
+        const mine = this.picking === null || this.picking.id === seat.id;
+        if (typeof title === 'string') this.picking = { id: seat.id, title: title.slice(0, 100), percent: Math.floor(amount(message.percent, 100)) };
+        else if (mine) this.picking = null;
         this.dirty = true;
         return;
       }
@@ -459,6 +471,7 @@ export class ArenaRoom {
       players: [...this.seats.values()].map(({ hashes: _hashes, left: _left, send: _send, ...player }) => player),
       size: this.size,
       points: this.points,
+      picking: this.picking && { name: this.seats.get(this.picking.id)?.name ?? '', title: this.picking.title, percent: this.picking.percent },
       ratesOn: this.ratesOn,
       rates: this.rates,
       songs: this.songs,

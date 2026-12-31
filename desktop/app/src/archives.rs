@@ -1,6 +1,10 @@
+//! ソリッド（まとめて圧縮した）RAR4 だけは、その部品が対応していないので `rars`（Apache-2.0）で開く。
 //! rar・7z・lzh を開く。Windows に付属の部品（archiveint.dll。中身は libarchive）を直接呼ぶ。
 //! 同じ部品を使う `tar.exe` は、名前を Windows の言語の文字に直すので、「é」や「♥」のある書庫を開けない
 use std::ffi::{CStr, c_char, c_int, c_void};
+use std::cell::RefCell;
+use std::io::Write;
+use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -23,6 +27,7 @@ type Handle = *mut c_void;
 unsafe extern "system" {
     fn LoadLibraryExW(name: *const u16, file: Handle, flags: u32) -> Handle;
     fn GetProcAddress(module: Handle, name: *const c_char) -> *const c_void;
+    fn MultiByteToWideChar(page: u32, flags: u32, from: *const u8, length: c_int, to: *mut u16, room: c_int) -> c_int;
 }
 
 macro_rules! library {
@@ -102,8 +107,79 @@ fn wanted(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, e)| WANTED.iter().any(|w| e.eq_ignore_ascii_case(w)))
 }
 
+/// 先頭の印と、書庫全体の旗の「ソリッド」
+fn is_solid_rar4(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"Rar!\x1a\x07\x00") && bytes.get(10).is_some_and(|flags| flags & 8 != 0)
+}
+
+/// 古い RAR の名前。UTF-8 でなければ Shift_JIS とみなす
+fn legacy_name(raw: &[u8]) -> String {
+    if let Ok(name) = std::str::from_utf8(raw) {
+        return name.into();
+    }
+    let length = c_int::try_from(raw.len()).unwrap_or(0);
+    let mut wide = vec![0u16; raw.len()];
+    // SAFETY: どちらの領域も、渡した長さだけある。文字の数は、元のバイト数を超えない
+    let n = unsafe { MultiByteToWideChar(932, 0, raw.as_ptr(), length, wide.as_mut_ptr(), length) };
+    String::from_utf16_lossy(&wide[..usize::try_from(n).unwrap_or(0)])
+}
+
+/// 取り出した中身を受け取る。大きすぎるか、時間がかかりすぎたら止める
+struct Sink {
+    body: Option<Rc<RefCell<Vec<u8>>>>,
+    total: Rc<RefCell<usize>>,
+    started: Instant,
+}
+
+impl Write for Sink {
+    fn write(&mut self, part: &[u8]) -> std::io::Result<usize> {
+        if self.started.elapsed() > LIMIT {
+            return Err(std::io::Error::other("書庫を開くのに時間がかかりすぎています"));
+        }
+        if let Some(body) = &self.body {
+            *self.total.borrow_mut() += part.len();
+            if *self.total.borrow() > MAX_UNPACKED {
+                return Err(std::io::Error::other("中身が大きすぎます（1GB まで）"));
+            }
+            body.borrow_mut().extend_from_slice(part);
+        }
+        Ok(part.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn unpack_solid(bytes: &[u8]) -> Done<Vec<(String, Vec<u8>)>> {
+    let problem = |e: rars::Error| match e {
+        rars::Error::NeedPassword => "パスワード付きの書庫は開けません".to_string(),
+        e => format!("書庫を開けませんでした（{e}）"),
+    };
+    let total = Rc::new(RefCell::new(0));
+    let started = Instant::now();
+    let mut found: Vec<(String, Rc<RefCell<Vec<u8>>>)> = Vec::new();
+    let mut count = 0;
+    let options = rars::ArchiveReadOptions::new().with_max_header_count(MAX_ENTRIES as u64).with_strict_member_sizes(true);
+    let archive = rars::ArchiveReader::read_owned_with_options(bytes.to_vec(), options).map_err(problem)?;
+    archive
+        .extract_to_with_options(options, |entry| {
+            count += 1;
+            let name = legacy_name(&entry.name);
+            let body = (!entry.is_directory && wanted(&name)).then(|| Rc::new(RefCell::new(Vec::new())));
+            if let Some(body) = &body {
+                found.push((name, body.clone()));
+            }
+            Ok(Box::new(Sink { body, total: total.clone(), started }))
+        })
+        .map_err(problem)?;
+    Ok(found.into_iter().map(|(name, body)| (name, body.take())).collect())
+}
+
 /// 譜面と音だけを、場所と中身の組で返す。1つでも読めなければ失敗にする。音の欠けた曲を、そろった曲に見せないため
 pub fn unpack(bytes: &[u8]) -> Done<Vec<(String, Vec<u8>)>> {
+    if is_solid_rar4(bytes) {
+        return unpack_solid(bytes);
+    }
     let lib = library()?;
     // SAFETY: どの呼び出しも、生きている reader と、大きさの分かっている領域だけを渡す。bytes は reader より長く生きる
     unsafe {
@@ -185,6 +261,20 @@ mod tests {
         assert_eq!(names(include_bytes!("../tests/data/song.7z")), [("曲/a.BMS".to_string(), 9), ("曲/k.ogg".to_string(), 3)]);
         assert_eq!(names(include_bytes!("../tests/data/names.7z")), [("café ♥ 한/a.bms".to_string(), 9), ("café ♥ 한/k.ogg".to_string(), 3)]);
         assert_eq!(names(include_bytes!("../tests/data/sjis.lzh")), [("曲/ａ♪.bms".to_string(), 19)]);
+    }
+
+    /// ソリッドの RAR。Windows の部品では開けない形
+    #[test]
+    fn solid_rar_is_read_and_broken_ones_are_refused() {
+        let whole = include_bytes!("../tests/data/solid.rar");
+        assert!(is_solid_rar4(whole));
+        let got = unpack(whole).unwrap();
+        assert_eq!(got.iter().map(|(n, b)| (n.as_str(), b.len())).collect::<Vec<_>>(), [("曲/a.bms", 3600), ("曲/k.ogg", 1800)]);
+        assert_eq!(got[1].1, b"#TITLE A\n".repeat(200));
+        assert!(unpack(&whole[..whole.len() - 40]).is_err());
+        let mut bad = whole.to_vec();
+        bad[90] ^= 0xff;
+        assert!(unpack(&bad).is_err());
     }
 
     #[test]

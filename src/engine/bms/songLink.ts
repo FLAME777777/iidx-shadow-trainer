@@ -8,6 +8,10 @@ import type { StoredChart, StoredFile } from './songStore';
 export interface PageLink {
   url: string;
   text: string;
+  /** リンクのすぐ前に書いてある文。前のリンクとの境は「|」。曲名と照らすのに使う */
+  near: string;
+  /** リンクのすぐ後ろに書いてある文。「DL 曲名」と並べるページのため */
+  tail: string;
   /** そのまま読めそうか。false は、ブラウザで開くしかない場所 */
   direct: boolean;
 }
@@ -34,6 +38,8 @@ const driveId = (u: URL): string | null => (DRIVE.test(u.hostname) ? (/\/file\/d
 export function directUrl(text: string): string {
   const u = parse(text.trim());
   if (!u) throw new Error('http か https のリンクを入れてください');
+  // 終わった公開フォルダ（/u/…）は、難易度表も使っている写しから読む
+  if (/^dl\.dropbox(usercontent)?\.com$/i.test(u.hostname) && u.pathname.startsWith('/u/')) return `https://dropbox.bms.ms${u.pathname}`;
   if (DROPBOX.test(u.hostname)) u.searchParams.set('dl', '1');
   const id = driveId(u);
   if (id) return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`;
@@ -45,10 +51,13 @@ export const mustOpenByHand = (url: string): boolean => BY_HAND.test(parse(url)?
 
 const plain = (html: string): string => html.replace(/<[^>]*>/g, ' ').replaceAll('&amp;', '&').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&nbsp;', ' ').replace(/\s+/g, ' ').trim();
 
+/** 前の文を取る長さ（タグを含む） */
+const NEAR = 1500;
+
 /** 配布ページから、書庫のリンクと、よく使われる置き場所へのリンクを抜き出す。その先は、利用者が選んだものだけを読む */
 export function pageLinks(html: string, pageUrl: string): PageLink[] {
   const found = new Map<string, PageLink>();
-  const add = (raw: string, text: string) => {
+  const add = (raw: string, text: string, at: number, end = at) => {
     const u = parse(raw.replaceAll('&amp;', '&').trim(), pageUrl);
     if (!u) return;
     u.hash = '';
@@ -56,12 +65,86 @@ export function pageLinks(html: string, pageUrl: string): PageLink[] {
     const place = driveId(u) !== null || DROPBOX.test(u.hostname) || /(^|\.)dropboxusercontent\.com$/i.test(u.hostname);
     const byHand = BY_HAND.test(u.hostname) || (DRIVE.test(u.hostname) && u.pathname.includes('/folders/'));
     if ((!file && !place && !byHand) || found.has(u.href)) return;
-    found.set(u.href, { url: u.href, text: text.slice(0, 80) || u.href, direct: !byHand });
+    found.set(u.href, { url: u.href, text: text.slice(0, 80) || u.href, near: plain(html.slice(Math.max(0, at - NEAR), at).replace(/<\/a>/gi, ' | ')).slice(-300), tail: end === at ? '' : plain(html.slice(end, end + NEAR).split(/<a\b|<\/li|<\/tr|<br|<\/p|<\/div|<h\d/i)[0]).slice(0, 80), direct: !byHand });
   };
-  for (const m of html.matchAll(/<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi)) add(m[1] ?? m[2] ?? m[3], plain(m[4]));
+  for (const m of html.matchAll(/<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi)) add(m[1] ?? m[2] ?? m[3], plain(m[4]), m.index, m.index + m[0].length);
   // リンクになっていない、文字だけの URL
-  for (const m of plain(html).matchAll(/https?:\/\/[\w\-./?%&=~+:;,@!$'()*#]+/g)) add(m[0], '');
-  return [...found.values()].sort((a, b) => Number(b.direct) - Number(a.direct)).slice(0, 30);
+  // タグを同じ長さの空白にして、文に書かれたアドレスを位置ごと拾う
+  const words = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]*>/gi, (t) => ' '.repeat(t.length));
+  for (const m of words.matchAll(/https?:\/\/[\w\-./?%&=~+:;,@!$'()*#]+/g)) add(m[0].replaceAll('&amp;', '&'), '', m.index);
+  return [...found.values()].sort((a, b) => Number(b.direct) - Number(a.direct)).slice(0, 300);
+}
+
+/** 枠（frame）や自動の転送だけのページが、中身として指す場所 */
+export function innerPages(html: string, pageUrl: string): string[] {
+  const at = (tag: string, name: string) => new RegExp(`${name}\\s*=\\s*["']?([^"'\\s>]+)`, 'i').exec(tag)?.[1];
+  const found = [...html.matchAll(/<i?frame\b[^>]*>/gi)].map((m) => at(m[0], 'src'));
+  for (const [tag] of html.matchAll(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh[^>]*>/gi)) found.push(at(tag, 'url'));
+  const { hostname } = new URL(pageUrl);
+  return [...new Set(found.flatMap((raw) => {
+    const u = raw ? parse(raw.replaceAll('&amp;', '&'), pageUrl) : null;
+    return u && u.hostname === hostname ? [u.href] : [];
+  }))].slice(0, 3);
+}
+
+/** Google Drive の「大きくてウイルスを調べられない」という確認の画面。利用者が続けると決めたときに開く場所を返す */
+export function driveQuestion(html: string): { name: string; url: string } | null {
+  const form = /<form\b[^>]*id="download-form"[^>]*>([\s\S]*?)<\/form>/i.exec(html);
+  const action = form && /action="([^"]+)"/i.exec(form[0])?.[1];
+  const u = action ? parse(action.replaceAll('&amp;', '&')) : null;
+  if (!u || !/(^|\.)google(usercontent)?\.com$/i.test(u.hostname)) return null;
+  for (const [tag] of form![1].matchAll(/<input\b[^>]*type="hidden"[^>]*>/gi)) {
+    const name = /name="([^"]*)"/i.exec(tag)?.[1];
+    if (name) u.searchParams.set(name, plain(/value="([^"]*)"/i.exec(tag)?.[1] ?? ''));
+  }
+  return { name: plain(/<span class="uc-name-size">([\s\S]*?)<\/span>/i.exec(html)?.[1] ?? ''), url: u.href };
+}
+
+const squash = (s: string): string => s.normalize('NFKC').toLowerCase().replace(/[\s_\-‐－~〜～.,!?'"’・:;/\\()[\]【】（）「」『』<>|+&%#@*=]/g, '');
+/** 難易度名を除いた曲名。「Aria [ANOTHER]」と「Aria (7keys)」は同じ曲とみなす */
+export const songTitle = (title: string): string => {
+  const cut = title.replace(/\s*(\[[^\]]*\]|\([^)]*\)|（[^）]*）|【[^】]*】|<[^>]*>|-[^-]+-|～[^～]+～)\s*$/, '').trim();
+  return squash(cut) || squash(title);
+};
+
+/** 1曲だけを紹介するページか。イベントの作品ページか、ページの題に曲名があるもの */
+export const isOneSong = (html: string, url: string, title: string): boolean => {
+  const want = songTitle(title);
+  const head = squash(plain(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? ''));
+  return /[?&]action=More_def\b/.test(url) || (want.length > 1 && head.includes(want));
+};
+
+const readable = (url: string): string => {
+  try {
+    return decodeURIComponent(url);
+  } catch {
+    return url;
+  }
+};
+/** 候補から選んでもらうときの名前。「DL」だけでは見分けられないので、ファイル名と後ろの文を添える */
+export function linkLabel({ url, text, tail }: PageLink): string {
+  const u = new URL(url);
+  const file = readable(u.pathname).split('/').at(-1)!;
+  return [text === url ? '' : text, tail, ARCHIVE.test(file) ? `（${file}）` : `（${u.hostname}）`].filter(Boolean).join(' ');
+}
+
+/**
+ * ページの候補を、ほしい曲らしい順に並べる。sure は、その曲だと言えそうなもの。
+ * 曲がいくつも並ぶページで、関係のない曲を次々に落とさないために使う
+ */
+export function rankLinks(links: readonly PageLink[], title: string, { isDiff = false, oneSong = false } = {}): { link: PageLink; sure: boolean }[] {
+  const direct = links.filter((l) => l.direct);
+  const want = songTitle(title);
+  const scored = direct.map((link, i) => {
+    const name = squash(`${link.text} ${readable(link.url)} ${link.tail}`);
+    const named = want.length > 1 && name.includes(want);
+    const nearby = want.length > 1 && squash(link.near).includes(want);
+    const words = `${link.text} ${readable(link.url)} ${link.tail} ${link.near.split('|').at(-1)!.slice(-40)}`;
+    // 映像だけの書庫と、差分だけの書庫は後ろへ。同じ曲なら、小さい ogg を先に
+    const extra = (/bga|movie|video|mpe?g|wmv|mp4|動画|映像/i.test(words) ? -3 : 0) + (!isDiff && /差分|sabun/i.test(words) ? -2 : 0) + (/ogg/i.test(words) ? 1 : 0);
+    return { link, sure: named || nearby || oneSong || direct.length <= 3, score: (named ? 8 : nearby ? 4 : 0) + extra, i };
+  });
+  return scored.sort((a, b) => b.score - a.score || a.i - b.i).map(({ link, sure }) => ({ link, sure }));
 }
 
 const isWanted = (path: string): boolean => isBmsFileName(path) || isSoundName(path);

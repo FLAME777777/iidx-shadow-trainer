@@ -9,6 +9,7 @@ export const versionsText = `${ARENA_PROTOCOL}/${GENERATOR_VERSION}/${JUDGE_VERS
 /** 部屋に入れる人数の上限。部屋主が 2〜16人で決める（MATCH-004） */
 export const MIN_ROOM = 2;
 export const MAX_ROOM = 16;
+export const DEFAULT_ROOM = 4;
 /** 1試合の曲数を自分で決めるときの上限 */
 export const MAX_SONG_COUNT = 32;
 /** 途中経過と打鍵を送る間隔。順位もこの間隔で配る */
@@ -111,6 +112,8 @@ export interface RoomView {
   startAt: number | null;
   players: ArenaPlayer[];
   size: number;
+  /** 選ぶ人が取得している曲。前の版のサーバーからは届かない */
+  picking?: { name: string; title: string; percent: number } | null;
   /** 部屋主が決めた、1位からの得点。null なら人数に合わせる（MATCH-004） */
   points: number[] | null;
   /** 部屋主が決めた、段階ごとの倍率。ratesOn が false なら使わない */
@@ -152,6 +155,8 @@ export type ClientMessage =
   | { type: 'song-offer'; transfer: number; files: [string, number][] }
   | { type: 'song-refuse'; transfer: number; reason: string }
   | { type: 'song-get'; transfer: number; index: number }
+  /** 番の人が、難易度表から曲を取得している。title が null なら、やめたか終わった */
+  | { type: 'picking'; title: string | null; percent: number }
   | { type: 'song-state'; state: SongState; percent: number };
 
 export type ServerMessage =

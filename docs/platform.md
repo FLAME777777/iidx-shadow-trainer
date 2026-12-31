@@ -37,7 +37,7 @@
 - **窓** — 初めては全画面（枠なし）。F11 で切り替え、大きさと場所を `window.json` に覚える（`desktop/app/src/window.rs`）。閉じるときは、画面が途中の記録を書き終えてから終わる。待つのは3秒まで。確かめるのは `node tools/verify/closing.mjs` と `window.mjs`
 - **インストーラー** — `npm run build:installer`。管理者の権限はいらない。署名は付けていない。消しても記録は残る。確かめるのは `tools/verify/installer.ps1`。保存場所の名前（`tauri.conf.json` の identifier）は変えない。変えると、今までの記録が見えなくなる
 - **曲フォルダ** — 登録は利用者フォルダの `song-folders.json`。起動のたびに一覧を作り、大きさと更新日時が前と違う譜面だけを読む（`songFolders.ts`）。中身は `http://songs.localhost/` から読み、登録したフォルダの外は指せない。リンク（ジャンクション）の先は読まない
-- **リンクと書庫** — 配布元からは Rust が読む（`desktop/app/src/links.rs`）。rar・7z・lzh は、Windows に付属の `archiveint.dll` を直接呼んで開く（`archives.rs`）。一時ファイルは作らない
+- **リンクと書庫** — 配布元からは Rust が読む（`desktop/app/src/links.rs`）。rar・7z・lzh は、Windows に付属の `archiveint.dll` を直接呼んで開き、それが対応しないソリッドの RAR だけは `rars` で開く（`archives.rs`）。一時ファイルは作らない
 - **リプレイ** — 録画に音を入れるため、WebView2 の音で鳴らす。排他の間は、その間だけ機器を空ける
 
 XInput の機器（Xbox のコントローラーなど）は、ブラウザと PC版でボタンの番号が違うことがある。そのときは割り当て直す。
