@@ -1,10 +1,6 @@
-//! 配布元からの読み込みと、書庫の展開。利用者が押したときだけ、1つずつ行う
-use std::fs;
+//! 配布元からの読み込み。利用者が押したときだけ、1つずつ行う
 use std::io::Read;
 use std::net::{IpAddr, ToSocketAddrs};
-use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -16,16 +12,11 @@ use tauri::ipc::{Channel, InvokeBody, Request, Response};
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
+use crate::archives::unpack;
 use crate::{Done, text};
 
 const MAX_DOWNLOAD: u64 = 500 * 1024 * 1024;
-const MAX_UNPACKED: u64 = 1024 * 1024 * 1024;
 const MAX_HOPS: usize = 8;
-const UNPACK_LIMIT: Duration = Duration::from_secs(120);
-const NO_WINDOW: u32 = 0x0800_0000;
-/// 取り出すファイル。画像・動画・プログラムは画面へ渡さない
-const WANTED: [&str; 9] = ["bms", "bme", "bml", "wav", "ogg", "mp3", "flac", "opus", "m4a"];
-
 #[derive(Default)]
 pub struct Links {
     /// 新しく始めるか、やめると増える。古い番号の読み込みは止まる
@@ -176,86 +167,15 @@ pub fn link_cancel(links: State<Links>) {
     links.turn.fetch_add(1, Ordering::SeqCst);
 }
 
-fn files_in(at: &Path, inside: &str, found: &mut Vec<(String, PathBuf, u64)>) {
-    for entry in fs::read_dir(at).into_iter().flatten().flatten() {
-        let Ok(kind) = entry.file_type() else { continue };
-        let Ok(name) = entry.file_name().into_string() else { continue };
-        if kind.is_dir() {
-            files_in(&entry.path(), &format!("{inside}{name}/"), found);
-        } else if kind.is_file() {
-            found.push((format!("{inside}{name}"), entry.path(), entry.metadata().map_or(0, |m| m.len())));
-        }
-    }
-}
-
-/// Windows に付属の tar（libarchive）で開く。rar・7z・lzh も読める。外を指す場所は tar が断る
-fn unpack(bytes: &[u8], work: &Path) -> Done<Vec<u8>> {
-    let out = work.join("out");
-    fs::create_dir_all(&out).map_err(text)?;
-    let archive = work.join("archive.bin");
-    fs::write(&archive, bytes).map_err(text)?;
-    let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32").join("tar.exe");
-    let mut child = Command::new(tar)
-        .args(["-x", "--passphrase", "-", "-f"])
-        .arg(&archive)
-        .arg("-C")
-        .arg(&out)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(NO_WINDOW)
-        .spawn()
-        .map_err(|_| "この Windows には、書庫を開く機能（tar.exe）がありません")?;
-    let started = Instant::now();
-    let size = || {
-        let mut found = Vec::new();
-        files_in(&out, "", &mut found);
-        found.iter().map(|f| f.2).sum::<u64>()
-    };
-    let ended = loop {
-        if let Some(status) = child.try_wait().map_err(text)? {
-            break status;
-        }
-        let problem = if started.elapsed() > UNPACK_LIMIT {
-            Some("書庫を開くのに時間がかかりすぎています")
-        } else if size() > MAX_UNPACKED {
-            Some("中身が大きすぎます（1GB まで）")
-        } else {
-            None
-        };
-        if let Some(problem) = problem {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(problem.into());
-        }
-        std::thread::sleep(Duration::from_millis(150));
-    };
-    let mut found = Vec::new();
-    files_in(&out, "", &mut found);
-    found.retain(|(name, ..)| name.rsplit_once('.').is_some_and(|(_, e)| WANTED.iter().any(|w| e.eq_ignore_ascii_case(w))));
-    if found.iter().map(|f| f.2).sum::<u64>() > MAX_UNPACKED {
-        return Err("中身が大きすぎます（1GB まで）".into());
-    }
-    // 一部でも開けなかった書庫は使わない。音の欠けた曲を、そろった曲に見せないため
-    if !ended.success() {
-        return Err("書庫を開けませんでした（パスワード付き・壊れている・この Windows では開けない形式のどれか）".into());
-    }
-    let mut answer = Vec::new();
-    for (name, path, _) in found {
-        framed(&name, &fs::read(path).map_err(text)?, &mut answer);
-    }
-    Ok(answer)
-}
-
 #[tauri::command(async)]
 pub fn archive_unpack(links: State<Links>, request: Request) -> Done<Response> {
     let InvokeBody::Raw(bytes) = request.body() else { return Err("書庫の中身がない".into()) };
     let _one = links.unpacking.lock().map_err(text)?;
-    let work = std::env::temp_dir().join(format!("shadow-trainer-unpack-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&work);
-    let result = unpack(bytes, &work);
-    let _ = fs::remove_dir_all(&work);
-    result.map(Response::new)
+    let mut answer = Vec::new();
+    for (name, body) in unpack(bytes)? {
+        framed(&name, &body, &mut answer);
+    }
+    Ok(Response::new(answer))
 }
 
 #[cfg(test)]
@@ -307,19 +227,5 @@ mod tests {
         assert!(page.url.ends_with("/file.zip"));
         assert!(get("none", true).err().unwrap().contains("404"));
         assert!(get("go", false).is_err());
-    }
-
-    #[test]
-    fn a_7z_is_unpacked_without_pictures_and_a_broken_one_is_refused() {
-        let base = std::env::temp_dir().join(format!("shadow-links-{}", std::process::id()));
-        // 自作の書庫。曲/a.BMS・曲/k.ogg・曲/bg.png が入っている。中身はどれも数文字
-        let answer = unpack(include_bytes!("../tests/data/song.7z"), &base.join("work")).unwrap_or_else(|e| {
-            let version = Command::new("C:\\Windows\\System32\\tar.exe").arg("--version").output().unwrap();
-            panic!("{e} {}", String::from_utf8_lossy(&version.stdout))
-        });
-        let shown = String::from_utf8_lossy(&answer).to_string();
-        assert!(shown.contains("曲/a.BMS") && shown.contains("曲/k.ogg") && !shown.contains("png"));
-        assert!(unpack(b"Rar!broken", &base.join("work2")).is_err());
-        fs::remove_dir_all(base).unwrap();
     }
 }

@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod archives;
 mod key_sounds;
 mod links;
 mod pads;
