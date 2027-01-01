@@ -5,7 +5,6 @@ import { Live } from '../../liveStore';
 import type { LiveStore } from '../../liveStore';
 import type { Arena } from '../../useArena';
 import { BmsSoundSettings } from '../BmsSoundSettings';
-import type { HomeTab } from '../HomeView';
 import { PLACEMENT_OPTIONS } from '../placementOptions';
 import { RandomTrainer } from '../RandomTrainer';
 import { RANDOM_PLACEMENTS } from './choices';
@@ -18,9 +17,6 @@ interface BmsNowProps {
   arena: Arena;
   drawPlacement: (() => number) | null;
   chart: ChartData;
-  handleLeaveToHome: (targetTab?: HomeTab) => void;
-  pickedFrom: HomeTab;
-  setBmsChart: Dispatch<SetStateAction<ChartData | null>>;
 }
 
 /** 選んでいる BMS と、その音・並びの設定 */
@@ -32,9 +28,6 @@ export function BmsNow({
   arena,
   drawPlacement,
   chart,
-  handleLeaveToHome,
-  pickedFrom,
-  setBmsChart,
 }: BmsNowProps) {
   return (
     <div className="bms-now">
@@ -60,10 +53,6 @@ export function BmsNow({
       {settings.placement === 'random' && !drawPlacement && arena.state.room?.phase !== 'playing' && (
         <RandomTrainer config={chart.config} seed={settings.placementSeed} onSeed={(seed) => setSettings((s) => ({ ...s, placementSeed: seed }))} />
       )}
-      <div className="inline-row">
-        <button className="btn btn-sm" onClick={() => handleLeaveToHome(pickedFrom)}>選曲に戻る</button>
-        <button className="btn btn-sm" onClick={() => setBmsChart(null)}>生成した譜面に戻る</button>
-      </div>
     </div>
   );
 }

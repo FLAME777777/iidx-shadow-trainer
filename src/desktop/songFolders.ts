@@ -68,6 +68,7 @@ export function createSongFolders(host: FolderHost, analyze: (files: ReadableFil
     name: path.slice(path.lastIndexOf('/') + 1),
     path: `${id}/${path}`,
     arrayBuffer: () => bytesOf({ name: path, url: host.url(id, path) }),
+    url: host.url(id, path),
     list: async (folder) => {
       const inside = folder.slice(folder.indexOf('/') + 1);
       const at = folder.includes('/') ? `${inside}/` : '';

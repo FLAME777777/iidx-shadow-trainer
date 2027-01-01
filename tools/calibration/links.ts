@@ -9,7 +9,7 @@ import { kindOf } from '../../src/engine/bms/archive';
 import { findWork } from '../../src/engine/bms/bmsSearch';
 import type { TableEntry } from '../../src/engine/bms/difficultyTable';
 import { decodeBms } from '../../src/engine/bms/parseBms';
-import { directUrl, driveQuestion, innerPages, isDrive, isOneSong, mustOpenByHand, nextPages, pageLinks, rankLinks } from '../../src/engine/bms/songLink';
+import { directUrl, driveQuestion, innerPages, isDrive, isOneSong, movedTo, mustOpenByHand, nextPages, pageLinks, rankLinks } from '../../src/engine/bms/songLink';
 import { captureList, captureOf, isArchived, originalOf } from '../../src/engine/bms/webArchive';
 import { createRng } from '../../src/engine/prng';
 
@@ -128,7 +128,14 @@ async function reach(url: string, title: string, deep = true): Promise<string> {
   };
   if (found.length === 0) await more(innerPages(first.html, first.url));
   const rank = () => rankLinks(found, title, { oneSong: isOneSong(first.html, first.url, title) });
-  if (deep && !rank().some((r) => r.sure)) await more(nextPages(first.html, first.url, title));
+  if (deep && !rank().some((r) => r.sure)) {
+    const moved = movedTo(first.html, first.url);
+    const home = moved ? await see(moved) : null;
+    if (home?.how === 'ページ') {
+      found = [...found, ...pageLinks(home.html, home.url)];
+      if (!rank().some((r) => r.sure)) await more(nextPages(home.html, home.url, title));
+    } else await more(nextPages(first.html, first.url, title));
+  }
   const ranked = rank();
   const sure = ranked.filter((r) => r.sure).slice(0, 3);
   if (ranked.length === 0) return found.length > 0 ? '手作業の置き場所' : 'リンクなし';

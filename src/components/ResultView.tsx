@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import { APP_NAME } from '../engine/identity';
+import type { Guide } from '../app/keyGuide';
 import { GAUGE_BORDER, GAUGE_LABELS } from '../engine/gaugeShift';
+import { TARGET_RATES } from '../engine/playAnalysis';
 import { saveResultImage } from '../engine/resultImage';
 import type { RunBundle } from '../engine/runTypes';
-import type { PlayResultPayload, PlaySide } from '../engine/types';
+import type { PlayResultPayload, PlaySide, ScoreTarget } from '../engine/types';
 import { PlayAnalysisView } from './PlayAnalysisView';
-import { ScoreGraph } from './ScoreGraph';
+import { PlayTiming } from './PlayTiming';
+import { GameFrame } from './game/GameFrame';
 
 export type ResultTab = 'result' | 'analysis';
 
@@ -18,6 +21,8 @@ interface ResultViewProps {
   continuousPlaySec: number;
   breakReminderMinutes: number;
   side: PlaySide;
+  /** 目標のスコア。保存した記録では出さない */
+  target?: ScoreTarget;
   /** 保存した記録を開いているとき。プレイを続ける操作は出さない */
   playedAt?: string;
   startTab?: ResultTab;
@@ -38,11 +43,11 @@ interface ResultViewProps {
   /** 遊んだ直後だけ。難しさや譜面を選ぶ画面へ戻る */
   onChooseAgain?: () => void;
   chooseLabel?: string;
+  /** どの鍵でも、同じ画面へ戻る */
+  oneWay?: boolean;
   /** 段位の途中。やり直しはできず、次の曲か、コースの結果へ進む */
   course?: { name: string; stage: number; stages: number } | null;
 }
-
-const LANE_LABELS = ['皿', '1鍵', '2鍵', '3鍵', '4鍵', '5鍵', '6鍵', '7鍵'];
 
 function formatDuration(totalSec: number): string {
   const sec = Math.max(0, Math.floor(totalSec));
@@ -73,6 +78,7 @@ export function ResultView({
   continuousPlaySec,
   breakReminderMinutes,
   side,
+  target,
   playedAt,
   startTab = 'result',
   onTab,
@@ -88,10 +94,11 @@ export function ResultView({
   onChooseAgain,
   course,
   chooseLabel,
+  oneWay = false,
 }: ResultViewProps) {
   /** 遊んだ直後は、重ねた窓ではなく1つの画面として出す */
   const page = onChooseAgain !== undefined;
-  const { snapshot, summary, gaugeHistory } = result;
+  const { snapshot, summary, gaugeHistory, best } = result;
   const [tab, setTabState] = useState(startTab);
   const setTab = (next: ResultTab) => {
     setTabState(next);
@@ -104,395 +111,110 @@ export function ResultView({
       setImageError(e instanceof Error ? e.message : '画像を作れませんでした。')
     );
   };
-  const maxBinCount = Math.max(1, ...summary.histogram.map((b) => b.count));
-
-  // 仮想ゲージ推移 SVG の折れ線ポイント計算
-  const maxTimeMs = Math.max(
-    1,
-    result.chartDurationMs,
-    gaugeHistory.length > 0 ? gaugeHistory[gaugeHistory.length - 1].timeMs : 1
-  );
-  const gaugePoints =
-    gaugeHistory.length > 1
-      ? gaugeHistory
-          .map((pt) => {
-            const x = Math.min(100, Math.max(0, (pt.timeMs / maxTimeMs) * 100));
-            const y = gaugeY(Math.min(100, Math.max(0, pt.gauge)));
-            return `${x.toFixed(2)},${y.toFixed(2)}`;
-          })
-          .join(' ')
-      : '0,76 100,76';
-
-  const deadX =
-    snapshot.gaugeDeadAtMs !== null
-      ? Math.min(100, Math.max(0, (snapshot.gaugeDeadAtMs / maxTimeMs) * 100))
-      : null;
-
+  const maxTimeMs = Math.max(1, result.chartDurationMs, gaugeHistory.at(-1)?.timeMs ?? 1);
+  const xOf = (ms: number) => Math.min(100, Math.max(0, (ms / maxTimeMs) * 100));
+  const gaugePoints = gaugeHistory.length > 1
+    ? gaugeHistory.map((p) => `${xOf(p.timeMs).toFixed(2)},${gaugeY(Math.min(100, Math.max(0, p.gauge))).toFixed(2)}`).join(' ')
+    : '0,76 100,76';
+  const deadX = snapshot.gaugeDeadAtMs === null ? null : xOf(snapshot.gaugeDeadAtMs);
   const border = GAUGE_BORDER[snapshot.gaugeType];
-  const gaugeStroke =
-    snapshot.gaugeType === 'ex-hard'
-      ? '#facc15'
-      : snapshot.gaugeType === 'hard'
-        ? '#f97316'
-        : '#38bdf8';
+  const breakDue = !playedAt && breakReminderMinutes > 0 && continuousPlaySec >= breakReminderMinutes * 60;
+  const { counts } = snapshot;
+  const bp = counts.BAD + counts.POOR;
+  const targetEx = target && Math.ceil(snapshot.maxPossibleEx * TARGET_RATES[target]);
+  const title = result.source ? result.source.title : `${result.levelLabel}　${result.traitLabel}`;
+  const ending = result.outcome === 'full' ? '' : result.outcome === 'partial' ? '途中から始めたプレイ（分析の対象外）' : result.stopped ? '途中で終わったプレイ（自己ベストと分析には入りません）' : '途中までのリザルト';
 
-  const breakDue =
-    breakReminderMinutes > 0 && continuousPlaySec >= breakReminderMinutes * 60;
+  const guide: readonly Guide[] = !page
+    ? [{ keys: '皿', text: '選ぶ' }, { keys: '白鍵', text: '押す' }, { keys: '2鍵', text: '閉じる' }]
+    : course
+      ? [{ keys: '鍵盤', text: course.stage < course.stages && !snapshot.gaugeDead && !result.stopped ? '次の曲へ' : 'コースの結果へ' }]
+      : [
+          ...(oneWay ? [{ keys: '鍵盤', text: chooseLabel ?? '戻る' }] : [{ keys: '白鍵', text: '始める前の画面へ' }, { keys: '黒鍵', text: chooseLabel ?? '戻る' }]),
+          { keys: '5鍵 長押し', text: '違う配置でもう一度' }, { keys: '7鍵 長押し', text: '同じ配置でもう一度' }, { keys: '皿', text: '下のボタンを選ぶ' },
+        ];
+  const vs = (label: string, diff: number, good: boolean) => <div className={diff === 0 ? '' : good ? 'good' : 'bad'}><dt>{label}</dt><dd>{diff > 0 ? '+' : diff < 0 ? '−' : '±'}{Math.abs(diff)}</dd></div>;
 
   return (
-    <div className={page ? 'modal-backdrop result-page' : 'modal-backdrop'} onClick={page ? undefined : onClose}>
-      <div
-        className="modal-card"
-        style={{ width: tab === 'analysis' ? 'min(1180px, 100%)' : 'min(960px, 100%)' }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* ヘッダー */}
-        <div className="modal-header">
-          <div>
-            <div className="inline-row">
-              <span className={`result-lamp ${lampClass(summary.clearLamp)}`}>
-                {summary.clearLamp}
-              </span>
-              <h2 className="panel-title" style={{ fontSize: 17 }}>
-                {result.levelLabel} ({result.tableTag}) ／ {result.traitLabel}
-              </h2>
-            </div>
-            <div className="panel-sub" style={{ marginTop: 4 }}>
-              BPM {result.bpm} × {result.playbackRate.toFixed(2)}x ／ 配置:{' '}
-              {result.placementLabel}
-              {result.laneOrder && result.placementLabel !== '正規' ? `（${result.laneOrder.map((l) => l || '−').join('')}）` : ''} {result.source ? '' : ` ／ Seed ${result.seed}`} ／{' '}
-              {result.outcome === 'full'
-                ? '完走リザルト'
-                : result.outcome === 'partial'
-                  ? '途中から開始したリザルト（分析の対象外）'
-                  : result.stopped
-                    ? '途中で終わったリザルト（自己ベストと分析には入らない）'
-                    : '途中・手動確認リザルト'}
-            </div>
-          </div>
-          {page ? (
-            <div className="inline-row">
-              {course ? (
-                <>
-                  <strong>{course.name}　{course.stage} / {course.stages} 曲目</strong>
-                  <button className="btn btn-sm btn-primary" onClick={onClose}>{course.stage < course.stages && !snapshot.gaugeDead && !result.stopped ? '次の曲へ' : 'コースの結果へ'}（どの鍵盤でも / Enter）</button>
-                </>
-              ) : result.source && chooseLabel?.startsWith('選曲') ? (
-                <button className="btn btn-sm btn-primary" onClick={onClose}>{chooseLabel}（どの鍵盤でも / Enter）</button>
-              ) : (
-                <>
-                  <button className="btn btn-sm" onClick={onChooseAgain}>{chooseLabel}（黒鍵 / Esc）</button>
-                  <button className="btn btn-sm btn-primary" onClick={onClose}>始める前の画面へ（白鍵 / Enter）</button>
-                </>
-              )}
-            </div>
-          ) : (
-            <button className="btn btn-sm" onClick={onClose}>
-              閉じる
-            </button>
+    <div className="modal-backdrop result-page">
+      <div className="modal-card" role="dialog" aria-label="リザルト">
+        <GameFrame
+          title={tab === 'analysis' ? 'PLAY ANALYSIS' : 'RESULT'}
+          info={course ? `${course.name}　${course.stage} / ${course.stages} 曲目` : tab === 'analysis' ? title : ending}
+          aside={playedAt ? new Date(playedAt).toLocaleString('ja-JP') : undefined}
+          guide={guide}
+          onBack={tab === 'analysis' ? () => setTab('result') : page ? undefined : onClose}
+          className="result"
+          tool={tab === 'analysis'}
+        >
+          {tab === 'analysis' ? <><PlayAnalysisView result={result} run={run} side={side} /><PlayTiming summary={summary} /></> : (
+            <>
+              <div className="result-main">
+                <div className="result-song">{result.source && <span className="level">{result.source.level}</span>}<h2>{title}</h2><p>{result.source?.artist}</p></div>
+                <div className={`result-lamp ${lampClass(summary.clearLamp)}`}>{summary.clearLamp}</div>
+                <div className="result-score">
+                  <strong className="result-dj">{snapshot.djLevel}</strong>
+                  <div>
+                    <small>EX SCORE</small>
+                    <b className="result-ex">{snapshot.exScore}<i>/{snapshot.maxPossibleEx}</i></b>
+                    <span>{(snapshot.scoreRate * 100).toFixed(2)}%</span>
+                  </div>
+                </div>
+                <dl className="facts">
+                  {best ? vs('自己ベスト', snapshot.exScore - best.exScore, snapshot.exScore > best.exScore) : <div><dt>自己ベスト</dt><dd>{result.outcome === 'full' ? '初めて' : '-'}</dd></div>}
+                  {targetEx !== undefined && vs(`目標 ${target}`, snapshot.exScore - targetEx, snapshot.exScore >= targetEx)}
+                  <div><dt>MAX COMBO</dt><dd>{snapshot.maxCombo}</dd></div>
+                  <div className={best && bp < best.missCount ? 'good' : ''}><dt>BP</dt><dd>{bp}{best && <small>{bp === best.missCount ? '±0' : bp < best.missCount ? `−${best.missCount - bp}` : `+${bp - best.missCount}`}</small>}</dd></div>
+                </dl>
+              </div>
+              <div className="result-detail">
+                <table className="result-judge">
+                  <tbody>
+                    {(['PGREAT', 'GREAT', 'GOOD', 'BAD', 'POOR'] as const).map((k) => <tr key={k} className={k}><th>{k}</th><td>{counts[k]}</td></tr>)}
+                    <tr className="fs-fast"><th>FAST</th><td>{snapshot.fastCount}</td></tr>
+                    <tr className="fs-slow"><th>SLOW</th><td>{snapshot.slowCount}</td></tr>
+                  </tbody>
+                </table>
+                <div className="result-gauge">
+                  <p><b>{GAUGE_LABELS[snapshot.gaugeType]}</b><strong>{snapshot.gauge.toFixed(0)}%</strong></p>
+                  <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="ゲージの推移">
+                    {border !== undefined && <rect x="0" y={gaugeY(100)} width="100" height={gaugeY(border) - gaugeY(100)} className="clear-zone" />}
+                    <polyline points={gaugePoints} vectorEffect="non-scaling-stroke" />
+                    {deadX !== null && <line x1={deadX} y1="4" x2={deadX} y2="96" vectorEffect="non-scaling-stroke" />}
+                  </svg>
+                  <p className="result-terms">{result.source ? '' : `BPM ${result.bpm}　`}{result.playbackRate !== 1 && `${result.playbackRate.toFixed(2)}倍　`}{result.placementLabel}{result.laneOrder && result.placementLabel !== '正規' ? ` ${result.laneOrder.map((l) => l || '−').join('')}` : ''}　ずれの平均 {summary.meanMs === null ? '-' : `${summary.meanMs >= 0 ? '+' : ''}${summary.meanMs}ms`}　ばらつき {summary.sdMs === null ? '-' : `±${summary.sdMs}ms`}</p>
+                </div>
+              </div>
+              <div className="result-foot">
+                {imageError && <p className="error-text" role="alert">{imageError}</p>}
+                {!playedAt && (
+                  <p>{breakDue && <b>続けて {formatDuration(continuousPlaySec)} 遊んでいます。ひと息入れませんか。 <button className="btn btn-sm" onClick={onResetBreakTimer}>時間を数え直す</button></b>}今日 {formatDuration(dailyPlaySec)}・{dailyPressCount.toLocaleString()} 打{result.isLowRefreshWarning && `　画面の更新は約${result.estimatedHz}Hz`}</p>
+                )}
+                <div className="result-tools">
+                  <button className="btn btn-sm" onClick={() => setTab('analysis')}>プレーアナライズ</button>
+                  {onReplay && <button className="btn btn-sm" onClick={onReplay}>リプレイを見る</button>}
+                  <button className="btn btn-sm" onClick={saveImage}>画像で保存</button>
+                  {playedAt && (
+                    <>
+                      <button className="btn btn-sm" disabled={!onPrevious} onClick={onPrevious ?? undefined}>← 前のプレイ</button>
+                      <button className="btn btn-sm" disabled={!onNext} onClick={onNext ?? undefined}>次のプレイ →</button>
+                    </>
+                  )}
+                  {!playedAt && !course && (
+                    <>
+                      <button className="btn btn-sm" onClick={onOpenAnalytics}>記録と分析</button>
+                      {!result.source && <button className="btn btn-sm" onClick={onNextNewSeed}>別の譜面にする</button>}
+                      <button className="btn btn-sm" disabled={!onRetryShuffled} title={onRetryShuffled ? undefined : 'RANDOM など、引き直せる配置を選んでいるときに使えます'} onClick={onRetryShuffled ?? undefined}>違う配置でもう一度</button>
+                      <button className="btn btn-sm" onClick={onRetrySame}>同じ配置でもう一度</button>
+                    </>
+                  )}
+                  {page && !course && !oneWay && onChooseAgain && <button className="btn btn-sm" onClick={onChooseAgain}>{chooseLabel}</button>}
+                  {page && <button className="btn btn-sm btn-primary" onClick={onClose}>{course ? '次へ' : oneWay ? chooseLabel : '始める前の画面へ'}</button>}
+                </div>
+              </div>
+            </>
           )}
-        </div>
-
-        <div className="result-tools">
-          <div className="inline-row" role="tablist" aria-label="リザルトの表示">
-            <button role="tab" aria-selected={tab === 'result'} className={`pill ${tab === 'result' ? 'active' : ''}`} onClick={() => setTab('result')}>リザルト</button>
-            <button role="tab" aria-selected={tab === 'analysis'} className={`pill ${tab === 'analysis' ? 'active' : ''}`} onClick={() => setTab('analysis')}>プレーアナライズ</button>
-          </div>
-          <div className="inline-row">
-            {playedAt && (
-              <>
-                <button className="btn btn-sm" disabled={!onPrevious} onClick={onPrevious ?? undefined}>← 前のプレイ</button>
-                <button className="btn btn-sm" disabled={!onNext} onClick={onNext ?? undefined}>次のプレイ →</button>
-              </>
-            )}
-            {onReplay && <button className="btn btn-sm" onClick={onReplay}>リプレイを見る</button>}
-            <button className="btn btn-sm" onClick={saveImage}>画像で保存</button>
-          </div>
-        </div>
-        {imageError && <p className="error-text" role="alert">{imageError}</p>}
-
-        {/* 任意の休憩リマインド */}
-        {!playedAt && breakDue && (
-          <div className="break-banner">
-            <span>
-              連続プレイ時間が {formatDuration(continuousPlaySec)} に達しました（目安{' '}
-              {breakReminderMinutes}分）。集中維持のため、ひと息入れるのもおすすめです。
-            </span>
-            <button className="btn btn-sm" onClick={onResetBreakTimer}>
-              タイマーをリセット
-            </button>
-          </div>
-        )}
-
-        {tab === 'analysis' ? <PlayAnalysisView result={result} run={run} side={side} /> : <>
-        {/* 上段：スコア・判定内訳 ＋ 仮想ゲージ推移グラフ */}
-        <div className="result-top-grid">
-          <div className="result-card">
-            <div className="result-score-hero">
-              <div>
-                <div className="hud-label">DJ LEVEL / RATE</div>
-                <div className="result-dj">{snapshot.djLevel}</div>
-              </div>
-              <div>
-                <div className="hud-label">EX SCORE</div>
-                <div className="result-ex">
-                  {snapshot.exScore}
-                  <span className="result-ex-sub"> / {snapshot.maxPossibleEx}</span>
-                </div>
-                <div className="bind-desc">
-                  スコア率 {(snapshot.scoreRate * 100).toFixed(2)}% ／ MAX COMBO{' '}
-                  {snapshot.maxCombo}
-                </div>
-              </div>
-            </div>
-
-            <div className="result-judge-grid">
-              <div className="rj-item">
-                <span style={{ color: '#e3eceb' }}>PGREAT</span>
-                <strong>{snapshot.counts.PGREAT}</strong>
-              </div>
-              <div className="rj-item">
-                <span style={{ color: '#e0bd5a' }}>GREAT</span>
-                <strong>{snapshot.counts.GREAT}</strong>
-              </div>
-              <div className="rj-item">
-                <span style={{ color: '#d8a04c' }}>GOOD</span>
-                <strong>{snapshot.counts.GOOD}</strong>
-              </div>
-              <div className="rj-item">
-                <span style={{ color: '#cf8346' }}>BAD</span>
-                <strong>{snapshot.counts.BAD}</strong>
-              </div>
-              <div className="rj-item">
-                <span style={{ color: '#c46a4a' }}>POOR (内 空POOR)</span>
-                <strong>
-                  {snapshot.counts.POOR} ({snapshot.counts.emptyPoor})
-                </strong>
-              </div>
-              <div className="rj-item">
-                <span>
-                  <span className="fs-fast">FAST</span> / <span className="fs-slow">SLOW</span>
-                </span>
-                <strong>
-                  <span className="fs-fast">{snapshot.fastCount}</span> /{' '}
-                  <span className="fs-slow">{snapshot.slowCount}</span>
-                </strong>
-              </div>
-            </div>
-          </div>
-
-          <div className="result-card">
-            <div className="panel-header" style={{ marginBottom: 6 }}>
-              <span className="panel-title" style={{ fontSize: 13 }}>
-                仮想ゲージ推移（{GAUGE_LABELS[snapshot.gaugeType]}：{snapshot.gauge.toFixed(0)}%）
-              </span>
-              <span className="panel-sub">
-                {snapshot.gaugeDead && snapshot.gaugeDeadAtMs !== null
-                  ? `仮想DEAD @ ${(snapshot.gaugeDeadAtMs / 1000).toFixed(1)}秒`
-                  : border !== undefined
-                    ? `クリアライン ${border}%`
-                    : '0になると FAILED'}
-              </span>
-            </div>
-            <div className="result-svg-box">
-              <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="result-svg">
-                <line
-                  x1="0"
-                  y1={gaugeY(border ?? 80)}
-                  x2="100"
-                  y2={gaugeY(border ?? 80)}
-                  stroke={
-                    border !== undefined
-                      ? 'rgba(239,68,68,0.65)'
-                      : 'rgba(148,163,184,0.22)'
-                  }
-                  strokeDasharray="2 2"
-                  strokeWidth="1"
-                  vectorEffect="non-scaling-stroke"
-                />
-                <polyline
-                  fill="none"
-                  stroke={gaugeStroke}
-                  strokeWidth="2.2"
-                  vectorEffect="non-scaling-stroke"
-                  points={gaugePoints}
-                />
-                {deadX !== null && (
-                  <line
-                    x1={deadX}
-                    y1="4"
-                    x2={deadX}
-                    y2="96"
-                    stroke="#ef4444"
-                    strokeWidth="1.5"
-                    strokeDasharray="3 2"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                )}
-              </svg>
-            </div>
-            <div className="info-hint" style={{ marginTop: 6 }}>
-              同期度サマリー（有効打鍵 {summary.validTimingSamples}件）：平均{' '}
-              <strong>
-                {summary.meanMs !== null
-                  ? `${summary.meanMs >= 0 ? '+' : ''}${summary.meanMs}ms`
-                  : '-'}
-              </strong>{' '}
-              ／ 中央値{' '}
-              <strong>
-                {summary.medianMs !== null
-                  ? `${summary.medianMs >= 0 ? '+' : ''}${summary.medianMs}ms`
-                  : '-'}
-              </strong>{' '}
-              ／ ばらつき(SD){' '}
-              <strong>{summary.sdMs !== null ? `±${summary.sdMs}ms` : '-'}</strong>
-            </div>
-            {result.isLowRefreshWarning && (
-              <div className="status-wait" style={{ fontSize: 11, marginTop: 4 }}>
-                ※ 測定時モニター更新 約{result.estimatedHz}Hz（パッド入力は約
-                {(1000 / Math.max(1, result.estimatedHz)).toFixed(1)}ms単位の量子化を含みます）
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="result-card">
-          <h3 className="panel-title" style={{ fontSize: 13 }}>スコアグラフ</h3>
-          <ScoreGraph result={result} />
-        </div>
-
-        {/* 中段：FAST / SLOW 偏差ヒストグラム */}
-        <div className="result-card">
-          <div className="panel-header" style={{ marginBottom: 6 }}>
-            <span className="panel-title" style={{ fontSize: 13 }}>
-              打鍵タイミング偏差ヒストグラム（−150ms FAST ← 0ms → SLOW ＋150ms）
-            </span>
-            <span className="panel-sub">中央2本（±15ms）＝PGREAT帯</span>
-          </div>
-          <div className="timing-hist">
-            {summary.histogram.map((bin, idx) => {
-              const pct = (bin.count / maxBinCount) * 100;
-              const cls = bin.isPgreatZone
-                ? 'bin-pg'
-                : bin.toMs <= 0
-                  ? 'bin-fast'
-                  : 'bin-slow';
-              return (
-                <div
-                  key={idx}
-                  className="timing-bin-col"
-                  title={`${bin.fromMs}ms 〜 ${bin.toMs}ms: ${bin.count}件`}
-                >
-                  <div className={`timing-bin-bar ${cls}`} style={{ height: `${pct}%` }} />
-                </div>
-              );
-            })}
-          </div>
-          <div className="timing-axis">
-            <span>−150ms (FAST)</span>
-            <span>−75ms</span>
-            <span style={{ color: '#e3eceb', fontWeight: 700 }}>0ms (JUST)</span>
-            <span>＋75ms</span>
-            <span>＋150ms (SLOW)</span>
-          </div>
-        </div>
-
-        {/* 下段：レーン別同期度 ＆ 同時押し脱落鍵分析 */}
-        <div className="result-card">
-          <div className="panel-header" style={{ marginBottom: 6 }}>
-            <span className="panel-title" style={{ fontSize: 13 }}>
-              レーン別同期度 ＆ 同時押し脱落鍵分析
-            </span>
-            <span className="panel-sub">
-              同時押し評価 {summary.evaluatedChordGroups}回中 部分脱落{' '}
-              <strong>{summary.partialChordDropGroups}回</strong>
-              {summary.weakestLane !== null
-                ? ` ／ 要強化レーン: ${LANE_LABELS[summary.weakestLane]}`
-                : ''}
-            </span>
-          </div>
-          <div className="lane-table-wrap">
-            <table className="lane-table">
-              <thead>
-                <tr>
-                  <th>レーン</th>
-                  <th>ノーツ数</th>
-                  <th>抜け(BAD/見逃し)</th>
-                  <th>抜け率</th>
-                  <th>空POOR</th>
-                  <th>同時押し脱落</th>
-                  <th>平均ズレ</th>
-                  <th>ばらつき(SD)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {summary.laneStats.map((st) => {
-                  const isWeak = summary.weakestLane === st.lane;
-                  return (
-                    <tr key={st.lane} className={isWeak ? 'weak-lane-row' : ''}>
-                      <td>
-                        <strong>{LANE_LABELS[st.lane]}</strong>
-                        {isWeak && <span className="weak-tag">弱点</span>}
-                      </td>
-                      <td>{st.totalNotes}</td>
-                      <td>{st.missCount}</td>
-                      <td>{(st.missRate * 100).toFixed(1)}%</td>
-                      <td>{st.emptyPoorCount}</td>
-                      <td style={{ color: st.chordDropCount > 0 ? '#fbbf24' : undefined }}>
-                        {st.chordDropCount}
-                      </td>
-                      <td>
-                        {st.meanMs !== null
-                          ? `${st.meanMs >= 0 ? '+' : ''}${st.meanMs.toFixed(1)}ms`
-                          : '-'}
-                      </td>
-                      <td>{st.sdMs !== null ? `±${st.sdMs.toFixed(1)}ms` : '-'}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        </>}
-
-        {/* フッター：本日の練習量 ＋ 次アクション */}
-        <div className="modal-footer">
-          <span className="panel-sub" hidden={playedAt !== undefined}>
-            本日の練習量：実プレイ <strong>{formatDuration(dailyPlaySec)}</strong> ／ 累積打鍵{' '}
-            <strong>{dailyPressCount.toLocaleString()} 打</strong>（連続{' '}
-            {formatDuration(continuousPlaySec)}）
-          </span>
-          <div className="inline-row">
-            {!playedAt && !course && (
-              <>
-                <button className="btn btn-sm" onClick={onOpenAnalytics}>
-                  系統別分析を見る
-                </button>
-                {!result.source && (
-                  <button className="btn btn-sm" onClick={onNextNewSeed}>
-                    別Seedで新譜面へ
-                  </button>
-                )}
-                <button
-                  className="btn btn-sm"
-                  disabled={!onRetryShuffled}
-                  title={onRetryShuffled ? undefined : 'RANDOM など、引き直せる配置を選んでいるときに使えます'}
-                  onClick={onRetryShuffled ?? undefined}
-                >
-                  違う配置でもう一度（5鍵 長押し）
-                </button>
-                <button className="btn btn-primary btn-sm" onClick={onRetrySame}>
-                  同じ配置でもう一度（7鍵 長押し）
-                </button>
-              </>
-            )}
-            <button className="btn btn-sm" onClick={onClose}>
-              閉じる
-            </button>
-          </div>
-        </div>
+        </GameFrame>
       </div>
     </div>
   );

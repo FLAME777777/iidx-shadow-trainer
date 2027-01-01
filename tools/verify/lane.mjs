@@ -74,12 +74,13 @@ const measure = () => {
   for (let x = left + 3; x < right - 3; x++) if (sum[x] > sum[x - 2] + 12 && sum[x] > sum[x + 2] + 12 && sum[x] >= sum[x - 1] && sum[x] > sum[x + 1]) lines.push(x + 0.5);
   const k = w / box.width;
   const overlaps = [];
-  const boxes = [...document.querySelectorAll('.topbar, .hud-box, .gauge-below, .score-pace, .control-section, .controller-bar, .canvas-frame')].map((el) => [el.className, el.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
+  const boxes = [...document.querySelectorAll('.hud-box, .gauge-below, .score-pace, .play-side, .play-top, .canvas-frame')].map((el) => [el.className, el.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
   for (const [i, [a, p]] of boxes.entries()) for (const [b, q] of boxes.slice(i + 1)) if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) overlaps.push(`${a}×${b}`);
   const cut = boxes.filter(([, r]) => r.right > innerWidth + 1 || r.left < -1 || r.bottom > innerHeight + 1).map(([name]) => name);
   return { left: box.left + left / k, right: box.left + right / k, top: box.top, bottom: box.top + bottom / k, lines: [left, ...lines, right].map((x) => x / k), overlaps, cut };
 };
 const click = (text) => { const b = [...document.querySelectorAll('button')].find((el) => el.innerText.trim().startsWith(text)); b?.click(); return Boolean(b); };
+const press = (code) => { for (const type of ['keydown', 'keyup']) window.dispatchEvent(new KeyboardEvent(type, { code, key: code, bubbles: true, cancelable: true })); };
 const prepare = (lanePreset, side) => {
   const key = Object.keys(localStorage).find((k) => k.endsWith('play-settings-v1'));
   const s = JSON.parse(localStorage.getItem(key));
@@ -97,9 +98,12 @@ for (const [preset, spec] of [[process.env.PRESET, SPEC[process.env.PRESET]]]) {
     await sleep(1000);
     await run(click, 'あとで決める');
     await sleep(150);
-    await run(click, 'トレーニング画面へ');
-    await sleep(400);
-    await run(click, '閉じる');
+    // タイトルから、トレーニング → 自動生成 → この譜面で練習する
+    for (const code of ['Enter', 'ArrowDown', 'Enter', 'Enter', 'Enter']) {
+      await run(press, code);
+      await sleep(250);
+    }
+    await sleep(600);
     for (const [w, h] of [...WIDE, ...SHAPES]) {
       await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
       await sleep(350);

@@ -373,6 +373,10 @@ export type MatchShift = 'freeze' | 'under';
 export type LaneBase = 'ac' | 'beatoraja' | 'lr2';
 export type LanePreset = LaneBase | 'custom';
 
+/** images は画像だけ、all は動画も */
+export type BgaMode = 'off' | 'images' | 'all';
+export type MenuStyle = 'screen' | 'overlay';
+
 export interface PlaySettings {
   side: PlaySide;
   lanePreset: LanePreset;
@@ -437,6 +441,14 @@ export interface PlaySettings {
   scoreGraphEnabled: boolean;
   /** 自己ベストのプレイを、横のレーンで同時に流す */
   bestLaneEnabled: boolean;
+  /** BMS のプレイ中に、小節ごとのグラフを出す。練習ではいつも出る */
+  densityGraph: boolean;
+  /** BMS の映像と画像を出す */
+  bga: BgaMode;
+  /** 選曲で、曲の試し聞きを鳴らす */
+  previewEnabled: boolean;
+  /** モードを選ぶ画面を、別の画面にするか、タイトルに重ねるか */
+  menuStyle: MenuStyle;
   scoreTarget: ScoreTarget;
   showFastSlow: boolean;
   showEarlyLateMs: boolean;

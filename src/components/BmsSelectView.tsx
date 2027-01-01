@@ -1,38 +1,42 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { turnFocus, pressFocus } from '../app/focusNav';
-import { addBmsFiles, bmsScan, bmsSongs, sourceOfSong } from '../bmsSongs';
+import type { Guide } from '../app/keyGuide';
+import { TOOL_GUIDE } from '../app/keyGuide';
+import { bmsScan, bmsSongs, sourceOfSong } from '../bmsSongs';
 import { editedCharts } from '../editedSongs';
 import { courseRecords } from '../courseRecords';
 import { bmsToChart, readBmsChart } from '../engine/bms/bmsChart';
 import type { BmsSong } from '../engine/bms/bmsFile';
-import { isBmsFileName } from '../engine/bms/bmsFile';
 import type { TableEntry } from '../engine/bms/difficultyTable';
-import { requestLibrary } from '../engine/bms/library';
 import { NO_RECORD, SORTS, distribution, inFolder, recordOfHistory, recordsOfRuns, sortItems } from '../engine/bms/selectList';
 import type { FolderId, SortId } from '../engine/bms/selectList';
 import { courseEntries, foldersAt, labelOf, ownedRows, parentOf, placeKey, tableRows } from '../engine/bms/selectTree';
 import type { Place, Row } from '../engine/bms/selectTree';
 import { linkLabel } from '../engine/bms/songLink';
-import { constraintText, courseKey } from '../engine/course';
+import { courseKey } from '../engine/course';
 import type { Course } from '../engine/course';
+import { askAbility } from '../engine/ability/client';
+import type { FolderItem } from '../engine/ability/folders';
+import { difficultyLabel } from '../engine/ability/difficulty';
+import { loadRivals } from '../engine/versus/rivalStore';
+import type { RivalCard } from '../engine/versus/rivalCard';
 import { storageKey } from '../engine/identity';
 import type { RunRecord } from '../engine/runTypes';
-import type { ChartData } from '../engine/types';
+import type { ChartData, PlaySettings } from '../engine/types';
 import { takeMenu } from '../menuInput';
 import { links } from '../platform/links';
 import { storage } from '../platform/storage';
-import { answerFetch, cancelFetch, fetchEntry, fetchMark, keyOf, ownedEntry, searchUrl, tableFetches } from '../tableSongs';
-import { useBmsLibrary } from '../useBmsLibrary';
+import { answerFetch, cancelFetch, fetchEntry, fetchMark, keyOf, ownedEntry, percentOf, searchUrl, tableFetches } from '../tableSongs';
+import { useBmsLibrary, useLibraryStatus } from '../useBmsLibrary';
 import { BarWheel } from './BarWheel';
 import type { Bar } from './BarWheel';
 import { BmsDetailPanel, MissingPanel } from './BmsDetail';
-import { BmsPlayImport } from './BmsPlayImport';
-import { BmsTablePanel, useBmsTables } from './BmsTablePanel';
+import { useBmsTables } from './BmsTablePanel';
 import { CoursePanel } from './CoursePanel';
+import { SongCard } from './SongCard';
+import type { RivalBest } from './SongCard';
+import { GameFrame } from './game/GameFrame';
 import { LAMP_COLORS, LampBar } from './LampBar';
-import { FolderPick, SongFolderList } from './SongFolderList';
-import { SongLinkPanel } from './SongLinkPanel';
-import { StoredSongList } from './StoredSongList';
 
 const FAVORITES_KEY = storageKey('bms-favorites');
 function loadFavorites(): ReadonlySet<string> {
@@ -71,20 +75,39 @@ interface BmsSelectViewProps {
   /** dan なら、段位のコースだけを並べる */
   top?: 'root' | 'dan';
   onPlay: (chart: ChartData) => void;
+  /** 区間の繰り返しなどを使う、練習の画面で開く */
+  onPractice: (chart: ChartData) => void;
   /** 渡すと、遊ぶ代わりに、選んだ譜面を渡す（譜面創作モード） */
-  onPick?: (song: BmsSong) => Promise<void>;
+  pick?: { title: string; info: string; run: (song: BmsSong) => Promise<void>; /** 選んでいた場所を、ほかと分けて覚える名前 */ memory?: string; /** 選んだ曲を取得している間の知らせ。null なら終わり */ onWait?: (title: string | null, percent: number) => void };
+  settings: PlaySettings;
   onCourse: (course: Course, charts: ChartData[]) => void;
   /** このアプリで通しで遊んだ BMS */
   runs: readonly RunRecord[];
   onOpenRun: (record: RunRecord) => void;
+  /** 曲と難易度表を追加する画面へ */
+  onLibrary: () => void;
+  /** いちばん上の階層から、さらに戻る */
+  onExit: () => void;
 }
 
+/** フォルダを選んでいる間に出す説明 */
+const PLACE_TEXT: Partial<Record<Place['kind'], string>> = {
+  owned: '登録したフォルダの曲と、リンクから取得した曲です。',
+  edits: '譜面創作モードで作った譜面です。',
+  picks: 'プレイ記録から、今遊ぶとよい譜面を選びます。持っていない譜面も、選ぶと取得して遊べます。',
+  folders: '手元の譜面を、成績・最近遊んだ順・特徴で分けたフォルダです。',
+  table: '持っていない譜面も、選ぶとリンクから取得して遊べます。',
+  courses: 'コースを選ぶと、4曲をゲージを引き継いで続けて遊びます。',
+};
+const PICK_TEXT = { fifty: '今遊んだら、ランプを更新できる見込みが 45〜85% の譜面です。', recover: '今なら 85% より高い見込みで取れるのに、90日以上そのままの譜面です。' };
+const OPTIONS: Guide = { keys: 'START・SELECT', text: 'オプション' };
+
 /** BMS の選曲画面。輪のバー列と階層で選ぶ（docs/specs/controls.md の SEL）。譜面は端末の中だけで読み、どこにも送らない */
-export function BmsSelectView({ top = 'root', onPlay, onPick, onCourse, runs, onOpenRun }: BmsSelectViewProps) {
+export function BmsSelectView({ top = 'root', onPlay, onPractice, pick: picking, settings, onCourse, runs, onOpenRun, onLibrary, onExit }: BmsSelectViewProps) {
   const root = useMemo((): Place => ({ kind: top }), [top]);
   const [memory] = useState((): Memory => {
-    const known = memories.get(onPick ? 'edit' : top) ?? { place: root, at: new Map(), sort: 'default', filter: 'all' };
-    memories.set(onPick ? 'edit' : top, known);
+    const known = memories.get(picking ? (picking.memory ?? 'edit') : top) ?? { place: root, at: new Map(), sort: 'default', filter: 'all' };
+    memories.set(picking ? (picking.memory ?? 'edit') : top, known);
     return known;
   });
   const [place, setPlace] = useState(memory.place);
@@ -97,15 +120,15 @@ export function BmsSelectView({ top = 'root', onPlay, onPick, onCourse, runs, on
   const [share, setShare] = useState<'lamp' | 'dj'>('lamp');
   const [from, setFrom] = useState<'import' | 'app' | 'both'>('both');
   const [favorites, setFavorites] = useState(loadFavorites);
-  const [mode, setMode] = useState<'list' | 'practice' | 'manage'>('list');
+  const [mode, setMode] = useState<'list' | 'practice'>('list');
   const [problem, setProblem] = useState<string | null>(null);
 
   const owned = useSyncExternalStore(bmsSongs.subscribe, bmsSongs.get);
   const progress = useSyncExternalStore(bmsScan.subscribe, bmsScan.get);
   const fetches = useSyncExternalStore(tableFetches.subscribe, tableFetches.get);
   const records = useSyncExternalStore(courseRecords.subscribe, courseRecords.get);
-  const bmsTables = useBmsTables();
-  const { tables } = bmsTables;
+  const { tables } = useBmsTables();
+  const { revision } = useLibraryStatus();
   const library = useBmsLibrary();
   const historyOf = (md5: string, sha256: string) => library?.histories.get(library.keyOf({ md5: md5 || null, sha256: sha256 || null }));
   const appRecords = useMemo(() => recordsOfRuns(runs), [runs]);
@@ -142,6 +165,21 @@ export function BmsSelectView({ top = 'root', onPlay, onPick, onCourse, runs, on
     const now = Date.now();
     return foldersAt(place, tables, mine.length, edits.length, (id) => inFolder(mine, id, now).length);
   }, [place, tables, mine, edits]);
+  // おすすめは、開いたときに選ぶ。計算は裏で進む
+  const [picks, setPicks] = useState<{ id: string; items: readonly FolderItem[] } | null>(null);
+  const pickId = place.kind === 'pick' ? place.id : null;
+  useEffect(() => {
+    if (!pickId) return;
+    let alive = true;
+    askAbility(pickId, { includeMissing: true }, revision, 'bms').then((items) => alive && setPicks({ id: pickId, items }), (e: Error) => alive && setProblem(e.message));
+    return () => {
+      alive = false;
+    };
+  }, [pickId, revision]);
+  const why = useMemo(() => new Map(picks?.items.map((i) => [i.chart.key, i])), [picks]);
+
+  const [rivals, setRivals] = useState<readonly RivalCard[]>([]);
+  useEffect(() => void loadRivals().then(setRivals, () => undefined), []);
   const searching = words !== '' && folders !== null && place.kind !== 'dan';
   const courses = place.kind === 'courses' ? (tables.find((t) => t.source === place.source)?.courses ?? []) : null;
 
@@ -157,12 +195,20 @@ export function BmsSelectView({ top = 'root', onPlay, onPick, onCourse, runs, on
     if (place.kind === 'owned') return mine.filter(fits);
     if (place.kind === 'edits') return edits.filter(fits);
     if (place.kind === 'folder') return inFolder(mine, place.id, Date.now()).filter(fits);
+    if (place.kind === 'pick') {
+      const all = tables.flatMap((t) => t.entries.map((entry) => ({ t, entry })));
+      return withRecords((picks?.id === place.id ? picks.items : []).flatMap(({ chart: c }): Row[] => {
+        const found = all.find(({ entry: e }) => (c.md5 !== '' && e.md5 === c.md5) || (c.sha256 !== '' && e.sha256 === c.sha256));
+        const song = owned.get(c.md5);
+        return found || song ? [{ key: c.key, level: c.features.levelLabel ?? `≒${difficultyLabel(c.features.difficulty)}`, title: c.title, artist: c.artist, song, entry: found?.entry }] : [];
+      }).filter(fits));
+    }
     if (!searching) return [];
     if (place.kind === 'table') return of(place.source, '');
     const seen = new Set(mine.map((r) => r.md5));
     const others = tables.flatMap((t) => of(t.source, '')).filter((r) => r.md5 === '' || (!seen.has(r.md5) && seen.add(r.md5)));
     return [...mine.filter(fits), ...others];
-  }, [place, tables, owned, mine, edits, ownedOnly, words, searching, withRecords]);
+  }, [place, tables, owned, mine, edits, ownedOnly, words, searching, withRecords, picks]);
   const rows = useMemo(() => sortItems(inFolder(listed, filter, Date.now()), sort), [listed, filter, sort]);
 
   const inCourses = courses !== null;
@@ -187,6 +233,18 @@ export function BmsSelectView({ top = 'root', onPlay, onPick, onCourse, runs, on
   useEffect(() => {
     if (wantedRef.current !== here) wantedRef.current = null;
   }, [here]);
+  // 取得している曲を、部屋の人に知らせる
+  const waiting = picking?.onWait && row?.entry && !row.song ? fetches.get(keyOf(row.entry)) : undefined;
+  const waitTitle = waiting && waiting.state !== 'failed' ? row!.title : null;
+  const waitPercent = (waiting && percentOf(waiting)) ?? 0;
+  const tell = useEffectEvent((title: string | null, percent: number) => picking?.onWait?.(title, percent));
+  useEffect(() => {
+    if (waitTitle === null) return;
+    // 送りすぎないよう、少し待ってまとめる
+    const timer = window.setTimeout(() => tell(waitTitle, waitPercent), 300);
+    return () => window.clearTimeout(timer);
+  }, [waitTitle, waitPercent]);
+  useEffect(() => (waitTitle === null ? undefined : () => tell(null, 0)), [waitTitle]);
   const say = (e: unknown) => setProblem(e instanceof Error ? e.message : String(e));
   const start = async (r: Row) => {
     wantedRef.current = r.key;
@@ -194,7 +252,7 @@ export function BmsSelectView({ top = 'root', onPlay, onPick, onCourse, runs, on
       const song = r.song ?? (await fetchEntry(r.entry!).catch(() => null));
       // 取得できなかった理由は、取得の欄に出ている
       if (!song || wantedRef.current !== r.key) return;
-      if (onPick) return await onPick(song);
+      if (picking) return await picking.run(song);
       const chart = await chartOfSong(song);
       if (wantedRef.current === r.key) onPlay(chart);
     } catch (e) {
@@ -257,8 +315,8 @@ export function BmsSelectView({ top = 'root', onPlay, onPick, onCourse, runs, on
   const back = () => {
     if (query !== '') return setQuery('');
     const up = parentOf(place, root);
-    if (!up) return;
-    const name = place.kind === 'folder' ? place.id : place.kind === 'level' ? (place.level === '' ? 'all' : `level:${place.level}`) : place.kind === 'table' ? `table:${place.source}` : place.kind === 'courses' ? `courses:${place.source}` : place.kind;
+    if (!up) return onExit();
+    const name = place.kind === 'folder' || place.kind === 'pick' ? place.id : place.kind === 'level' ? (place.level === '' ? 'all' : `level:${place.level}`) : place.kind === 'table' ? `table:${place.source}` : place.kind === 'courses' ? `courses:${place.source}` : place.kind;
     goTo(up, name);
   };
   const SORT_IDS = Object.keys(SORTS) as SortId[];
@@ -283,12 +341,12 @@ export function BmsSelectView({ top = 'root', onPlay, onPick, onCourse, runs, on
       if (row.song) return lane === 3 ? setMode('practice') : latest && onOpenRun(latest);
       return openLink(lane === 5 ? row.entry?.url : lane === 7 ? row.entry?.urlDiff || row.entry?.url : searchUrl(row.entry!));
     }
-    const node = folders?.[at];
-    if (node && !inCourses) return goTo(node.to);
-    if (!inCourses) setMode('manage');
+    const open = folders?.[at];
+    if (open && !inCourses) return goTo(open.to);
+    if (!inCourses) onLibrary();
   };
 
-  // 難所の練習と、曲・表の管理では、ボタンを順に選ぶ操作にする
+  // くわしいページでは、ボタンを順に選ぶ操作にする
   useEffect(() => (mode === 'list' ? undefined : takeMenu({ turn: turnFocus, key: (lane) => pressFocus(lane, () => setMode('list')) })), [mode]);
 
   const bars = ((): Bar[] => {
@@ -306,7 +364,7 @@ export function BmsSelectView({ top = 'root', onPlay, onPick, onCourse, runs, on
       return { key: courseKey(c), className: 'course', color: record?.passed ? LAMP_COLORS.CLEAR : record ? LAMP_COLORS.FAILED : undefined, body: <><span className="wheel-title">{c.name}</span>{has < c.charts.length && <span className="wheel-badge">手元 {has}/{c.charts.length}</span>}<span className="wheel-badge">{record ? (record.passed ? '合格' : '不合格') : '未挑戦'}</span></> };
     });
     return [
-      ...folders!.map((n): Bar => ({ key: n.key, className: `folder ${n.smart ? 'smart' : ''}`, body: <><span className="wheel-title">{n.label}</span><span className="panel-sub">{n.count}</span></> })),
+      ...folders!.map((n): Bar => ({ key: n.key, className: `folder ${n.smart ? 'smart' : ''}`, body: <><span className="wheel-title">{n.label}</span>{n.count !== null && <span className="wheel-badge">{n.count}</span>}</> })),
       { key: 'manage', className: 'folder', body: <span className="wheel-title">曲と難易度表を追加する・管理する</span> },
     ];
   })();
@@ -318,93 +376,135 @@ export function BmsSelectView({ top = 'root', onPlay, onPick, onCourse, runs, on
     return () => window.clearTimeout(timer);
   }, [here]);
 
-  const manage = (
-    <div data-pad-scope className="home-stack">
-      <button className="btn" onClick={() => setMode('list')}>← 選曲へ戻る（2鍵）</button>
-      <div className="bms-tools">
-        <FolderPick
-          look="btn-primary"
-          label="BMS フォルダを読み込む"
-          onPick={(files) => {
-            const charts = files.filter((f) => isBmsFileName(f.name));
-            if (charts.length > 0) void requestLibrary('scan', charts);
-            void addBmsFiles(files);
-          }}
-        />
-        {progress && <span className="panel-sub" role="status">{progress}</span>}
-      </div>
-      <SongFolderList />
-      <BmsTablePanel {...bmsTables} />
-      <SongLinkPanel />
-      <StoredSongList />
-      <BmsPlayImport playCount={library?.plays.length ?? 0} />
-    </div>
-  );
-  if (mode === 'manage') return <div className="panel"><div className="panel-header"><h2 className="panel-title">曲と難易度表</h2></div>{manage}</div>;
+  const node = !showsRows && !inCourses ? folders?.[at] : undefined;
+  /** 選んでいるフォルダの中身の内訳。選び終えてから数える */
+  const inside = useMemo(() => {
+    if (!node || settled !== node.key) return null;
+    const { to } = node;
+    const ownedOf = (e: TableEntry) => ownedEntry(e, owned);
+    const table = 'source' in to ? tables.find((t) => t.source === to.source) : undefined;
+    if (to.kind === 'owned') return mine;
+    if (to.kind === 'edits') return edits;
+    if (to.kind === 'folder') return inFolder(mine, to.id, Date.now());
+    if (table && (to.kind === 'table' || to.kind === 'level')) return withRecords(tableRows(table, to.kind === 'level' ? to.level : '', ownedOf));
+    return null;
+  }, [node, settled, mine, edits, tables, owned, withRecords]);
+  const rivalsOf = (md5: string, sha256: string): RivalBest[] => rivals.flatMap((c) => {
+    const found = c.records.find((x) => (md5 !== '' && x.md5 === md5) || (sha256 !== '' && x.sha256 === sha256));
+    return found ? [{ name: c.name, lamp: found.lamp, exScore: found.exScore, bp: found.bp }] : [];
+  }).slice(0, 3);
 
-  const empty = keys.length === 0;
-  return (
-    <div className="panel bms-select">
-      <section className="bms-left">
-        <div className="bms-tools">
-          <input type="search" className="text-input" value={query} placeholder="曲名・アーティストで検索" aria-label="曲名・アーティストで検索" onChange={(e) => setQuery(e.target.value)} />
-          {showsRows && (
-            <>
-              <select className="select-input" aria-label="並び" value={sort} onChange={(e) => changeSort(e.target.value as SortId)}>
-                {Object.entries(SORTS).map(([id, label]) => <option key={id} value={id}>並び: {label}</option>)}
-              </select>
-              <select className="select-input" aria-label="成績" value={from} onChange={(e) => setFrom(e.target.value as typeof from)}>
-                <option value="both">成績: よいほう</option>
-                <option value="import">成績: BMSプレイヤーから取り込んだもの</option>
-                <option value="app">成績: このアプリで遊んだもの</option>
-              </select>
-              <label className="panel-sub"><input type="checkbox" checked={ownedOnly} onChange={(e) => setOwnedOnly(e.target.checked)} /> 手元にある譜面だけ</label>
-              <button className="btn btn-sm" onClick={() => setShare(share === 'lamp' ? 'dj' : 'lamp')}>内訳: {share === 'lamp' ? 'ランプ' : 'スコアランク'}</button>
-            </>
-          )}
+  const asking = answers.length > 0 ? asked! : null;
+  const where = searching ? `「${query}」の検索` : labelOf(place, tables);
+  const title = picking?.title ?? (top === 'dan' ? 'DAN COURSE' : 'MUSIC SELECT');
+
+  if (mode === 'practice' && row?.song) {
+    return (
+      <GameFrame title={title} info={`${row.title} のくわしい情報と練習`} guide={TOOL_GUIDE} onBack={() => setMode('list')} tool>
+        <div data-pad-scope>
+          <BmsDetailPanel song={row.song} history={historyOf(row.song.md5, '')} runs={runs.filter((r) => r.source?.md5 === row.md5)} onPlay={onPlay} onPractice={onPractice} onOpenRun={onOpenRun} />
         </div>
-        {progress && <span className="panel-sub" role="status">{progress}</span>}
-        {showsRows && <LampBar shares={distribution(listed, share)} active={filter} onPick={(id) => {
+      </GameFrame>
+    );
+  }
+
+  const guide: Guide[] = asking ? [{ keys: '皿', text: '選ぶ' }, { keys: '白鍵', text: '決める' }, { keys: '黒鍵', text: 'やめる' }]
+    : course ? [{ keys: '皿', text: '選ぶ' }, { keys: '白鍵', text: 'はじめる' }, { keys: '5鍵', text: '足りない曲の配布ページ' }, { keys: '黒鍵', text: '戻る' }, OPTIONS]
+      : row ? (row.song
+        ? [{ keys: '皿', text: '選ぶ' }, { keys: '1鍵', text: picking ? 'この譜面から作る' : 'はじめる' }, { keys: '2鍵', text: '戻る' }, { keys: '3鍵', text: 'くわしく・練習' }, { keys: '4鍵', text: '並び' }, { keys: '5・7鍵', text: '記録とリプレイ' }, { keys: '6鍵', text: 'お気に入り' }, OPTIONS]
+        : [{ keys: '皿', text: '選ぶ' }, { keys: '1鍵', text: picking ? '取得して作る' : '取得して遊ぶ' }, { keys: '2鍵', text: '戻る' }, { keys: '3鍵', text: '検索' }, { keys: '4鍵', text: '並び' }, { keys: '5鍵', text: '曲の配布ページ' }, { keys: '7鍵', text: '差分の配布ページ' }, OPTIONS])
+        : [{ keys: '皿', text: '選ぶ' }, { keys: '白鍵', text: '開く' }, { keys: '黒鍵', text: '戻る' }, OPTIONS];
+  const empty = keys.length === 0;
+  const recommended = row && place.kind === 'pick' ? why.get(row.key) : undefined;
+
+  return (
+    <GameFrame
+      title={title}
+      info={picking && place.kind === 'root' ? picking.info : where}
+      aside={<>{progress && <span role="status">{progress}　</span>}<b>{empty ? 0 : at + 1}</b> / {keys.length}</>}
+      guide={guide}
+      onBack={back}
+      className="select"
+    >
+      <section className="select-info">
+        {asking && (
+          <div className="select-ask" role="status">
+            <strong>{asking.entry.title}</strong>
+            <p>{asking.f!.state === 'failed' ? `取得できませんでした。${asking.f!.text}` : asking.f!.state === 'choose' ? '配布ページに、書庫がいくつもあります。どれを使うか選んでください。' : 'Google Drive が、大きすぎてウイルスを調べられないと知らせています。'}</p>
+          </div>
+        )}
+        {!asking && problem && <div className="error-text" role="alert">{problem}</div>}
+        {!asking && row && (
+          <SongCard
+            key={row.key}
+            row={row}
+            settled={settled === row.key}
+            rivals={rivalsOf(row.md5, row.entry?.sha256 ?? '')}
+            note={recommended && `${recommended.why}（${recommended.lamp} の見込み ${Math.round(recommended.chance * 100)}%）`}
+            preview={settings.previewEnabled}
+          />
+        )}
+        {!asking && row && !row.song && <MissingPanel entry={row.entry!} onFetch={() => void start(row)} />}
+        {course && <CoursePanel course={course} entries={entries} owned={(e) => ownedEntry(e, owned) !== undefined} record={records.get(courseKey(course))} />}
+        {node && (
+          <div className="folder-card">
+            <h2>{node.label}</h2>
+            <p>{node.to.kind === 'pick' ? PICK_TEXT[node.to.id] : (PLACE_TEXT[node.to.kind] ?? '')}</p>
+            {inside && (
+              <>
+                <dl className="facts">
+                  <div><dt>譜面</dt><dd>{inside.length}</dd></div>
+                  <div><dt>手元</dt><dd>{inside.filter((r) => r.song).length}</dd></div>
+                  <div><dt>遊んだ</dt><dd>{inside.filter((r) => r.record.lamp !== 'NO PLAY').length}</dd></div>
+                </dl>
+                <LampBar shares={distribution(inside, share)} active="all" />
+              </>
+            )}
+          </div>
+        )}
+        {here === 'manage' && !showsRows && (
+          <div className="folder-card">
+            <h2>曲と難易度表</h2>
+            <p>曲のフォルダを登録し、難易度表を選びます。ファイルを端末の外に送るのは、アリーナであなたが選んだ曲を、対戦相手へ渡すときだけです。</p>
+            {top === 'dan' && folders?.length === 0 && <p>読み込んだ難易度表に、段位コースがありません。段位のある表（NEW GENERATION 通常・発狂難易度表など）を選んでください。</p>}
+          </div>
+        )}
+        {here === 'random' && <div className="folder-card"><h2>ランダムに選ぶ</h2><p>この一覧の、手元にある {playable.length} 譜面から1つ選んで止まります。すぐには始まりません。</p></div>}
+        {empty && <p className="select-empty">{place.kind === 'pick' && picks?.id !== place.id ? '選んでいます…' : 'ここに入る譜面はありません。'}</p>}
+        {showsRows && !asking && <LampBar shares={distribution(listed, share)} active={filter} onPick={(id) => {
           memory.filter = id;
           setFilter(id);
         }} />}
-        {problem && <div className="error-text" role="alert">{problem}</div>}
-        {onPick && <p className="panel-sub">譜面を作る曲を選んでください。1鍵か Enter で、選んだ譜面から作り始めます。難易度表の曲は、持っていなくても取得して使えます。</p>}
-        {row && (row.song ? (
-          settled === row.key || mode === 'practice' ? <BmsDetailPanel key={row.song.md5} song={row.song} history={historyOf(row.song.md5, '')} runs={runs.filter((r) => r.source?.md5 === row.md5)} onPlay={onPick ? () => void start(row) : onPlay} playLabel={onPick ? 'この譜面から作り始める（1鍵）' : undefined} onOpenRun={onOpenRun} practice={mode === 'practice'} onPractice={(open) => setMode(open ? 'practice' : 'list')} /> : <div className="bms-detail"><h2 className="bms-title">{row.title}</h2><span className="panel-sub">{row.artist}</span></div>
-        ) : <MissingPanel entry={row.entry!} history={historyOf(row.entry!.md5, row.entry!.sha256)} onFetch={() => void start(row)} />)}
-        {row && <button className="btn btn-sm" aria-pressed={row.favorite} onClick={() => favorite(row)}>{row.favorite ? '★ お気に入りから外す' : '☆ お気に入りに入れる'}（6鍵）</button>}
-        {course && <CoursePanel course={course} entries={entries} owned={(e) => ownedEntry(e, owned) !== undefined} record={records.get(courseKey(course))} onStart={() => void startCourse(course)} />}
-        {!showsRows && !inCourses && (
-          <div className="panel-sub">
-            {top === 'dan'
-              ? folders!.length > 0 ? '難易度表に入っている段位コースです。コースを選ぶと、4曲をゲージを引き継いで続けて遊びます。' : '読み込んだ難易度表に、段位コースがありません。「曲と難易度表を追加する・管理する」から、段位のある表（NEW GENERATION 通常・発狂難易度表など）を選んでください。'
-              : '難易度表の譜面は、持っていなくても、選ぶとリンクから取得して遊べます。ファイルを端末の外に送るのは、アリーナであなたが曲を選んだときに、その曲を対戦相手へ渡すときだけです。'}
-          </div>
-        )}
       </section>
-      <section className="bms-right">
-        <div className="inline-row">
-          {parentOf(place, root) && <button className="btn btn-sm" onClick={back}>← 戻る</button>}
-          <strong>{answers.length > 0 ? `「${asked!.entry.title}」${asked!.f!.state === 'failed' ? `を取得できませんでした: ${asked!.f!.text}` : asked!.f!.state === 'choose' ? 'の書庫を選んでください' : ''}` : searching ? `「${query}」の検索` : labelOf(place, tables)}</strong>
-          <span className="panel-sub">{empty ? 0 : at + 1} / {keys.length}</span>
+      <section className="select-list">
+        <div className="select-tools">
+          <input type="search" value={query} placeholder="曲名・アーティストで検索" aria-label="曲名・アーティストで検索" onChange={(e) => setQuery(e.target.value)} />
+          {showsRows && (
+            <>
+              <select aria-label="並び" value={sort} onChange={(e) => changeSort(e.target.value as SortId)}>
+                {Object.entries(SORTS).map(([id, label]) => <option key={id} value={id}>並び: {label}</option>)}
+              </select>
+              <select aria-label="成績" value={from} onChange={(e) => setFrom(e.target.value as typeof from)}>
+                <option value="both">成績: よいほう</option>
+                <option value="import">成績: 取り込んだもの</option>
+                <option value="app">成績: このアプリ</option>
+              </select>
+              <label><input type="checkbox" checked={ownedOnly} onChange={(e) => setOwnedOnly(e.target.checked)} />手元だけ</label>
+              <button onClick={() => setShare(share === 'lamp' ? 'dj' : 'lamp')}>内訳: {share === 'lamp' ? 'ランプ' : 'ランク'}</button>
+            </>
+          )}
         </div>
-        {empty ? <p className="panel-sub">ここに入る譜面はありません。</p> : null}
         <BarWheel
           bars={bars}
-          at={answers.length > 0 ? Math.min(answerAt, answers.length - 1) : at}
-          onAt={(i) => (answers.length > 0 ? setAnswerAt(i) : keys[i] !== undefined && pick(keys[i]))}
+          at={asking ? Math.min(answerAt, answers.length - 1) : at}
+          onAt={(i) => (asking ? setAnswerAt(i) : keys[i] !== undefined && pick(keys[i]))}
           onKey={onKey}
           list={question ?? `${placeKey(place)}|${searching}`}
-          label={labelOf(place, tables)}
+          label={where}
           active={mode === 'list'}
-          hint={answers.length > 0 ? '皿 選ぶ　白鍵 決める　黒鍵 やめる'
-            : course ? '皿 選ぶ　白鍵 はじめる　5鍵 足りない曲の配布ページ　2鍵 戻る　START・SELECT オプション'
-              : row ? (row.song ? '皿 選ぶ　1鍵 はじめる　3鍵 難所の練習　5・7鍵 記録とリプレイ　4鍵 並び　6鍵 お気に入り　2鍵 戻る　START・SELECT オプション' : '皿 選ぶ　1鍵 取得して遊ぶ　3鍵 検索　5鍵 曲の配布ページ　7鍵 差分の配布ページ　4鍵 並び　2鍵 戻る')
-                : '皿 選ぶ　白鍵 開く　黒鍵 戻る　START・SELECT オプション'}
+          once={asking !== null}
         />
-        {course && <p className="panel-sub">{constraintText(course)}</p>}
       </section>
-    </div>
+    </GameFrame>
   );
 }

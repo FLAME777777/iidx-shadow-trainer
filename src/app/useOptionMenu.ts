@@ -53,7 +53,7 @@ export function useOptionMenu({ settings, setSettings, setFhsMode, onGreen, swit
       title: 'OPTION MENU',
       info: '白鍵盤と黒鍵盤でプレイオプションを、皿でターゲットを選べます。START を離すと閉じます。',
       wheel: {
-        name: 'TARGET', note: '目標にするスコア', choices: TARGETS.map((id) => ({ id, label: id === 'MAX' || id === 'MAX-' ? id : `RANK ${id}` })), at: settings.scoreTarget,
+        name: 'ターゲット', note: '目標にするスコア', choices: TARGETS.map((id) => ({ id, label: id === 'MAX' || id === 'MAX-' ? id : `RANK ${id}` })), at: settings.scoreTarget,
         change: (by) => setSettings((s) => ({ ...s, scoreTarget: round(TARGETS, s.scoreTarget, by) })),
       },
       boxes: [
@@ -85,20 +85,20 @@ export function useOptionMenu({ settings, setSettings, setFhsMode, onGreen, swit
     },
     2: {
       title: 'ASSIST OPTION MENU',
-      info: '練習のための設定です。遅くした再生と、判定を切ったプレイは、記録の扱いが変わります。',
+      info: '練習のための設定です。記録の扱いが変わるものは、項目の下に書いてあります。',
       boxes: [
         {
-          name: '判定幅', keys: [{ lane: 1, mark: '▼' }], choices: (['easy', 'normal', 'hard'] as const).map((id) => ({ id, label: JUDGE_TIMING_LABELS[id] })), at: settings.judgeTiming, disabled: locked.shift,
+          name: '判定幅', record: 'split', keys: [{ lane: 1, mark: '▼' }], choices: (['easy', 'normal', 'hard'] as const).map((id) => ({ id, label: JUDGE_TIMING_LABELS[id] })), at: settings.judgeTiming, disabled: locked.shift,
           change: (by) => setSettings((s) => ({ ...s, judgeTiming: round<JudgeTiming>(['easy', 'normal', 'hard'], s.judgeTiming, by) })),
         },
-        { name: '判定', keys: [{ lane: 2, mark: '●' }], ...onOff(settings.judgeEnabled), note: '切ると、譜面を流すだけになります', disabled: locked.gauge, change: () => change({ judgeEnabled: !settings.judgeEnabled }) },
+        { name: '判定', record: settings.judgeEnabled ? 'none' : 'lost', keys: [{ lane: 2, mark: '●' }], ...onOff(settings.judgeEnabled), note: '切ると、譜面を流すだけになります', disabled: locked.gauge, change: () => change({ judgeEnabled: !settings.judgeEnabled }) },
         {
-          name: '再生速度', keys: [{ lane: 3, mark: '－' }, { lane: 5, mark: '＋' }], value: `${settings.playbackRate.toFixed(2)}倍`, note: '0.05 ずつ', disabled: locked.placement,
+          name: '再生速度', record: 'split', keys: [{ lane: 3, mark: '－' }, { lane: 5, mark: '＋' }], value: `${settings.playbackRate.toFixed(2)}倍`, note: '0.05 ずつ', disabled: locked.placement,
           change: (by) => setSettings((s) => ({ ...s, playbackRate: Math.max(0.5, Math.min(2, Math.round((s.playbackRate + by * 0.05) * 100) / 100)) })),
         },
-        { name: 'スコアグラフ', keys: [{ lane: 4, mark: '●' }], ...onOff(settings.scoreGraphEnabled), change: () => change({ scoreGraphEnabled: !settings.scoreGraphEnabled }) },
-        { name: '自己ベストのレーン', keys: [{ lane: 6, mark: '●' }], ...onOff(settings.bestLaneEnabled), change: () => change({ bestLaneEnabled: !settings.bestLaneEnabled }) },
-        { name: '集中モード', keys: [{ lane: 7, mark: '●' }], ...onOff(settings.theaterMode), note: 'プレイ画面の情報を減らします', change: () => change({ theaterMode: !settings.theaterMode }) },
+        { name: 'スコアグラフ', record: 'none', keys: [{ lane: 4, mark: '●' }], ...onOff(settings.scoreGraphEnabled), change: () => change({ scoreGraphEnabled: !settings.scoreGraphEnabled }) },
+        { name: '自己ベストのレーン', record: 'none', keys: [{ lane: 6, mark: '●' }], ...onOff(settings.bestLaneEnabled), change: () => change({ bestLaneEnabled: !settings.bestLaneEnabled }) },
+        { name: '集中モード', record: 'none', keys: [{ lane: 7, mark: '●' }], ...onOff(settings.theaterMode), note: 'プレイ画面の情報を減らします', change: () => change({ theaterMode: !settings.theaterMode }) },
       ],
     },
     3: {

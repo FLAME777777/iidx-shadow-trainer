@@ -15,6 +15,7 @@ export interface ParsedBms {
   /** 小節線の拍の位置 */
   bars: number[];
   sound: BmsSoundMap;
+  media: BmsMediaMap;
   warnings: string[];
 }
 
@@ -24,6 +25,13 @@ export interface BmsSoundMap {
   files: ReadonlyMap<string, string>;
   bgm: { timeMs: number; id: string }[];
   keys: ReadonlyMap<number, string>;
+}
+
+/** どの画像・映像を、いつ出すか */
+export interface BmsMediaMap {
+  files: ReadonlyMap<string, string>;
+  /** over は、上に重ねるほう（07）。時刻の順に並ぶ */
+  events: { timeMs: number; id: string; over: boolean }[];
 }
 
 const LANE: Record<string, number> = { '6': 0, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '8': 6, '9': 7 };
@@ -64,6 +72,7 @@ export function parseBms(text: string): ParsedBms {
   const defs: Record<string, number> = {};
   const lines: { measure: number; channel: string; data: string }[] = [];
   const wavs: [string, string][] = [];
+  const bmps: [string, string][] = [];
   const warnings: string[] = [];
   const active: boolean[] = [];
 
@@ -95,6 +104,11 @@ export function parseBms(text: string): ParsedBms {
       wavs.push([wav[1], wav[2].trim()]);
       continue;
     }
+    const bmp = /^#BMP([0-9A-Z]{2})\s+(.+)$/i.exec(line);
+    if (bmp) {
+      bmps.push([bmp[1], bmp[2].trim()]);
+      continue;
+    }
     const header = /^#([A-Z]+)\s+(.*)$/i.exec(line);
     if (header) headers[header[1].toUpperCase()] = header[2].trim();
   }
@@ -112,6 +126,7 @@ export function parseBms(text: string): ParsedBms {
 
   const events: RowEvent[] = [];
   const bgmAt: { pos: number; id: string }[] = [];
+  const mediaAt = { base: [] as typeof bgmAt, over: [] as typeof bgmAt };
   for (const { measure, channel, data } of lines) {
     if (channel === '02') continue;
     if (/^[2-4][1-9]$|^6[1-9]$/.test(channel) && channel[0] !== '3' && channel[0] !== '4') {
@@ -124,6 +139,10 @@ export function parseBms(text: string): ParsedBms {
       const pos = starts[measure] + (i / cells) * lengths[measure] * 4;
       if (channel === '01') {
         bgmAt.push({ pos, id: normalizeId(id) });
+        continue;
+      }
+      if (channel === '04' || channel === '07') {
+        mediaAt[channel === '04' ? 'base' : 'over'].push({ pos, id: normalizeId(id) });
         continue;
       }
       const add = (order: number, kind: RowEvent['kind'], value: number, lane = -1) =>
@@ -220,6 +239,11 @@ export function parseBms(text: string): ParsedBms {
     bgm: timesOf(bgmAt, timeline),
     keys: new Map(noteSounds.map((id, i) => [i + 1, id])),
   };
+  const shown = (at: typeof bgmAt, over: boolean) => timesOf(at, timeline).map((e) => ({ ...e, over }));
+  const media: BmsMediaMap = {
+    files: new Map(bmps.map(([id, file]) => [normalizeId(id), file])),
+    events: [...shown(mediaAt.base, false), ...shown(mediaAt.over, true)].sort((a, b) => a.timeMs - b.timeMs),
+  };
   const lastBeat = notes.reduce((max, n) => Math.max(max, n.end ?? n.t), 0);
-  return { headers, notes, speeds, timeline, bars: starts.filter((s) => s <= lastBeat + 4), sound, warnings: [...new Set(warnings)] };
+  return { headers, notes, speeds, timeline, bars: starts.filter((s) => s <= lastBeat + 4), sound, media, warnings: [...new Set(warnings)] };
 }

@@ -14,6 +14,8 @@
     "build:installer": "vite build -c vite.desktop.config.ts && cd desktop/app && tauri build --ci"
   },
   "dependencies": {
+    "@fontsource/barlow-condensed": "^6.0.2",
+    "@fontsource/lato": "^6.0.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

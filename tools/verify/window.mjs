@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openApp, sleep } from './app.mjs';
+import { STEPS } from './steps.mjs';
 
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'shadow-window-'));
 const checks = [];
@@ -26,14 +27,14 @@ const session = async (work) => {
   app.app.kill();
   await sleep(500);
 };
-const LIB = `const all=q=>[...document.querySelectorAll(q)];const until=async f=>{for(let i=0;i<200;i++){if(await f())return true;await sleep(50)}return false};const playing=()=>all('button').some(b=>b.innerText.startsWith('一時停止'));const failed=()=>document.querySelector('.stage-failed,.result-page')!==null;`;
+const LIB = `${STEPS}const failed=()=>document.querySelector('.stage-failed,.result-page')!==null;`;
 /** 最小化して、ほかの窓へ移る。前面に出ていなければ、先に知らせる */
 const minimize = (pid) => new Promise((r) => {
   const code = `Add-Type 'using System;using System.Runtime.InteropServices;public class W{[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int n);[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();}';$h=(Get-Process -Id ${pid}).MainWindowHandle;$front=[W]::GetForegroundWindow() -eq $h;[void][W]::ShowWindow($h,6);exit [int](-not $front)`;
   spawn('powershell', ['-NoProfile', '-Command', code], { stdio: 'ignore' }).on('exit', (c) => r(c === 0));
 });
 const switching = () => session(async (_look, _f11, app) => {
-  await app.run(`${LIB}all('button').find(b=>b.innerText.startsWith('トレーニング画面へ')).click();await sleep(400);const key=c=>{for(const t of ['keydown','keyup'])window.dispatchEvent(new KeyboardEvent(t,{code:c,bubbles:true,cancelable:true}))};if(document.querySelector('.settings-overlay')){key('Escape');await sleep(200)}key('Space');await until(playing);await sleep(4000)`);
+  await app.run(`${LIB}await plug('検証用');await training();await key(1);await until(playing);await sleep(4000)`);
   check('窓が前面にある間は、曲が続く', await app.run(`${LIB}return playing()&&!failed()`));
   const front = await minimize(app.app.pid);
   check('検証の窓が前面に出ていた（出ていなければ、次の項目は確かめられない）', front);

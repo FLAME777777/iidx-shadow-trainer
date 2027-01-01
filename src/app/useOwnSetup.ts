@@ -1,6 +1,6 @@
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { useEffect, useState } from 'react';
-import type { TournamentAttempt } from '../components/TournamentView';
+import type { TournamentAttempt } from '../components/TournamentPlay';
 import type { TraitTag } from '../engine/chartTraits';
 import { clampGreen } from '../engine/limits';
 import { loadPlaySettings, savePlaySettings } from '../engine/share';

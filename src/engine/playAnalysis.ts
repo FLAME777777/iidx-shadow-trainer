@@ -1,5 +1,5 @@
 import { computeDjLevel } from './judge';
-import type { BpmSegment, ChartNote, ClearLamp, JudgeKind, JudgeRecord } from './types';
+import type { BpmSegment, ChartNote, ClearLamp, JudgeKind, JudgeRecord, ScoreTarget } from './types';
 
 export const JUDGE_ORDER: readonly JudgeKind[] = ['PGREAT', 'GREAT', 'GOOD', 'BAD', 'POOR'];
 const EX: Record<JudgeKind, number> = { PGREAT: 2, GREAT: 1, GOOD: 0, BAD: 0, POOR: 0 };
@@ -105,6 +105,9 @@ export function scoreGap(exScore: number, max: number): string {
     .reduce((a, b) => (Math.abs(b[1]) <= Math.abs(a[1]) ? b : a));
   return `${name}${gap < 0 ? '-' : '+'}${Math.abs(gap)}`;
 }
+
+/** 目標のスコアの、満点に対する割合 */
+export const TARGET_RATES: Record<ScoreTarget, number> = { MAX: 1, 'MAX-': 17 / 18, AAA: 8 / 9, AA: 7 / 9, A: 6 / 9 };
 
 /** その時刻までに取っていた EX スコア */
 export function exAt(curve: readonly CurvePoint[], timeMs: number): number {

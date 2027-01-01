@@ -4,11 +4,13 @@ import { bmsSongs, setFolderSongs } from '../../bmsSongs';
 import { setLinks } from '../../platform/links';
 import { setStore } from '../../platform/storage';
 import { openLink, removeSongs, setLinkLimitGb, storedSongs } from '../../storedSongs';
+import { mediaOf } from '../../songMedia';
 import { answerFetch, cancelFetch, fetchEntry, keyOf, sourcesOf, tableFetches } from '../../tableSongs';
 import type { DifficultyTable, TableEntry } from '../bms/difficultyTable';
 import { md5 } from '../bms/md5';
+import { readStored } from '../bms/songStore';
 import { originalOf } from '../bms/webArchive';
-import { directUrl, driveQuestion, innerPages, isOneSong, linkLabel, pageLinks, rankLinks, songTitle } from '../bms/songLink';
+import { directUrl, driveQuestion, innerPages, isOneSong, linkLabel, movedTo, pageLinks, rankLinks, songTitle } from '../bms/songLink';
 
 vi.mock('../bms/library', () => ({ requestLibrary: () => Promise.resolve() }));
 let tables: DifficultyTable[] = [];
@@ -34,6 +36,7 @@ const host = {
       await new Promise((_, reject) => (hang = reject));
     }
     const got = site[url];
+    if (url.endsWith('/403')) throw new Error('配布元が HTTP 403 を返しました');
     if (got === undefined) throw new Error('配布元が HTTP 404 を返しました');
     onProgress(1, 1);
     return { url, type: '', bytes: text(typeof got === 'string' ? got : `Rar!${url}`) };
@@ -82,16 +85,57 @@ describe('難易度表の曲を、持っていなくても選べる', () => {
     expect(fetched()).toEqual([e.url, `${S}aria_dead.rar`, `${S}aria2.rar`]);
   });
 
-  it('どれか分からないページでは、当てずっぽうで落とさずに選んでもらう', async () => {
+  const many = (n: number, word = 'song') => '<html>' + Array.from({ length: n }, (_, i) => `<a href="${i + 1}.rar">${word}${i + 1}</a>`).join('');
+
+  it('どれか分からないページでは、並び順に6つまで自動で試し、番号の合うものを使う', async () => {
     const a = chart('Aria');
     const e = entryOf('Aria', a, `${S}page`);
-    site[e.url] = '<html>' + [1, 2, 3, 4].map((n) => `<a href="${n}.rar">song${n}</a>`).join('');
+    site[e.url] = many(8);
+    site[`${S}1.rar`] = { 'b.bms': chart('Other'), 'k.ogg': oto };
     site[`${S}3.rar`] = { 'a.bms': a, 'k.ogg': oto };
+    expect((await fetchEntry(e)).md5).toBe(e.md5);
+    expect(fetched()).toEqual([e.url, `${S}1.rar`, `${S}2.rar`, `${S}3.rar`]);
+    expect([...bmsSongs.get().values()].map((s) => s.title)).toEqual(['Aria']);
+  });
+
+  it('自動で試してだめなら、残りから選んでもらう。映像だけらしい書庫は、自動では落とさない', async () => {
+    const a = chart('Aria');
+    const e = entryOf('Aria', a, `${S}page`);
+    site[e.url] = `${many(8)}<a href="9.rar">BGA</a>`;
+    site[`${S}8.rar`] = { 'a.bms': a, 'k.ogg': oto };
     const job = fetchEntry(e);
     await until(() => tableFetches.get().get(keyOf(e))?.state === 'choose');
-    expect(fetched()).toEqual([e.url]);
-    answerFetch(keyOf(e), tableFetches.get().get(keyOf(e))!.links[2]);
+    expect(fetched()).toEqual([e.url, ...[1, 2, 3, 4, 5, 6].map((n) => `${S}${n}.rar`)]);
+    const { links } = tableFetches.get().get(keyOf(e))!;
+    expect(links.map((l) => l.url)).toEqual([`${S}7.rar`, `${S}8.rar`, `${S}9.rar`]);
+    answerFetch(keyOf(e), links[1]);
     expect((await job).md5).toBe(e.md5);
+  });
+
+  it('断られた・リンクのないページなら、同じ曲名のほかの行のリンクを試す。断られた所の控えは探さない', async () => {
+    const a = chart('Aria [A]');
+    const [refused, empty] = [entryOf('Aria [A]', a, `${S}403`), entryOf('Aria [A]', a, `${S}empty`)];
+    const other = entryOf('Aria [B]', chart('Aria [B]'), `${S}b.rar`);
+    site[`${S}empty`] = '<html>準備中';
+    site[`${S}b.rar`] = { 'a.bms': a, 'k.ogg': oto };
+    for (const e of [refused, empty]) {
+      tables = [table(e, other)];
+      expect((await fetchEntry(e)).md5).toBe(e.md5);
+      await removeSongs(storedSongs.get().map((s) => s.id));
+    }
+    expect(asked.some((u) => u.startsWith('https://web.archive.org/') && u.includes('403'))).toBe(false);
+  });
+
+  it('ボタンや、先頭の h を抜いた文字のリンクも拾い、別のサイトの「ダウンロード」のページへも1段だけ進む', async () => {
+    const html = `<button onclick="location.href='a.rar'">DL</button> ttp://x.example/b.zip <area href="c.lzh">`;
+    expect(pageLinks(html, S).map((l) => l.url).sort()).toEqual([`${S}a.rar`, `${S}c.lzh`, 'http://x.example/b.zip']);
+    const a = chart('Aria');
+    const e = entryOf('Aria', a, `${S}page`);
+    site[e.url] = '<html><a href="https://twitter.com/x">Aria</a><a href="http://z.example/aria">Download</a>';
+    site['http://z.example/aria'] = '<html><a href="a.rar">Aria</a>';
+    site['http://z.example/a.rar'] = { 'a.bms': a, 'k.ogg': oto };
+    expect((await fetchEntry(e)).md5).toBe(e.md5);
+    expect(fetched()).toEqual([e.url, 'http://z.example/aria', 'http://z.example/a.rar']);
   });
 
   it('差分は、元の曲と合わせる。同じ曲の2つ目の差分では、元の曲を取り直さない', async () => {
@@ -117,9 +161,9 @@ describe('難易度表の曲を、持っていなくても選べる', () => {
     const a = chart('Aria [A]');
     const bare = entryOf('Aria [A]', a);
     const other = entryOf('Aria [B]', chart('Aria [B]'), `${S}b.rar`, `${S}bd.rar`);
-    expect(sourcesOf(bare, [table(bare, other)])).toEqual({ base: [`${S}b.rar`], diff: [] });
+    expect(sourcesOf(bare, [table(bare, other)])).toEqual({ base: [`${S}b.rar`], diff: [], spare: [] });
     const same = { ...bare, url: `${S}a.rar`, urlDiff: `${S}ad.rar` };
-    expect(sourcesOf(bare, [table(bare, other), table(same)])).toEqual({ base: [`${S}a.rar`], diff: [`${S}ad.rar`] });
+    expect(sourcesOf(bare, [table(bare, other), table(same)])).toEqual({ base: [`${S}a.rar`], diff: [`${S}ad.rar`], spare: [`${S}b.rar`] });
   });
 
   it('失敗は理由と開く先を残し、やり直せる。違う版の譜面しかなければ、そう知らせる', async () => {
@@ -206,6 +250,35 @@ describe('難易度表の曲を、持っていなくても選べる', () => {
     site[`${S}a.rar`] = { 'a.bms': a, 'k.ogg': oto };
     await fetchEntry(e);
     expect(fetched()).toEqual([e.url, `${S}aria.html`, `${S}a.rar`]);
+  });
+
+  it('取得した曲でも、絵と映像が使える。プログラムは取り出さない（MED-001）', async () => {
+    const a = text(`${new TextDecoder().decode(chart('Aria'))}#STAGEFILE title.bmp\n#BMP01 bga.mp4\n#00104:01\n`);
+    const e = entryOf('Aria', a, `${S}a.rar`);
+    site[e.url] = { 'x/a.bms': a, 'x/k.ogg': oto, 'x/title.png': oto, 'x/bga.mp4': oto, 'x/setup.exe': oto };
+    await fetchEntry(e);
+    const media = await mediaOf(e.md5);
+    expect([media?.art?.name, [...media!.files.values()].map((f) => f.name)]).toEqual(['title.png', ['bga.mp4']]);
+    expect((await readStored(storedSongs.get()[0].id))!.map((f) => f.path).some((p) => p.endsWith('.exe'))).toBe(false);
+  });
+
+  it('移転の案内だけのページなら、移転先と、その中の BMS のページまで進む。ファイル名が副題だけでも分かる', async () => {
+    const a = chart('華獄　～kagoku～');
+    const e = entryOf('華獄　～kagoku～', a, `${S}home`);
+    const songs = ['one', 'two', 'three', 'kagoku', 'five'];
+    site[`${S}home`] = '<title>Area</title><a href="http://count.example/">counter</a><div>2017.8.18 サイト移転しました。</div><br><a href="http://new.example/top">http://new.example/top</a><a href="music.html"><img></a>';
+    site['http://new.example/top'] = '<html><a href="/works">WORKS</a><a href="/bms">BMS</a><a href="https://twitter.com/x">BMS</a>';
+    site['http://new.example/bms'] = `<html>${songs.map((n) => `<a href="/dl/${n}-X.rar"></a>`).join('')}`;
+    site['http://new.example/dl/kagoku-X.rar'] = { 'x/a.bms': a, 'x/k.ogg': oto };
+    expect((await fetchEntry(e)).md5).toBe(e.md5);
+    expect(fetched()).toEqual([`${S}home`, 'http://new.example/top', 'http://new.example/bms', 'http://new.example/dl/kagoku-X.rar']);
+  });
+
+  it('移転先とみなすのは、移転と書かれた直後の、よそのサイトのリンクだけ。難易度名は副題として使わない', () => {
+    expect(movedTo('<p>移転しました</p><a href="/in">ここ</a><a href="http://new.example/">新</a>', S)).toBe('http://new.example/');
+    expect(movedTo('<p>リンク集</p><a href="http://new.example/">友だち</a>', S)).toBeNull();
+    const links = pageLinks(['a-another', 'b-another', 'c-another', 'd-another'].map((n) => `<a href="/${n}.rar"></a>`).join(''), S);
+    expect(rankLinks(links, '曲 -ANOTHER-').some((r) => r.sure)).toBe(false);
   });
 
   it('上限を超えていたら、落とす前に断る。勝手には消さない', async () => {

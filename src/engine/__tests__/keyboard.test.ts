@@ -35,7 +35,7 @@ describe('キーボード', () => {
     k.down('KeyZ', 500, true);
     k.up('KeyZ');
     expect(k.log).toEqual(['1+', '1-']);
-    expect(k.down('KeyQ')).toBe(false);
+    expect(k.down('KeyP')).toBe(false);
   });
 
   it('皿は2つのキーを交互に押せて、両方離すまで離したことにならない', () => {
@@ -63,6 +63,24 @@ describe('キーボード', () => {
     expect(k.log).not.toContain('SUD');
     k.down('Enter', 300);
     expect(k.log.at(-1)).toBe('SUD');
+  });
+
+  it.each(['Tab', 'KeyQ', 'Enter'])('START は、プレイ中も %s で同じ', (start) => {
+    const k = play();
+    k.down(start, 0);
+    k.down('KeyS');
+    k.down('KeyW');
+    k.up(start);
+    k.down('KeyS');
+    expect(k.log).toEqual(['HS1', 'FHS', '2+']);
+  });
+
+  it('START・SELECT のキーを鍵盤に割り当てると、鍵盤になる', () => {
+    const log: string[] = [];
+    const actions: KeyboardActions = { lane: (lane) => void log.push(String(lane)), toggleSudden: () => undefined, toggleFhs: () => void log.push('FHS'), adjustHiSpeed: () => undefined, moveCover: () => undefined };
+    const side = bindKey(DEFAULT_KEYBOARD, '1P', 0, 'KeyQ').sides['1P'];
+    expect(new KeyboardInput().down('KeyQ', false, 0, side, actions)).toBe(true);
+    expect(log).toEqual(['1']);
   });
 
   it('画面を離れたら、押しているキーをすべて離す', () => {

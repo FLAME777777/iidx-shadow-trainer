@@ -4,7 +4,7 @@ import { isBmsFileName, readBmsSong } from './engine/bms/bmsFile';
 import type { BmsSong } from './engine/bms/bmsFile';
 import type { BmsSound } from './engine/bms/bmsMixer';
 import { decodeBms, parseBms } from './engine/bms/parseBms';
-import { decodeSounds, folderOf, groupFiles, isSoundName, soundFolders } from './engine/bms/soundFiles';
+import { decodeSounds, folderOf, groupFiles, isSongFileName, isSoundName, soundFolders } from './engine/bms/soundFiles';
 import type { ChartSource } from './engine/types';
 import { LiveStore } from './liveStore';
 import type { SoundOutput } from './platform/sound';
@@ -40,7 +40,7 @@ export const songOf = (md5: string): BmsSong | undefined => bmsSongs.get().get(m
 
 export const bmsScan = new LiveStore<string | null>(null);
 let runId = 0;
-/** フォルダごとの音のファイル。中身は、譜面を選んだときに読む */
+/** フォルダごとの、音・画像・映像のファイル。中身は、譜面を選んだときに読む */
 const soundFiles = new Map<string, SongFile[]>();
 
 /** 選んだフォルダの譜面と音を、一覧に足す */
@@ -51,7 +51,7 @@ export async function addSongFiles(files: readonly SongFile[]): Promise<void> {
   const run = ++runId;
   if (targets.length === 0) return bmsScan.set('BMS ファイル（.bms / .bme / .bml）が見つかりませんでした');
   const found = new Map(folderSongs);
-  const sounds = groupFiles(files.filter((f) => isSoundName(f.name)), (f) => folderOf(f.path));
+  const sounds = groupFiles(files.filter((f) => isSongFileName(f.name)), (f) => folderOf(f.path));
   for (const [folder, list] of sounds) soundFiles.set(folder, list);
   let failed = 0;
   for (let i = 0; i < targets.length; i += BATCH) {
@@ -122,3 +122,6 @@ export async function loadBmsSound(md5: string, out: Pick<SoundOutput, 'decode'>
   if (buffers.size === 0) return { sound: null, note: '音のファイルが見つからないので、手拍子と皿の音で流れます。' };
   return { sound: { bgm: sound.bgm, keys: sound.keys, buffers }, note: `曲とキー音が鳴ります。${missing > 0 ? `${missing} 個の音は、見つからないか読めないので鳴りません。` : ''}` };
 }
+
+/** 譜面と同じ場所にある、画像と映像 */
+export const filesNear = async ({ path, list }: SongFile, folder = folderOf(path)): Promise<readonly SongFile[]> => (list ? await list(folder) : (soundFiles.get(folder) ?? []));

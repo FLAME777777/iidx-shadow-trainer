@@ -10,19 +10,27 @@ export type Place =
   /** 譜面創作モードで作った譜面 */
   | { kind: 'edits' }
   | { kind: 'folders' }
+  /** 記録から選んだ、今遊ぶとよい譜面 */
+  | { kind: 'picks' }
+  | { kind: 'pick'; id: PickId }
   | { kind: 'folder'; id: string }
   | { kind: 'table'; source: string }
   | { kind: 'level'; source: string; level: string }
   | { kind: 'courses'; source: string }
   | { kind: 'dan' };
 
-export type Node = { key: string; label: string; count: number; to: Place; smart?: boolean };
+export type PickId = 'fifty' | 'recover';
+/** リコメンドのうち、そのまま遊べる一覧 */
+export const PICKS: readonly { id: PickId; label: string }[] = [{ id: 'fifty', label: 'リコメンド50選' }, { id: 'recover', label: '下埋め・回収' }];
+
+export type Node = { key: string; label: string; count: number | null; to: Place; smart?: boolean };
 
 export const placeKey = (p: Place): string => Object.values(p).join('\n');
 
 export function parentOf(p: Place, root: Place): Place | null {
   if (placeKey(p) === placeKey(root)) return null;
   if (p.kind === 'folder') return { kind: 'folders' };
+  if (p.kind === 'pick') return { kind: 'picks' };
   if (p.kind === 'level') return { kind: 'table', source: p.source };
   if (p.kind === 'courses') return root.kind === 'dan' ? root : { kind: 'table', source: p.source };
   return root;
@@ -39,11 +47,14 @@ export function foldersAt(place: Place, tables: readonly Table[], ownedCount: nu
       return [
         { key: 'owned', label: '手元の譜面', count: ownedCount, to: { kind: 'owned' } },
         ...(editCount > 0 ? [{ key: 'edits', label: '自分で作った譜面', count: editCount, to: { kind: 'edits' as const } }] : []),
+        { key: 'picks', label: 'おすすめ', count: PICKS.length, to: { kind: 'picks' }, smart: true },
         { key: 'folders', label: '自動フォルダ', count: FOLDERS.length - 1, to: { kind: 'folders' }, smart: true },
         ...tables.map((t): Node => ({ key: `table:${t.source}`, label: `${t.symbol} ${t.name}`.trim(), count: t.entries.length, to: { kind: 'table', source: t.source } })),
       ];
+    case 'picks':
+      return PICKS.map(({ id, label }): Node => ({ key: id, label, count: null, to: { kind: 'pick', id }, smart: true }));
     case 'folders':
-      return FOLDERS.filter((f) => f.id !== 'all').map((f): Node => ({ key: f.id, label: f.group ? `${f.group}: ${f.label}` : f.label, count: countIn(f.id), to: { kind: 'folder', id: f.id }, smart: true })).filter((n) => n.count > 0);
+      return FOLDERS.filter((f) => f.id !== 'all').map((f): Node => ({ key: f.id, label: f.group ? `${f.group}: ${f.label}` : f.label, count: countIn(f.id), to: { kind: 'folder', id: f.id }, smart: true })).filter((n) => n.count !== 0);
     case 'dan':
       return tables.flatMap(courseNode);
     case 'table': {
@@ -69,6 +80,8 @@ export function labelOf(place: Place, tables: readonly Table[]): string {
     case 'owned': return '手元の譜面';
     case 'edits': return '自分で作った譜面';
     case 'folders': return '自動フォルダ';
+    case 'picks': return 'おすすめ';
+    case 'pick': return PICKS.find((p) => p.id === place.id)?.label ?? '';
     case 'folder': return FOLDERS.find((f) => f.id === place.id)?.label ?? '';
     case 'dan': return '段位認定';
     case 'table': return table?.name ?? '';

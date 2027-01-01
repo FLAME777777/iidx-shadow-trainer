@@ -1,6 +1,6 @@
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { useEffect, useRef } from 'react';
-import type { TournamentAttempt } from '../components/TournamentView';
+import type { TournamentAttempt } from '../components/TournamentPlay';
 import type { ArenaClient } from '../engine/arena/client';
 import { PROGRESS_MS } from '../engine/arena/protocol';
 import type { RoomView } from '../engine/arena/protocol';

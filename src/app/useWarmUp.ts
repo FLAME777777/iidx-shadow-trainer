@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import type { HandclapEngine } from '../engine/audio';
 import type { JudgeKind, JudgeSkinAsset, PlaySettings } from '../engine/types';
 import { createWarmUpSteps } from '../engine/warmUp';
+import { fontsReady } from '../fonts';
 import { currentFit } from '../frameFit';
 
 interface WarmUpInput {
@@ -24,6 +25,7 @@ export function useWarmUp({
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(async () => {
+      await fontsReady;
       const fit = currentFit(settingsRef.current);
       const steps = createWarmUpSteps(
         fit.canvas.width,

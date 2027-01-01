@@ -10,6 +10,8 @@ export interface MenuHandler {
   key: (lane: number) => void;
   /** E3・E4。使う画面だけが持つ */
   extra?: (button: 'e3' | 'e4') => void;
+  /** リザルトの上に開く画面（リプレイ）。ほかの画面が下にあっても、先に受け取る */
+  overlay?: boolean;
 }
 
 const handlers: MenuHandler[] = [];

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { PLAY_PARTS } from '../app/playScreen';
 import { HandclapEngine } from '../engine/audio';
 import { chartFromNotes } from '../engine/chartFromNotes';
-import { beatToTimeMs } from '../engine/generator';
+import { beatToTimeMs, timeMsToBeatAndBpm } from '../engine/generator';
 import { loadCustomSoundFile } from '../engine/mediaStore';
 import { currentFit, usePlayFit } from '../frameFit';
 import { computeEffectiveWhite, renderPlayfield, startHiSpeed } from '../engine/renderer';
@@ -11,7 +12,14 @@ import { saveFile } from '../platform/files';
 import type { RunBundle } from '../engine/runTypes';
 import type { CoverMediaAsset, JudgeKind, JudgeLiveSnapshot, JudgeSkinAsset, PlaySettings } from '../engine/types';
 import { Live, useLiveStore } from '../liveStore';
+import { takeMenu } from '../menuInput';
 import { soundOf, useBmsSound } from '../useBmsSound';
+import { ScorePace } from './ScorePace';
+import { GaugeBox } from './play/GaugeBox';
+import { PlayHud } from './play/PlayHud';
+import { PlayMedia } from './play/PlayMedia';
+import { PlaySide } from './play/PlaySide';
+import { PlayTools } from './play/PlayTools';
 
 interface ReplayViewProps {
   bundle: RunBundle;
@@ -43,6 +51,8 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const timeStore = useLiveStore(() => startMs);
+  const bpmStore = useLiveStore(() => Math.round(chart.bpmTimeline[0].bpm));
+  const measureStore = useLiveStore(() => 1);
   const judgeStore = useLiveStore<JudgeLiveSnapshot>(() => player.judge.getSnapshot());
   const fit = usePlayFit(settings);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -91,6 +101,8 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
         lastHud = now;
         timeStore.set(ms);
         judgeStore.set(judge);
+        bpmStore.set(Math.round((chart.bpmTimeline.findLast((t) => t.timeMs <= ms) ?? chart.bpmTimeline[0]).bpm));
+        measureStore.set(Math.min(chart.totalMeasures, Math.max(1, Math.floor((timeMsToBeatAndBpm(chart.bpmTimeline, ms).beat - chart.leadInBeats) / 4) + 1)));
       }
       if (engine.isPlaying() && ms >= endMs) {
         engine.pause();
@@ -104,7 +116,7 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
       recorderRef.current?.stop();
       engine.reset();
     };
-  }, [engine, player, chart, record, startMs, endMs, timeStore, judgeStore]);
+  }, [engine, player, chart, record, startMs, endMs, timeStore, judgeStore, bpmStore, measureStore]);
   useEffect(() => () => void engine.getOutput()?.close(), [engine]);
 
   const start = (from: number, preRollMs = 0): void => {
@@ -152,64 +164,83 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
     start(startMs, 500);
   };
 
+  const rates = [...new Set([...RATES, record.initialRate])].sort((x, y) => x - y);
+  const speed = (next: number): void => {
+    setRate(next);
+    engine.setPlaybackRate(next);
+  };
+  const turn = useEffectEvent((by: number) => {
+    if (recording) return;
+    const now = engine.getCurrentTimeMs();
+    seek(Math.min(endMs, Math.max(startMs, now + by * measureMs(chart, now))));
+  });
+  const key = useEffectEvent((lane: number) => {
+    if (lane === 2) return onClose();
+    if (recording) return;
+    if (lane === 4 || lane === 6) speed(rates[Math.max(0, Math.min(rates.length - 1, rates.indexOf(rate) + (lane === 6 ? 1 : -1)))]);
+    else if (lane > 0) toggle();
+  });
+  useEffect(() => takeMenu({ turn: (by) => turn(by), key: (lane) => key(lane), overlay: true }), []);
+
+  const laneSide = settings.side === '2P' ? 'right' : 'left';
+  const freeSide = settings.side === '2P' ? 'left' : 'right';
   return (
-    <div className="modal-backdrop replay-backdrop">
-      <div className="replay-view" role="dialog" aria-label="リプレイ">
-        <div className="replay-stage" style={{ aspectRatio: `${fit.canvas.width} / ${fit.canvas.height}` }}><canvas ref={canvasRef} /></div>
-        <div className="replay-side">
-          <div className="panel-header">
-            <h2 className="panel-title">リプレイ</h2>
-            <button className="btn btn-sm" onClick={onClose}>閉じる</button>
-          </div>
-          {record.source && <strong>{record.source.title}</strong>}
-          <Live store={soundStatus}>{(text) => <span className="panel-sub">{text}</span>}</Live>
-          <p className="panel-sub">{new Date(record.startedAt).toLocaleString('ja-JP')} のプレイ</p>
-          <Live store={judgeStore}>{(j) => (
-            <dl className="replay-facts">
-              <div><dt>EX SCORE</dt><dd>{j.exScore}</dd></div>
-              <div><dt>DJ LEVEL</dt><dd>{j.djLevel}</dd></div>
-              <div><dt>ゲージ</dt><dd>{j.gauge.toFixed(0)}%</dd></div>
-              <div><dt>COMBO</dt><dd>{j.combo}</dd></div>
-              <div><dt>BAD+POOR</dt><dd>{j.counts.BAD + j.counts.POOR}</dd></div>
-              <div><dt>FAST / SLOW</dt><dd>{j.fastCount} / {j.slowCount}</dd></div>
-            </dl>
-          )}</Live>
-          <Live store={timeStore}>{(ms) => (
-            <label className="replay-seek">
-              <span>{clock(ms)} / {clock(endMs)}</span>
-              <input
-                type="range"
-                min={startMs}
-                max={endMs}
-                step={100}
-                value={Math.min(endMs, Math.max(startMs, ms))}
-                disabled={recording}
-                aria-label="再生位置"
-                onChange={(e) => seek(Number(e.target.value))}
-              />
-            </label>
-          )}</Live>
-          <div className="inline-row">
-            <button className="btn btn-primary" onClick={toggle} disabled={recording}>{playing ? '一時停止' : '再生'}</button>
-            <button className="btn" disabled={recording} onClick={() => seek(Math.max(startMs, engine.getCurrentTimeMs() - 4 * measureMs(chart, engine.getCurrentTimeMs())))}>4小節戻る</button>
-          </div>
-          <div className="inline-row" role="group" aria-label="再生の速さ">
-            {[...new Set([...RATES, record.initialRate])].sort((a, b) => a - b).map((r) => (
-              <button key={r} className={`pill ${rate === r ? 'active' : ''}`} disabled={recording} onClick={() => {
-                setRate(r);
-                engine.setPlaybackRate(r);
-              }}>{r.toFixed(2)}x</button>
-            ))}
-          </div>
-          <button className="btn" onClick={recording ? () => {
+    <div
+      className={`replay-view playing ${fit.tall ? 'tall' : ''} ${settings.side === '2P' ? 'side-2p' : ''}`}
+      role="dialog"
+      aria-label="リプレイ"
+      style={fit.tall ? { paddingTop: fit.canvas.top + fit.canvas.height } : { [`padding-${laneSide}`]: fit.canvas.left + fit.canvas.width, [`padding-${freeSide}`]: fit.side }}
+    >
+      <main className={`workspace ${settings.side === '2P' ? 'side-2p' : ''}`} data-kind="replay" data-state={playing ? 'playing' : 'ready'}>
+        {fit.tall && <div className="play-top">{record.source?.title ?? 'リプレイ'}</div>}
+        <section className="play-section">
+          <PlayHud show={fit.show} bpmStore={bpmStore} liveRate={rate} settings={{ ...settings, numbersAlways: false, judgeEnabled: true }} activePlacementInfo={undefined} greenStore={bpmStore} speedGreens={null} effectiveWhite={0} liveHiSpeed={startHiSpeed(chart, rate, settings.greenNumber, computeEffectiveWhite(settings))} judgeStore={judgeStore} quiet={false} />
+          <div className="canvas-frame" style={{ [laneSide]: fit.canvas.left, top: fit.canvas.top, width: fit.canvas.width, height: fit.canvas.height }}><canvas ref={canvasRef} className="playfield-canvas" /></div>
+          {fit.tall ? <div className="hud-box gauge-tall"><GaugeBox judgeStore={judgeStore} /></div> : (
+            <div className="gauge-below" style={{ [laneSide]: fit.canvas.left + fit.canvas.width * fit.lane.outer, top: fit.canvas.height, width: fit.canvas.width * (1 - fit.lane.outer - fit.lane.inner) }}><GaugeBox judgeStore={judgeStore} /></div>
+          )}
+          {settings.scoreGraphEnabled && fit.show.graph && <ScorePace store={judgeStore} best={null} target={settings.scoreTarget} nowMs={() => engine.getCurrentTimeMs()} />}
+        </section>
+        {fit.show.info && !fit.tall && (
+          <PlaySide
+            parts={PLAY_PARTS.replay}
+            chart={chart}
+            band="リプレイ"
+            measureStore={measureStore}
+            course={null}
+            quiet={false}
+            nowMs={() => 0}
+            state="ready"
+            media={<PlayMedia md5={record.source?.md5 ?? null} bga={settings.bga} nowMs={() => engine.getCurrentTimeMs()} isPlaying={() => ({ playing: engine.isPlaying() && engine.getCountdownMs() <= 0, rate: engine.getPlaybackRate() })} />}
+            lanes={null}
+            standings={null}
+            measures={
+              <div className="replay-bar">
+                <Live store={timeStore}>{(ms) => (
+                  <label className="replay-seek">
+                    <span>{clock(ms)} / {clock(endMs)}</span>
+                    <input type="range" min={startMs} max={endMs} step={100} value={Math.min(endMs, Math.max(startMs, ms))} disabled={recording} aria-label="再生位置" onChange={(e) => seek(Number(e.target.value))} />
+                  </label>
+                )}</Live>
+                <span>{playing ? '再生中' : '停止中'}　{rate.toFixed(2)}倍　{new Date(record.startedAt).toLocaleString('ja-JP')} のプレイ</span>
+                <Live store={soundStatus}>{(text) => <span>{text}</span>}</Live>
+                {recording && <p>最後まで再生しながら書き出しています。この画面を開いたままにしてください。</p>}
+                {error && <p className="error-text" role="alert">{error}</p>}
+              </div>
+            }
+          />
+        )}
+        <PlayTools>
+          <button className="btn" onClick={onClose}>閉じる</button>
+          <select value={rate} disabled={recording} aria-label="再生の速さ" onChange={(e) => speed(Number(e.target.value))}>{rates.map((x) => <option key={x} value={x}>{x.toFixed(2)}倍</option>)}</select>
+          <button className="btn" title="最初から最後まで再生しながら、レーンの動画を作ります。曲と打鍵の音も入ります" onClick={recording ? () => {
             engine.pause();
             setPlaying(false);
             recorderRef.current?.stop();
           } : saveVideo}>{recording ? '書き出しを止めて保存' : '動画ファイルに書き出す'}</button>
-          <p className="panel-sub">{recording ? '最後まで再生しながら書き出しています。このタブを開いたままにしてください。' : '動画は、最初から最後まで再生しながら作ります。曲と同じだけの時間がかかります。'}</p>
-          {error && <p className="error-text" role="alert">{error}</p>}
-        </div>
-      </div>
+          <button className="btn btn-primary" onClick={toggle} disabled={recording}>{playing ? '一時停止' : '再生'}</button>
+        </PlayTools>
+      </main>
     </div>
   );
 }

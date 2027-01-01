@@ -4,7 +4,8 @@ import { Live } from '../../liveStore';
 import type { LiveStore } from '../../liveStore';
 
 interface MeasurePanelProps {
-  actualDensity: { avgDensity: number; peakDensity: number; };
+  /** 区間の繰り返しと、小節への移動 */
+  loop: boolean;
   liveRate: number;
   displayedStats: MeasureStat[];
   /** 小節が1つもないときの BPM */
@@ -21,7 +22,7 @@ interface MeasurePanelProps {
 
 /** 小節ごとのノーツ数と BPM。区間ループの指定もする */
 export function MeasurePanel({
-  actualDensity,
+  loop,
   liveRate,
   displayedStats,
   bpm,
@@ -49,14 +50,8 @@ export function MeasurePanel({
     })
     .join(' ');
   return (
-    <div className="panel" style={{ padding: '10px 14px' }}>
-      <div className="panel-header" style={{ marginBottom: 6 }}>
-        <h2 className="panel-title">
-          小節別ノーツ分布 ＆ BPM推移
-          <span className="panel-sub" style={{ marginLeft: 10 }}>
-            実測 平均 {actualDensity.avgDensity} n/s ／ 瞬間最大 {actualDensity.peakDensity} n/s
-          </span>
-        </h2>
+    <div className="measure-panel">
+      <div className="measure-head">
         <div className="legend">
           <span>
             <i className="legend-dot" style={{ background: '#f1f5f9' }} />
@@ -97,7 +92,7 @@ export function MeasurePanel({
                     inLoop ? 'in-loop' : ''
                   }`}
                   title={`#${stat.measure}小節 [BPM${stat.bpm}]: 計${stat.total} (通常${stat.normal} / CN${stat.cn} / 皿${stat.scratch})`}
-                  onClick={() => handleBarClick(stat.measure)}
+                  onClick={loop ? () => handleBarClick(stat.measure) : undefined}
                 >
                   {scratchPct > 0 && (
                     <div className="hist-seg scratch" style={{ height: `${scratchPct}%` }} />
@@ -127,45 +122,44 @@ export function MeasurePanel({
         </div>
       </div>
 
-      <div className="loop-bar">
-        <div className="inline-row">
-          <button
-            className={`pill ${!loopSelectMode ? 'active' : ''}`}
-            style={{ padding: '2px 8px', fontSize: 11 }}
-            onClick={() => setLoopSelectMode(false)}
-          >
-            クリック: ジャンプ
-          </button>
-          <button
-            className={`pill ${loopSelectMode ? 'active' : ''}`}
-            style={{ padding: '2px 8px', fontSize: 11 }}
-            onClick={() => setLoopSelectMode(true)}
-          >
-            クリック: A-Bループ指定
-          </button>
-          {(loopStartMeasure !== null || loopEndMeasure !== null) && (
+      {loop && (
+        <div className="loop-bar">
+          <div className="inline-row">
             <button
-              className="btn btn-sm"
-              style={{ padding: '2px 8px', fontSize: 11 }}
-              onClick={() => {
-                setLoopStartMeasure(null);
-                setLoopEndMeasure(null);
-              }}
+              className={`pill ${!loopSelectMode ? 'active' : ''}`}
+              onClick={() => setLoopSelectMode(false)}
             >
-              ループ解除
+              小節へ移動
             </button>
-          )}
+            <button
+              className={`pill ${loopSelectMode ? 'active' : ''}`}
+              onClick={() => setLoopSelectMode(true)}
+            >
+              区間を繰り返す
+            </button>
+            {(loopStartMeasure !== null || loopEndMeasure !== null) && (
+              <button
+                className="btn btn-sm"
+                onClick={() => {
+                  setLoopStartMeasure(null);
+                  setLoopEndMeasure(null);
+                }}
+              >
+                繰り返しをやめる
+              </button>
+            )}
+          </div>
+          <span>
+            {loopStartMeasure !== null && loopEndMeasure !== null
+              ? `${loopStartMeasure}〜${loopEndMeasure} 小節を繰り返します`
+              : loopStartMeasure !== null
+                ? `始まりは ${loopStartMeasure} 小節。終わりの小節を押してください`
+                : loopSelectMode
+                  ? 'グラフの小節を2つ押して、区間を決めます'
+                  : 'グラフの小節を押すと、そこから始まります'}
+          </span>
         </div>
-        <span>
-          {loopStartMeasure !== null && loopEndMeasure !== null
-            ? `A-Bループ有効: #${loopStartMeasure} 〜 #${loopEndMeasure} 小節を反復`
-            : loopStartMeasure !== null
-              ? `始点 #${loopStartMeasure} を選択中 → 終点の小節をクリック`
-              : loopSelectMode
-                ? '棒グラフ上の2小節をクリックして区間ループ指定'
-                : '棒をクリックで再生位置を移動'}
-        </span>
-      </div>
+      )}
     </div>
   );
 }

@@ -4,6 +4,8 @@ export interface SongFile {
   /** 選んだフォルダから見た場所。区切りは / */
   readonly path: string;
   arrayBuffer: () => Promise<ArrayBuffer>;
+  /** 画像や映像を、そのまま指せる場所。なければ、中身を読んで作る */
+  readonly url?: string;
   /** 同じ選んだフォルダの中の、ほかの場所にあるファイル。なければ、選んだときに全部渡されている */
   readonly list?: (folder: string) => Promise<SongFile[]>;
 }

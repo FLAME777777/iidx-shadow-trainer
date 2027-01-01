@@ -61,6 +61,8 @@ interface SongListViewProps {
   /** 生成した譜面の記録 */
   practiceRuns: readonly RunRecord[];
   onPlay: (chart: ChartData) => void;
+  /** 曲を選ぶ一覧で黒鍵を押したとき。1つ上の画面へ */
+  onExit: () => void;
   onLaunchSpec: (spec: CountermeasureLaunchSpec) => void;
 }
 
@@ -81,7 +83,7 @@ export function SongListView(props: SongListViewProps) {
   );
 }
 
-function Browser({ domain, onDomain, runs, practiceRuns, onPlay, onLaunchSpec }: SongListViewProps & { domain: Domain; onDomain: (domain: Domain) => void }) {
+function Browser({ domain, onDomain, runs, practiceRuns, onPlay, onLaunchSpec, onExit }: SongListViewProps & { domain: Domain; onDomain: (domain: Domain) => void }) {
   const { data: catalog, busy, error } = useAbility('songs', null);
   const [filters, setFilters] = useState(lastPlace.filters);
   const [sort, setSort] = useState(lastPlace.sort);
@@ -158,8 +160,8 @@ function Browser({ domain, onDomain, runs, practiceRuns, onPlay, onLaunchSpec }:
       {domain === 'iidx' && charts.length < 10 && <p className="panel-sub">IIDX の曲は、「リコメンド」で IIDX のスコアデータ（CSV）やレーダー値の一覧を読み込むと、ここに並びます。今は、曲メモのある曲だけを出しています。</p>}
       <div className={`song-body ${mode}`}>
         {mode === 'table'
-          ? <SongTable charts={shown} sort={sort} onSort={setSort} selected={selectedId} onSelect={setSelectedId} onStart={start} domain={domain} />
-          : <Wheel charts={shown} now={now} folderId={folderId} onFolder={setFolderId} selected={selectedId} onSelect={setSelectedId} onStart={start} />}
+          ? <SongTable charts={shown} sort={sort} onSort={setSort} selected={selectedId} onSelect={setSelectedId} onStart={start} onExit={onExit} domain={domain} />
+          : <Wheel charts={shown} now={now} folderId={folderId} onFolder={setFolderId} selected={selectedId} onSelect={setSelectedId} onStart={start} onExit={onExit} />}
         {selected
           ? <Detail key={selected.ids.chart} chart={selected} catalog={catalog} siblings={charts.filter((c) => c.ids.song === selected.ids.song && c !== selected)} onSelect={setSelectedId} practiceRuns={practiceRuns} onStart={start} onLaunchSpec={onLaunchSpec} />
           : <p className="panel-sub song-detail">曲を選ぶと、難しさの内訳と練習の始め方がここに出ます。</p>}
@@ -175,6 +177,7 @@ function KindBadge({ chart }: { chart: CatalogChart }) {
 }
 
 interface SongTableProps {
+  onExit: () => void;
   charts: readonly CatalogChart[];
   sort: Sort;
   onSort: (sort: Sort) => void;
@@ -184,7 +187,7 @@ interface SongTableProps {
   domain: Domain;
 }
 
-function SongTable({ charts, sort, onSort, selected, onSelect, onStart, domain }: SongTableProps) {
+function SongTable({ charts, sort, onSort, selected, onSelect, onStart, onExit, domain }: SongTableProps) {
   const sorted = useMemo(() => sortCharts(charts, sort), [charts, sort]);
   const rows = sorted.slice(0, MAX_ROWS);
   const at = rows.findIndex((c) => c.ids.chart === selected);
@@ -193,10 +196,11 @@ function SongTable({ charts, sort, onSort, selected, onSelect, onStart, domain }
   // 描き直しの前に続けて届いた皿の入力も、取りこぼさずに数える
   const atRef = useRef(at);
   const move = (m: MenuMove) => {
+    if (m === 'back') return onExit();
     if (rows.length === 0) return;
     if (m === 'open') {
       if (at >= 0) onStart(rows[at]);
-    } else if (m !== 'back') {
+    } else {
       const now = atRef.current;
       atRef.current = now < 0 ? 0 : Math.min(rows.length - 1, Math.max(0, now + (m === 'down' ? 1 : -1)));
       onSelect(rows[atRef.current].ids.chart);
@@ -270,6 +274,7 @@ function SongTable({ charts, sort, onSort, selected, onSelect, onStart, domain }
 }
 
 interface WheelProps {
+  onExit: () => void;
   charts: readonly CatalogChart[];
   now: number;
   folderId: string | null;
@@ -280,7 +285,7 @@ interface WheelProps {
 }
 
 /** フォルダを開いて、縦に回る曲の列から選ぶ。端まで行くと反対側に続く */
-function Wheel({ charts, now, folderId, onFolder, selected, onSelect, onStart }: WheelProps) {
+function Wheel({ charts, now, folderId, onFolder, selected, onSelect, onStart, onExit }: WheelProps) {
   const folders = useMemo(() => foldersOf(charts, now), [charts, now]);
   const folder = folders.find((f) => f.id === folderId) ?? null;
   const [folderAt, setFolderAt] = useState(0);
@@ -303,15 +308,15 @@ function Wheel({ charts, now, folderId, onFolder, selected, onSelect, onStart }:
     onSelect(folders[i].charts[0].ids.chart);
   };
   const back = () => {
-    if (!folder) return;
+    if (!folder) return onExit();
     setFolderAt(folders.indexOf(folder));
     onFolder(null);
     onSelect(null);
   };
   const move = (m: MenuMove) => {
+    if (m === 'back') return back();
     if (count === 0) return;
     if (m === 'open') open(at);
-    else if (m === 'back') back();
     else goTo(atRef.current + (m === 'down' ? 1 : -1));
   };
   const moveRef = useRef(move);
