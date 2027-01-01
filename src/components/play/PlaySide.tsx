@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { PAUSE_GUIDE } from '../../app/playScreen';
+import { HALT_GUIDE, PAUSE_GUIDE } from '../../app/playScreen';
 import type { PlayParts } from '../../app/playScreen';
 import type { ChartTraits } from '../../engine/chartTraits';
 import type { StageScore } from '../../engine/course';
@@ -27,6 +27,8 @@ interface PlaySideProps {
   course: CourseNow | null;
   /** 集中モード。曲名と進みだけにする */
   quiet: boolean;
+  /** 今の譜面時刻。止まっているときに、途中かどうかを見分ける */
+  nowMs: () => number;
   /** 止まっているか、始まる前の空白か */
   state: 'ready' | 'pausing' | 'playing';
   /** 映像・画像。なければ null */
@@ -48,7 +50,7 @@ function CourseStrip({ name, titles, at, stages }: CourseNow) {
 }
 
 /** レーンと反対側。映像と曲の情報。練習では、小節のグラフと区間の繰り返しも出す */
-export function PlaySide({ parts, chart, band, traits, density, measureStore, course, quiet, state, media, lanes, standings, measures }: PlaySideProps) {
+export function PlaySide({ parts, chart, band, traits, density, measureStore, course, quiet, nowMs, state, media, lanes, standings, measures }: PlaySideProps) {
   const { source } = chart;
   const name = source?.title ?? '自動生成';
   return (
@@ -76,7 +78,12 @@ export function PlaySide({ parts, chart, band, traits, density, measureStore, co
           <span><Live store={measureStore}>{(m) => `${m} / ${chart.config.infinite ? '∞' : chart.totalMeasures}`}</Live></span>
         </div>
       </div>
-      {state !== 'playing' && parts.guide.length > 0 && <KeyGuide items={state === 'pausing' ? PAUSE_GUIDE : parts.guide} />}
+      {state !== 'playing' && (
+        <Live store={measureStore} pick={() => nowMs() > 0}>{(halted) => {
+          const items = state === 'pausing' ? PAUSE_GUIDE : halted ? (parts.loop ? HALT_GUIDE.button : HALT_GUIDE.keys) : parts.guide;
+          return parts.guide.length > 0 && <KeyGuide items={items} />;
+        }}</Live>
+      )}
     </section>
   );
 }

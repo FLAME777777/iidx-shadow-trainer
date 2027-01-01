@@ -30,6 +30,9 @@ export const PLAY_PARTS: Record<PlayKind, PlayParts> = {
   replay: { media: true, measures: 'never', loop: false, course: false, standings: false, best: false, guide: [{ keys: '白鍵', text: '再生・一時停止' }, { keys: '皿', text: '小節を送る' }, { keys: '4・6鍵', text: '速さ' }, { keys: '2鍵', text: '閉じる' }] },
 };
 
+/** 途中で止まっているとき。自分では止められない BMS では、コントローラーが抜けたときだけここに来る */
+export const HALT_GUIDE = { keys: [{ keys: '白鍵', text: '続ける' }, { keys: '2鍵', text: '選ぶ画面へ戻る' }], button: [{ keys: '再生ボタン', text: '続ける' }, OPTIONS] } satisfies Record<string, readonly Guide[]>;
+
 /** 始まる前の空白 */
 export const PAUSE_GUIDE: readonly Guide[] = [{ keys: 'START を押している間', text: '待つ' }, { keys: 'START＋鍵盤', text: 'ハイスピード' }, { keys: 'START＋皿', text: 'カバー' }];
 

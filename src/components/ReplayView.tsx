@@ -209,6 +209,7 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
             measureStore={measureStore}
             course={null}
             quiet={false}
+            nowMs={() => 0}
             state="ready"
             media={<PlayMedia md5={record.source?.md5 ?? null} bga={settings.bga} nowMs={() => engine.getCurrentTimeMs()} isPlaying={() => ({ playing: engine.isPlaying() && engine.getCountdownMs() <= 0, rate: engine.getPlaybackRate() })} />}
             lanes={null}

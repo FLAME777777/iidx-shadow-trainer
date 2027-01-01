@@ -91,7 +91,7 @@ function Detail({ stored, now, run, told, onRemove, onBack, runs, settings, onPl
       return {
         key: `song-${i}`, name: songName(s.source), disabled: !open, main: true,
         value: lost ? (fetches.has(keyOf(lost.entry)) ? '取得中' : '未取得') : best[i] ? `EX ${best[i].digest.exScore}` : '未プレイ',
-        note: lost ? '持っていない課題曲です。決めると、難易度表のリンクから取得します。取得が終わったら、もう一度決めると始まります。' : best[i] ? `自己ベスト EX ${best[i].digest.exScore}（${best[i].entry.clearLamp}）。期間中は何度でも挑戦でき、いちばんよい成績が使われます。` : '決めると、すぐに始まります。期間中は何度でも挑戦でき、いちばんよい成績が使われます。',
+        note: lost ? '持っていない課題曲です。決めると、難易度表のリンクから取得します。取得が終わったら、もう一度決めてください。' : best[i] ? `自己ベスト EX ${best[i].digest.exScore}（${best[i].entry.clearLamp}）。期間中は何度でも挑戦でき、いちばんよい成績が使われます。` : '決めると、始める前の画面へ進みます。期間中は何度でも挑戦でき、いちばんよい成績が使われます。',
         run: () => void (lost ? fetchEntry(lost.entry).catch(() => undefined) : play(s)),
       };
     })),

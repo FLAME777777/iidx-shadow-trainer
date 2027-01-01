@@ -23,5 +23,7 @@ const home=async()=>{for(let i=0;i<12&&!document.querySelector('.title-start');i
 const open=async(...names)=>{await home();await key(1);for(const n of names){await until(menuAt);for(let i=0;i<12&&menuAt()!==n;i++)await turn(1);if(menuAt()!==n)throw new Error('項目がない '+n);await key(1);await sleep(250)}};
 const rowAt=()=>document.querySelector('.row-menu .current')?.dataset.row;
 const row=async k=>{for(let i=0;i<30&&rowAt()!==k;i++)await turn(1);if(rowAt()!==k)throw new Error('行がない '+k+' / '+rowAt())};
+/* 自動生成の、始める前の画面まで進む */
+const training=async()=>{await open('トレーニング','自動生成');await row('start');await key(1);await until(()=>state()==='ready');await sleep(400)};
 const abort=async()=>{await pad(8,9);await until(()=>document.querySelector('.result-page'),8000);await pad();await sleep(1100)};
 `;

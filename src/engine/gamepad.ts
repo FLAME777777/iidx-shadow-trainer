@@ -216,7 +216,13 @@ export class ControllerManager {
     const gp = this.findPreferredGamepad();
     const nextName = gp ? gp.id : null;
     if (nextName !== this.connectedName) {
-      if (this.connectedName !== null) this.releaseHeld(actions, pollPerfMs);
+      if (this.connectedName !== null) {
+        this.releaseHeld(actions, pollPerfMs);
+        // START を押したまま抜けても、オプションの画面を残さない
+        actions.menu?.()?.hold(0);
+        this.prevFhsChord = false;
+        this.stopSinceMs = null;
+      }
       this.connectedName = nextName;
       this.turntable.clear();
       this.scratchAccum = 0;

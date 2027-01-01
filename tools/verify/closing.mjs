@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EXE, openApp, sleep } from './app.mjs';
+import { STEPS } from './steps.mjs';
 
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'shadow-closing-'));
-const LIB = `const click=t=>[...document.querySelectorAll('button')].find(b=>b.innerText.trim().startsWith(t))?.click();const key=c=>{for(const t of ['keydown','keyup'])window.dispatchEvent(new KeyboardEvent(t,{code:c,bubbles:true,cancelable:true}))};const until=async f=>{for(let i=0;i<200;i++){if(await f())return true;await sleep(50)}return false};const playing=()=>[...document.querySelectorAll('button')].some(b=>b.innerText.startsWith('一時停止'));`;
+const LIB = `${STEPS}const press=c=>{for(const t of ['keydown','keyup'])window.dispatchEvent(new KeyboardEvent(t,{code:c,bubbles:true,cancelable:true}))};`;
 /** × ボタンと同じ知らせを送る */
 const pressClose = (pid) => new Promise((r) => spawn('powershell', ['-NoProfile', '-Command', `[void](Get-Process -Id ${pid}).CloseMainWindow()`], { stdio: 'ignore' }).on('exit', r));
 const checks = [];
@@ -14,7 +15,7 @@ const check = (name, ok) => (checks.push(ok), console.log(ok ? '合格' : '不�
 
 const first = await openApp(data);
 await first.ready();
-await first.run(`${LIB}click('トレーニング画面へ');await sleep(400);[...document.querySelectorAll('.settings-overlay button')].find(b=>/^16/.test(b.innerText.trim()))?.click();await sleep(300);key('Escape');await sleep(100);key('Space');await until(playing);await sleep(4500);NATIVE({kind:'pad',name:'検証用',buttons:12,axes:1,atSec:0});for(let i=0;i<10;i++){const {nowSec}=await invoke('clock');NATIVE({kind:'button',button:0,down:true,atSec:nowSec});await sleep(40);NATIVE({kind:'button',button:0,down:false,atSec:nowSec+0.04});await sleep(60)}`);
+await first.run(`${LIB}await plug('検証用');await training();press('Space');await until(playing);await sleep(4500);for(let i=0;i<10;i++){const {nowSec}=await invoke('clock');NATIVE({kind:'button',button:0,down:true,atSec:nowSec});await sleep(40);NATIVE({kind:'button',button:0,down:false,atSec:nowSec+0.04});await sleep(60)}`);
 const second = spawn(EXE, [], { env: { ...process.env, SHADOW_TRAINER_DATA: path.resolve(data), SHADOW_TRAINER_ASIDE: '1' }, stdio: 'ignore' });
 const code = await Promise.race([new Promise((r) => second.on('exit', r)), sleep(5000).then(() => 'まだ動いている')]);
 check('2つ目の起動は、すぐ終わる', code === 0);

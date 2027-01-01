@@ -536,11 +536,17 @@ export default function App() {
     const engine = audioRef.current;
     if (!engine || engine.isPlaying() || cancelStartRef.current || matchRef.current || lane === 0) return;
     const at = engine.getCurrentTimeMs();
-    if (at > 0 && at < chart.totalDurationMs) return;
+    if (at > 0 && at < chart.totalDurationMs) {
+      // 自分で止めた練習は、押し続けていた鍵で動き出さないように、再生ボタンだけで続ける。BMS が止まるのは、コントローラーが抜けたときだけ
+      if (pausable() || menu.visible) return;
+      if (lane % 2 === 1) togglePlay();
+      else if (lane === 2 && !courseRun) handleLeaveToHome(pickedFrom);
+      return;
+    }
     if (lane % 2 === 1) togglePlay();
     else if (lane === 4) menu.set(true);
     else if (lane === 6 && !bmsChart) rerollChart();
-    else if (lane === 2 && !room && !attempt) handleLeaveToHome(pickedFrom);
+    else if (lane === 2 && !room) handleLeaveToHome(pickedFrom);
   };
 
   /** 大会は続けて挑戦するので、戻すのは画面を離れるとき */
@@ -1079,6 +1085,7 @@ export default function App() {
               measureStore={measureStore}
               course={courseRun && { name: courseRun.course.name, titles: courseRun.charts.map((c) => c.source?.title ?? ''), at: courseRun.at, stages: courseRun.stages }}
               quiet={isTheaterActive}
+              nowMs={nowMs}
               state={isPausing ? 'pausing' : isPlaying ? 'playing' : 'ready'}
               media={<PlayMedia key={chart.source?.md5} md5={chart.source?.md5 ?? null} bga={settings.bga} nowMs={nowMs} isPlaying={isSounding} />}
               lanes={shownLanes}
