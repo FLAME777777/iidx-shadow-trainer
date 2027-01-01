@@ -2,8 +2,9 @@ import { filesNear, songOf } from './bmsSongs';
 import type { BmsSong } from './engine/bms/bmsFile';
 import { decodeBms, parseBms } from './engine/bms/parseBms';
 import type { BmsMediaMap } from './engine/bms/parseBms';
-import { folderOf, isImageName, isMediaName, isSoundName, isVideoName, locate } from './engine/bms/soundFiles';
+import { folderOf, isImageName, isMediaName, isOldMovieName, isSoundName, isVideoName, locate } from './engine/bms/soundFiles';
 import type { SongFile } from './platform/files';
+import { movies } from './platform/movies';
 
 /** 曲に付いている画像・映像・試し聞き（docs/specs/media.md） */
 export interface SongMedia {
@@ -13,6 +14,8 @@ export interface SongMedia {
   /** 映像の番号ごとの、見つかったファイル */
   files: ReadonlyMap<string, SongFile>;
   events: BmsMediaMap['events'];
+  /** 変換の済んでいない映像がある。次に開いたときに、読み直す */
+  waiting: boolean;
 }
 
 const extOf = (name: string): string => name.slice(name.lastIndexOf('.') + 1).toLowerCase();
@@ -27,8 +30,10 @@ function finder(files: readonly SongFile[], folder: string) {
   }
   return (name: string | undefined, fits: (name: string) => boolean): SongFile | null => {
     const at = name ? locate(folder, name) : null;
-    const found = at === null ? [] : (byPath.get(at) ?? []).filter((f) => fits(f.name));
-    return found.find((f) => extOf(f.name) === extOf(name!)) ?? found[0] ?? null;
+    if (!name || at === null) return null;
+    const found = (byPath.get(at) ?? []).filter((f) => fits(f.name));
+    // 映像を指していれば、同じ名前の絵より、変換した映像を選ぶ
+    return found.find((f) => extOf(f.name) === extOf(name)) ?? (isOldMovieName(name) ? found.find((f) => isVideoName(f.name)) : undefined) ?? found[0] ?? null;
   };
 }
 
@@ -46,7 +51,7 @@ async function read(song: BmsSong): Promise<SongMedia> {
   return { art, preview, files: new Map([...media.files].flatMap(([id, name]) => {
     const file = find(name, isMediaName);
     return file ? [[id, file] as const] : [];
-  })), events: media.events };
+  })), events: media.events, waiting: movies() !== null && [...media.files.values()].some((n) => !find(n, isVideoName) && find(n, isOldMovieName) !== null) };
 }
 
 const LAST = 30;
@@ -59,6 +64,7 @@ export function mediaOf(md5: string): Promise<SongMedia | null> {
   if (!song) return Promise.resolve(null);
   const mine = read(song).catch(() => null);
   known.set(md5, mine);
+  void mine.then((m) => m?.waiting && known.get(md5) === mine && known.delete(md5));
   if (known.size > LAST) known.delete(known.keys().next().value!);
   return mine;
 }

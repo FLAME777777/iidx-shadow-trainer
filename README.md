@@ -27,6 +27,7 @@
 - 同じ譜面を同じ時刻に始めるアリーナ（`docs/arena.md`）。これだけは中継サーバーが要る
 - 課題曲とルールを決めて開くカジュアル大会（`docs/tournament.md`）。ファイルを渡し合う
 - PC版（Windows 10・11）は開発中。`npm run build:installer` でインストーラーを作れる（`docs/platform.md`）
+- 同梱物のライセンスは `public/licenses/`。PC版のインストーラーには FFmpeg（LGPL 3.0 以降）を別のプログラムとして入れる。このリポジトリには入れていない
 
 ## 開発・テストコマンド
 ```powershell

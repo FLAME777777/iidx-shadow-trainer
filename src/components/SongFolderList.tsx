@@ -1,6 +1,7 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { songFolders } from '../platform/files';
 import type { SongFolders } from '../platform/files';
+import { movies } from '../platform/movies';
 import { FilePick } from './FilePick';
 
 /** 曲フォルダを足すボタン。覚えておける端末では、選んだフォルダを次からも使う */
@@ -14,6 +15,19 @@ export function FolderPick({ label, look, onPick }: { label: string; look?: stri
 export function SongFolderList() {
   const folders = songFolders();
   return folders && <List folders={folders} />;
+}
+
+/** 旧い映像の変換の進み具合（MED-005） */
+function Converted() {
+  const [now, setNow] = useState<{ left: number; bytes: number } | null>(null);
+  useEffect(() => {
+    const look = () => void movies()?.state().then(setNow, () => undefined);
+    look();
+    const timer = window.setInterval(look, 2000);
+    return () => window.clearInterval(timer);
+  }, []);
+  if (!now || (now.left === 0 && now.bytes === 0)) return null;
+  return <p className="hint-text">再生できない映像（mpg・wmv・avi）の変換: {now.left > 0 ? `残り ${now.left} 本` : '済み'}・使っている大きさ {(now.bytes / 1024 ** 3).toFixed(1)}GB</p>;
 }
 
 function List({ folders }: { folders: SongFolders }) {
@@ -31,6 +45,7 @@ function List({ folders }: { folders: SongFolders }) {
         </div>
       ))}
       <button className="btn btn-sm" onClick={() => void folders.reload()}>読み直す</button>
+      <Converted />
     </div>
   );
 }

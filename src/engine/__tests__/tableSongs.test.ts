@@ -5,6 +5,7 @@ import { setLinks } from '../../platform/links';
 import { setStore } from '../../platform/storage';
 import { openLink, removeSongs, setLinkLimitGb, storedSongs } from '../../storedSongs';
 import { mediaOf } from '../../songMedia';
+import { setMovies } from '../../platform/movies';
 import { answerFetch, cancelFetch, fetchEntry, keyOf, sourcesOf, tableFetches } from '../../tableSongs';
 import type { DifficultyTable, TableEntry } from '../bms/difficultyTable';
 import { md5 } from '../bms/md5';
@@ -260,6 +261,27 @@ describe('難易度表の曲を、持っていなくても選べる', () => {
     const media = await mediaOf(e.md5);
     expect([media?.art?.name, [...media!.files.values()].map((f) => f.name)]).toEqual(['title.png', ['bga.mp4']]);
     expect((await readStored(storedSongs.get()[0].id))!.map((f) => f.path).some((p) => p.endsWith('.exe'))).toBe(false);
+  });
+
+  it('旧い映像は、mp4 に変えてからしまう。変えられないものは捨てて、絵に代える（MED-005）', async () => {
+    const a = text(`${new TextDecoder().decode(chart('Aria'))}#BMP01 bga.mpg\n#00104:01\n`);
+    const e = entryOf('Aria', a, `${S}a.rar`);
+    site[e.url] = { 'x/a.bms': a, 'x/k.ogg': oto, 'x/bga.bmp': oto, 'x/bga.MPG': text('movie'), 'x/broken.wmv': text('broken'), 'x/twin.avi': text('movie'), 'x/twin.webm': oto };
+    const convert = vi.fn(async (bytes: Uint8Array<ArrayBuffer>) => {
+      if (new TextDecoder().decode(bytes) === 'broken') throw new Error('だめ');
+      return text('mp4');
+    });
+    setMovies({ set: async () => undefined, convert, state: async () => ({ left: 0, bytes: 0 }) });
+    try {
+      await fetchEntry(e);
+    } finally {
+      setMovies(null);
+    }
+    const files = (await readStored(storedSongs.get()[0].id))!;
+    expect(files.map((f) => f.path).sort()).toEqual(['x/a.bms', 'x/bga.bmp', 'x/bga.mp4', 'x/k.ogg', 'x/twin.webm']);
+    expect(convert).toHaveBeenCalledTimes(2);
+    // 同じ名前の絵があっても、映像を選ぶ
+    expect([...(await mediaOf(e.md5))!.files.values()].map((f) => f.name)).toEqual(['bga.mp4']);
   });
 
   it('移転の案内だけのページなら、移転先と、その中の BMS のページまで進む。ファイル名が副題だけでも分かる', async () => {

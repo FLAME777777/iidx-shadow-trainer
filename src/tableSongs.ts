@@ -6,7 +6,7 @@ import { findWork } from './engine/bms/bmsSearch';
 import { md5 as md5Of } from './engine/bms/md5';
 import { chartsIn, innerPages, isDrive, isMovieOnly, isOneSong, joinDiff, movedTo, mustOpenByHand, nextPages, pageLinks, rankLinks, songTitle } from './engine/bms/songLink';
 import type { PageLink } from './engine/bms/songLink';
-import { isSoundName } from './engine/bms/soundFiles';
+import { isOldMovieName, isSoundName } from './engine/bms/soundFiles';
 import { readStored } from './engine/bms/songStore';
 import type { StoredFile } from './engine/bms/songStore';
 import { isBmsFileName } from './engine/bms/bmsFile';
@@ -287,7 +287,7 @@ async function obtain(entry: TableEntry, tables: Tables, show: (next: Partial<Ta
     return chart && joinDiff(files, chart);
   };
   const keep = async (files: StoredFile[], from: string | null) => {
-    show({ text: '保存しています' });
+    show({ text: files.some((f) => isOldMovieName(f.path)) ? '映像を変換して、保存しています' : '保存しています' });
     await addSong(files, from, base);
   };
 

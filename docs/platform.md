@@ -11,6 +11,7 @@
 | `input.ts` | キーボードとコントローラーの読み取り | `setInput` |
 | `files.ts` | ファイルの保存・読み込み・コピー、覚えておく曲フォルダ | 曲フォルダだけ `setSongFolders` |
 | `links.ts` | 配布元のリンクの読み込み、zip 以外の書庫、いつものブラウザで開くこと | `setLinks` |
+| `movies.ts` | 再生できない旧い映像の変換。ブラウザにはない | `setMovies` |
 | `leaving.ts` | ほかの窓やタブへ切り替えたことの知らせ | `setLeavingWatch` |
 
 記録と設定は「保存・共有コード」から1つのファイルに書き出せる（`src/engine/backup.ts`）。Web版からPC版への引き継ぎも、このファイルで行う。
@@ -38,6 +39,7 @@
 - **インストーラー** — `npm run build:installer`。管理者の権限はいらない。署名は付けていない。消しても記録は残る。確かめるのは `tools/verify/installer.ps1`。保存場所の名前（`tauri.conf.json` の identifier）は変えない。変えると、今までの記録が見えなくなる
 - **曲フォルダ** — 登録は利用者フォルダの `song-folders.json`。起動のたびに一覧を作り、大きさと更新日時が前と違う譜面だけを読む（`songFolders.ts`）。中身は `http://songs.localhost/` から読み、登録したフォルダの外は指せない。リンク（ジャンクション）の先は読まない
 - **リンクと書庫** — 配布元からは Rust が読む（`desktop/app/src/links.rs`）。rar・7z・lzh は、Windows に付属の `archiveint.dll` を直接呼んで開き、それが対応しないソリッドの RAR だけは `rars` で開く（`archives.rs`）。一時ファイルは作らない
+- **旧い映像** — 同梱の ffmpeg（LGPL 版）を別のプログラムとして動かし、mp4 に変えて控える（`desktop/app/src/movies.rs`、`docs/specs/media.md` の MED-005）。組み立ての前に `tools/ffmpeg.mjs` が決まった版を取得し、`desktop/app/ffmpeg` に置く（リポジトリには入れない）
 - **リプレイ** — 録画に音を入れるため、WebView2 の音で鳴らす。排他の間は、その間だけ機器を空ける
 
 XInput の機器（Xbox のコントローラーなど）は、ブラウザと PC版でボタンの番号が違うことがある。そのときは割り当て直す。

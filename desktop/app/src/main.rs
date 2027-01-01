@@ -3,6 +3,7 @@
 mod archives;
 mod key_sounds;
 mod links;
+mod movies;
 mod pads;
 mod settings;
 mod songs;
@@ -14,6 +15,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use key_sounds::{KeySounds, Lanes, Plan, PlanClock, Presses};
+use movies::Movies;
 use pads::Pads;
 use serde::{Deserialize, Serialize};
 use settings::Settings;
@@ -356,7 +358,10 @@ fn main() {
             let keeper = Keeper::new(&data);
             app.manage(Settings::open(&data));
             watch_front(live.clone());
-            app.manage(Songs::open(&data));
+            let movies = Movies::open(&data, app.path().resource_dir()?.join("ffmpeg").join("ffmpeg.exe"));
+            movies.start();
+            app.manage(movies.clone());
+            app.manage(Songs::open(&data, movies));
             app.manage(links::Links::default());
             // 窓の部品もキーボードの Raw Input を登録する。1つのアプリに登録先は1つだけで、後から登録したほうが残る
             app.manage(Input::start(handler(live, pads))?);
@@ -416,6 +421,9 @@ fn main() {
             links::link_cancel,
             links::link_open,
             links::archive_unpack,
+            movies::movies_set,
+            movies::movies_state,
+            movies::movie_convert,
             window::window_fullscreen,
             window::window_quit
         ])

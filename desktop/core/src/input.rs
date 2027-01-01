@@ -17,9 +17,9 @@ use windows::Win32::UI::Input::{
     RIDEV_INPUTSINK, RIDI_DEVICEINFO, RIDI_DEVICENAME, RIDI_PREPARSEDDATA, RIM_TYPEHID, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GIDC_ARRIVAL, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE, IsIconic, MSG,
-    PostThreadMessageW, RI_KEY_BREAK, RI_KEY_E0, RegisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_INPUT, WM_INPUT_DEVICE_CHANGE, WM_QUIT,
-    WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GIDC_ARRIVAL, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE,
+    IsIconic, MSG, PostThreadMessageW, RI_KEY_BREAK, RI_KEY_E0, RegisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_INPUT,
+    WM_INPUT_DEVICE_CHANGE, WM_QUIT, WNDCLASSW,
 };
 use windows::core::{PCWSTR, w};
 

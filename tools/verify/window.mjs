@@ -134,6 +134,8 @@ try {
   await arena();
   }
 } finally {
+  // WebView2 の部品は、窓より少し後で終わる
+  await sleep(1000);
   fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 process.exit(checks.every(Boolean) ? 0 : 1);

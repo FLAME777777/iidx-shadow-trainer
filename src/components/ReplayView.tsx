@@ -9,6 +9,7 @@ import { computeEffectiveWhite, renderPlayfield, startHiSpeed } from '../engine/
 import { ReplayPlayer } from '../engine/replay';
 import { fileStamp } from '../engine/resultImage';
 import { saveFile } from '../platform/files';
+import { holdMovies } from '../platform/movies';
 import type { RunBundle } from '../engine/runTypes';
 import type { CoverMediaAsset, JudgeKind, JudgeLiveSnapshot, JudgeSkinAsset, PlaySettings } from '../engine/types';
 import { Live, useLiveStore } from '../liveStore';
@@ -47,6 +48,10 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
   const soundStatus = useLiveStore(() => '');
   useBmsSound(engineRef, soundOf(record.source), settings, soundStatus);
   const [playing, setPlaying] = useState(false);
+  useEffect(() => {
+    holdMovies('replay', playing);
+    return () => holdMovies('replay', false);
+  }, [playing]);
   const [rate, setRate] = useState(record.initialRate);
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);

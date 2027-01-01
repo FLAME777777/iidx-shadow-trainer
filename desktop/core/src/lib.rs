@@ -2,6 +2,7 @@
 
 pub mod clock;
 pub mod files;
+pub mod helper;
 pub mod input;
 pub mod mixer;
 pub mod single;

@@ -2,6 +2,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import { ALL_JUDGE_KINDS } from '../engine/mediaStore';
 import type { CoverMediaAsset, JudgeKind, JudgeSkinAsset, PlaySettings } from '../engine/types';
 import { FilePick } from './FilePick';
+import { LicensePanel } from './LicensePanel';
 import { LanePanel } from './settings/LanePanel';
 import { NoteLookPanel } from './settings/NoteLookPanel';
 
@@ -162,6 +163,7 @@ export function ConfigView({ settings, suddenMedia, liftMedia, judgeSkins, media
 
       <LanePanel settings={settings} setSettings={onUpdateSettings} locked={false} />
       <NoteLookPanel settings={settings} setSettings={onUpdateSettings} />
+      <LicensePanel />
     </div>
   );
 }

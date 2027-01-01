@@ -44,6 +44,8 @@ const extOf = (name: string): string => name.slice(name.lastIndexOf('.') + 1).to
 export const isImageName = (name: string): boolean => IMAGES.includes(extOf(name));
 export const isVideoName = (name: string): boolean => VIDEOS.includes(extOf(name));
 export const isMediaName = (name: string): boolean => isImageName(name) || isVideoName(name);
+/** 画面では再生できない旧い映像。PC版が、しまう前か、曲フォルダを読んだときに mp4 へ変える（MED-005） */
+export const isOldMovieName = (name: string): boolean => ['mpg', 'mpeg', 'wmv', 'avi'].includes(extOf(name));
 /** アプリの中にしまうファイル */
 export const isSongFileName = (name: string): boolean => isSoundName(name) || isMediaName(name);
 

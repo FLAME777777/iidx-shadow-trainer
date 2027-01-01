@@ -1,6 +1,6 @@
 import { md5 as md5Of } from './engine/bms/md5';
 import type { BmsSong } from './engine/bms/bmsFile';
-import { folderOf, isSoundName } from './engine/bms/soundFiles';
+import { folderOf, isOldMovieName, isSoundName, isVideoName } from './engine/bms/soundFiles';
 import { chartsIn, directUrl, driveQuestion, isDrive, joinDiff, mustOpenByHand, openArchive, pageLinks } from './engine/bms/songLink';
 import type { PageLink } from './engine/bms/songLink';
 import { captureList, captureOf, isArchived, isGone, originalOf } from './engine/bms/webArchive';
@@ -13,6 +13,7 @@ import { CHART_PATH } from './engine/arena/songParts';
 import { storageKey } from './engine/identity';
 import { LiveStore } from './liveStore';
 import { links } from './platform/links';
+import { movies } from './platform/movies';
 import { storage } from './platform/storage';
 import type { SongFile } from './platform/files';
 
@@ -169,7 +170,25 @@ export async function sha256Of(bytes: Uint8Array<ArrayBuffer>): Promise<string> 
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export async function addSong(files: StoredFile[], from: string | null, sources: readonly string[] = []): Promise<LinkResult> {
+/** 旧い映像を mp4 に置き換える。変えられないものと、同じ名前の再生できる映像があるものは捨てる */
+async function withPlayableMovies(files: StoredFile[]): Promise<StoredFile[]> {
+  const stem = (path: string) => path.replace(/\.[^./]*$/, '').toLowerCase();
+  const had = new Set(files.filter((f) => isVideoName(f.path)).map((f) => stem(f.path)));
+  const out: StoredFile[] = [];
+  for (const f of files) {
+    if (!isOldMovieName(f.path)) out.push(f);
+    else if (!had.has(stem(f.path))) {
+      const bytes = await movies()?.convert(f.bytes).catch(() => null);
+      if (!bytes) continue;
+      had.add(stem(f.path));
+      out.push({ path: f.path.replace(/\.[^./]*$/, '.mp4'), bytes });
+    }
+  }
+  return out;
+}
+
+export async function addSong(given: StoredFile[], from: string | null, sources: readonly string[] = []): Promise<LinkResult> {
+  const files = await withPlayableMovies(given);
   const found = await chartsIn(files);
   const charts = await Promise.all(found.map(async (c) => ({ ...c, sha256: await sha256Of(files.find((f) => f.path === c.path)!.bytes) })));
   if (charts.length === 0) throw new Error('7鍵の BMS 譜面が見つかりませんでした');
