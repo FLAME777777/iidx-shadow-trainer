@@ -118,6 +118,17 @@ export function nextPages(html: string, pageUrl: string, title: string): string[
   return [...new Set(found.sort((a, b) => b.score - a.score).map((f) => f.url))].slice(0, 2);
 }
 
+/** 「移転しました」と書かれたページの、移転先。すぐ前の文に書かれているリンクだけを見る */
+export function movedTo(html: string, pageUrl: string): string | null {
+  for (const m of html.matchAll(/<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi)) {
+    const u = parse((m[1] ?? m[2] ?? m[3]).replaceAll('&amp;', '&').trim(), pageUrl);
+    if (!u || ELSEWHERE.test(u.hostname) || u.hostname === new URL(pageUrl).hostname) continue;
+    const before = plain(html.slice(Math.max(0, m.index - 300), m.index).replace(/^[^<]*>/, ''));
+    if (/移転|引っ?越|has moved/i.test(`${before.slice(-60)} ${plain(m[4])}`)) return u.href;
+  }
+  return null;
+}
+
 /** Google Drive の「大きくてウイルスを調べられない」という確認の画面。利用者が続けると決めたときに開く場所を返す */
 export function driveQuestion(html: string): { name: string; url: string } | null {
   const form = /<form\b[^>]*id="download-form"[^>]*>([\s\S]*?)<\/form>/i.exec(html);
@@ -136,6 +147,14 @@ const squash = (s: string): string => s.normalize('NFKC').toLowerCase().replace(
 export const songTitle = (title: string): string => {
   const cut = title.replace(/\s*(\[[^\]]*\]|\([^)]*\)|（[^）]*）|【[^】]*】|<[^>]*>|-[^-]+-|～[^～]+～)\s*$/, '').trim();
   return squash(cut) || squash(title);
+};
+
+/** 曲名と、～ ～ や - - で添えた副題。「華獄 ～kagoku～」のファイル名は「kagoku」だけのことがある */
+const songNames = (title: string): string[] => {
+  const side = /(?:-([^-]+)-|[～〜~]([^～〜~]+)[～〜~])\s*$/.exec(title.replace(/\s*(\[[^\]]*\]|\([^)]*\))\s*$/, ''));
+  const name = squash(side?.[1] ?? side?.[2] ?? '');
+  const isLevel = /^(beginner|light|normal|hyper|another|insane|extra|hard|easy|black|leggendaria|spn|sph|spa|[57]keys?|.*(mix|ver|version|edit))$/.test(name);
+  return [songTitle(title), ...(name.length >= 4 && !isLevel ? [name] : [])].filter((n) => n.length > 1);
 };
 
 /** 1曲だけを紹介するページか。イベントの作品ページか、ページの題に曲名があるもの */
@@ -168,11 +187,12 @@ export function linkLabel({ url, text, tail }: PageLink): string {
  */
 export function rankLinks(links: readonly PageLink[], title: string, { isDiff = false, oneSong = false } = {}): { link: PageLink; sure: boolean }[] {
   const direct = links.filter((l) => l.direct);
-  const want = songTitle(title);
+  const wants = songNames(title);
   const scored = direct.map((link, i) => {
     const name = squash(`${link.text} ${readable(link.url)} ${link.tail}`);
-    const named = want.length > 1 && name.includes(want);
-    const nearby = want.length > 1 && squash(link.near).includes(want);
+    const named = wants.some((w) => name.includes(w));
+    const near = squash(link.near);
+    const nearby = wants.some((w) => near.includes(w));
     const words = `${link.text} ${readable(link.url)} ${link.tail} ${link.near.split('|').at(-1)!.slice(-40)}`;
     // 映像だけの書庫と、差分だけの書庫は後ろへ。同じ曲なら、小さい ogg を先に
     const extra = (/bga|movie|video|mpe?g|wmv|mp4|動画|映像/i.test(words) ? -3 : 0) + (!isDiff && /差分|sabun/i.test(words) ? -2 : 0) + (/ogg/i.test(words) ? 1 : 0);

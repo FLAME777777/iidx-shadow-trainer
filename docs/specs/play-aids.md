@@ -239,5 +239,5 @@ START・effect・VEFX は、このアプリの E1・E2・E3。キーボードで
 
 ## 自動検証
 
-`npm run build:desktop` の後に `node tools/verify/aids.mjs`。10に分けて同時に流し、約1分で終わる。状態と操作の組み合わせは `npx vitest run controller sameActions startGuide greenNumber quickRetry playSession gaugeShift tournament arena`。
+`npm run build:desktop` の後に `node tools/verify/aids.mjs`。12に分けて同時に流し、約1分で終わる。状態と操作の組み合わせは `npx vitest run controller sameActions startGuide greenNumber quickRetry playSession gaugeShift tournament arena`。
 窓の切り替えを本物の Windows で確かめるのは `node tools/verify/window.mjs switch`。画面の前面に窓を出すので、PC を使っていないときに流す。

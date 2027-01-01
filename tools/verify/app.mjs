@@ -16,7 +16,7 @@ export async function openApp(data, { port = 9480 + Math.floor(Math.random() * 4
   const exited = new Promise((r) => app.on('exit', r));
   process.on('exit', () => app.kill());
   let page;
-  for (let i = 0; i < 100 && !page; i++) {
+  for (let i = 0; i < 300 && !page; i++) {
     await sleep(100);
     try {
       page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((x) => x.type === 'page' && x.url.includes('desktop.html'));

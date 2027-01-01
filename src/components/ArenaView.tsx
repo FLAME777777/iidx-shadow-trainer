@@ -29,7 +29,6 @@ import { fetchEntry, findEntry } from '../tableSongs';
 import { PLACEMENT_LABELS } from './placementOptions';
 import { ClearRatesEditor, ratesText } from './ClearRatesEditor';
 import { InlineNumberInput } from './InlineNumberInput';
-import type { MatchGaugeChoice } from './MatchGauge';
 import { GAUGE_LABELS, MATCH_SHIFT_LABELS, TIMING_LABELS } from './ruleLabels';
 import { storage } from '../platform/storage';
 
@@ -140,7 +139,7 @@ export function ArenaView({ arena, current, savedCharts, settings, onBack, onLib
   const { client, state } = arena;
   const { room, myId } = state;
   const [placement, setPlacement] = useState<PlacementOption>(ARENA_PLACEMENTS.includes(settings.placement) ? settings.placement : 'regular');
-  const [gauge, setGauge] = useState<MatchGaugeChoice>({ gaugeType: settings.gaugeType, gaugeShift: 'freeze' });
+  const [gauge, setGauge] = useState<Pick<PlayerOptions, 'gaugeType' | 'gaugeShift'>>({ gaugeType: settings.gaugeType, gaugeShift: 'freeze' });
   const [problem, setProblem] = useState<string | null>(null);
   const songs = useSyncExternalStore(bmsSongs.subscribe, bmsSongs.get);
   const [page, setPage] = useState<'lobby' | 'song' | 'rules'>('lobby');

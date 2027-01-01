@@ -4,7 +4,7 @@ import { headerUrlOf, loadTable } from './engine/bms/difficultyTable';
 import type { DifficultyTable, TableEntry } from './engine/bms/difficultyTable';
 import { findWork } from './engine/bms/bmsSearch';
 import { md5 as md5Of } from './engine/bms/md5';
-import { chartsIn, innerPages, isDrive, isMovieOnly, isOneSong, joinDiff, mustOpenByHand, nextPages, pageLinks, rankLinks, songTitle } from './engine/bms/songLink';
+import { chartsIn, innerPages, isDrive, isMovieOnly, isOneSong, joinDiff, movedTo, mustOpenByHand, nextPages, pageLinks, rankLinks, songTitle } from './engine/bms/songLink';
 import type { PageLink } from './engine/bms/songLink';
 import { isSoundName } from './engine/bms/soundFiles';
 import { readStored } from './engine/bms/songStore';
@@ -182,7 +182,16 @@ async function obtain(entry: TableEntry, tables: Tables, show: (next: Partial<Ta
     const oneSong = isOneSong(html, at, entry.title);
     const rank = () => rankLinks(found, entry.title, { isDiff, oneSong });
     // 曲の一覧のページなら、その曲のページへ1段だけ進む
-    if (!rank().some((r) => r.sure)) await more(nextPages(html, at, entry.title));
+    if (!rank().some((r) => r.sure)) {
+      const moved = movedTo(html, at);
+      const home = moved && (await read(moved, at).catch(() => null));
+      if (stop.aborted) throw new Error('読み込みをやめました');
+      // 移転の案内だけのページなら、移転先を、ここで開いたページとして扱う
+      if (home && home.opened.kind === 'page') {
+        found = [...found, ...pageLinks(home.opened.html, home.got.url)];
+        if (!rank().some((r) => r.sure)) await more(nextPages(home.opened.html, home.got.url, entry.title));
+      } else await more(nextPages(html, at, entry.title));
+    }
     byHand.push(page(at), ...found.filter((l) => !l.direct));
     if (found.length === 0) problems.push('配布ページの中に、書庫へのリンクが見つかりません');
     else if (found.every((l) => !l.direct)) problems.push('配布ページのリンク先は、直接読めない置き場所です');

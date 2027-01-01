@@ -499,6 +499,7 @@ h1, h2, h3, p, dl, dd, ul, ol {
 }
 
 .select-tools {
+  padding-right: 2em;
   flex: none;
   display: flex;
   align-items: center;
@@ -983,3 +984,5 @@ input:is([type='text'], [type='search'], [type='number'], :not([type])), select,
   .result-gauge svg { flex: none; height: 12em; }
   .title-logo { font-size: 5em; }
 }
+
+.game .error-text { font-size: 0.85em; line-height: 1.5; }

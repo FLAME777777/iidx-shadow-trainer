@@ -10,18 +10,18 @@ import { STEPS } from './steps.mjs';
 const [, , shots = '', part] = process.argv;
 if (!part) {
   // 互いに関係しない組に分けて、同時に流す
-  const codes = await Promise.all(['play', 'stop', 'retry', 'bms', 'away', 'gauge', 'match', 'share', 'table', '11', '20', 'views'].map((p) => new Promise((r) => spawn(process.execPath, [process.argv[1], shots, p], { stdio: 'inherit' }).on('exit', r))));
+  const codes = await Promise.all(['play', 'stop', 'retry', 'bms', 'away', 'gauge', 'cup', 'match', 'share', 'table', '11', '20', 'views'].map((p) => new Promise((r) => spawn(process.execPath, [process.argv[1], shots, p], { stdio: 'inherit' }).on('exit', r))));
   process.exit(codes.every((c) => c === 0) ? 0 : 1);
 }
 // 検証用の配布元は、この PC の中で動かす
 process.env.SHADOW_TRAINER_LOCAL_LINKS = '1';
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'shadow-aids-'));
-if (part === 'bms' || part === 'away' || part === 'gauge' || part === 'match') {
+if (part === 'bms' || part === 'away' || part === 'gauge' || part === 'cup' || part === 'match') {
   // 公式の譜面は使わず、その場で作る
   const songs = path.join(data, 'songs');
   fs.mkdirSync(songs);
   // gauge と match は、16ノーツの短い曲
-  const notes = Array.from({ length: part === 'gauge' || part === 'match' ? 4 : 40 }, (_, i) => `#${String(i + 1).padStart(3, '0')}${['18', '19', '11', '12', '13', '14', '15', '16'][i % 8]}:01010101`);
+  const notes = Array.from({ length: part === 'gauge' || part === 'cup' || part === 'match' ? 4 : 40 }, (_, i) => `#${String(i + 1).padStart(3, '0')}${['18', '19', '11', '12', '13', '14', '15', '16'][i % 8]}:01010101`);
   fs.writeFileSync(path.join(songs, 'verify.bms'), ['#PLAYER 1', '#TITLE VERIFY SONG', '#ARTIST NONE', '#BPM 150', '#PLAYLEVEL 5', '#RANK 3', '#TOTAL 200', ...notes].join('\r\n'));
   fs.writeFileSync(path.join(data, 'song-folders.json'), JSON.stringify([{ id: 1, path: songs }]));
 }
@@ -67,7 +67,7 @@ const openBms=async()=>{await open('BMSプレイ');await until(()=>document.quer
 const count=(test,box)=>{const c=canvas(),x=Math.round(c.width*box[0]),y=Math.round(c.height*box[1]);const d=c.getContext('2d').getImageData(x,y,Math.round(c.width*box[2])-x,Math.round(c.height*box[3])-y).data;let n=0;for(let i=0;i<d.length;i+=4)if(test(d[i],d[i+1],d[i+2]))n++;return n};
 const green=(r,g,b)=>g>180&&r<120&&b<170;const gold=(r,g,b)=>r>200&&g>150&&g<215&&b<120;
 /* SUDDEN+ のすぐ下の、矢印が出る高さ */const ARROW=[0,0.215,1,0.25];const list=()=>{const e=document.querySelector('.hs-list');if(!e)return null;const a=e.getBoundingClientRect(),m=e.querySelector('i').getBoundingClientRect(),t=e.querySelector('.hs-list-bar > div').getBoundingClientRect(),c=canvas().getBoundingClientRect();return {gap:Math.round(Math.min(Math.abs(a.left-c.right),Math.abs(a.right-c.left))),width:a.width/innerHeight*1080,height:a.height/innerHeight*1080,inside:a.left>=0&&a.right<=innerWidth&&a.top>=0&&a.bottom<=innerHeight,at:(t.bottom-(m.top+m.bottom)/2)/t.height,now:e.querySelector('.hs-list-now b').innerText,numbers:!!e.querySelector('.hs-list-numbers')}};`;
-const app = await openApp(data, { port: 9480 + ['play', 'stop', 'retry', 'bms', 'away', 'gauge', 'match', 'share', 'table', '11', '20', 'views'].indexOf(part) });
+const app = await openApp(data, { port: 9480 + ['play', 'stop', 'retry', 'bms', 'away', 'gauge', 'cup', 'match', 'share', 'table', '11', '20', 'views'].indexOf(part) });
 await app.ready();
 const run = (code) => app.run(LIB + code);
 const size = (width, height) => app.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
@@ -190,7 +190,7 @@ try {
   await run(`await pad(8,9);await until(()=>${failed});await pad();await until(()=>document.querySelector('.result-page'));await sleep(1100);await pad(0);await pad();await sleep(400);`);
   const skip = await run(`await openBms();await enter('手元の譜面');await enter('VERIFY SONG');await until(playing);const poor=()=>Number(document.querySelector('.hud-column').innerText.match(/BP:(\\d+)/)[1]);await until(()=>poor()===16,15000);const on=!document.querySelector('.result-page');await pad(8);const seen=${failed};await until(()=>document.querySelector('.result-page'),1000);await pad();return [on,seen,!/途中/.test(document.querySelector('.game.result .game-info')?.innerText??'')]`);
   check('最後のノーツの後は、E1 を1回押すとリザルトへ進み、完走になる', skip[0] && !skip[1] && skip[2], skip);
-  } else if (part === 'match') {
+  } else if (part === 'cup' || part === 'match') {
   const { runnerImport } = await import('vite');
   const load = async (file) => (await runnerImport(file)).module;
   const [bms, versus, arena, { ArenaClient }] = await Promise.all(['./src/engine/bms/bmsChart.ts', './src/engine/versus/tournament.ts', './tools/arena/server.ts', './src/engine/arena/client.ts'].map(load));
@@ -212,10 +212,11 @@ try {
   const label = `document.querySelector('.gauge-row .hud-label').innerText.trim()`;
   const mash = `await pad(0,1,2,3,4,5,6);await pad();`;
   const challenge = `await row('song-0');await key(1);await until(()=>state()==='ready');await sleep(400);await key(1);await until(playing);`;
+  const toResult = `await until(()=>document.querySelector('.result-page'),12000);`;
+  if (part === 'cup') {
   const first = await run(`${page}${openCup('今の大会')}const a=[${value('gauge')},${value('shift')}];await row('gauge');await key(6);await key(6);const b=${value('gauge')};await key(2);await sleep(200);for(let i=0;i<12&&line(document.querySelector('.row-menu .current .row-name').innerText)!=='前の版の大会';i++)await turn(1);await key(1);await sleep(300);return [a,b,!!document.querySelector('[data-row=gauge]')]`);
   await shot('大会のゲージ');
   check('大会は、曲の前に自分でゲージを決める。初めは「ノーツが反応しなくなる」。主催者が決めた大会では選べない', first[0].join() === 'NORMAL,ノーツが反応しなくなる' && first[1] === 'EX-HARD' && !first[2], first);
-  const toResult = `await until(()=>document.querySelector('.result-page'),12000);`;
   const back = `await sleep(1100);await pad(1);await pad();await sleep(500);`;
   const freeze = await run(`${page}${openCup('今の大会')}await row('gauge');for(let i=0;i<5&&${value('gauge')}!=='EX-HARD';i++)await key(6);${challenge}await until(()=>${label}.includes('DEAD'),12000);const failed=${failed};let n=0;while(!document.querySelector('.result-page')&&n<30){${mash}n++;if(n===4)window.seen=${hits}}${toResult}return [failed,window.seen,n,document.querySelector('.result-lamp').innerText,!/途中/.test(document.querySelector('.game.result .game-info')?.innerText??''),document.querySelector('.result-page').innerText.match(/EX SCORE\\s+(\\d+)/)?.[1]]`);
   await shot('反応しなくなったリザルト');
@@ -227,11 +228,12 @@ try {
   check('倍率が ON の大会は、達成した段階の倍率を掛けた合計点で並ぶ。同点なら BP が違っても同じ順位。前の版の大会は前の決まりのまま', rated[3] && rated[0]?.includes('EX-HARD ×1.100') && rated[0].includes('達成なし ×0.950') && rated[1].join() === '合計点,合計 EX' && ['1,P,22,22,9', '1,Q,22,20,3'].every((row) => rated[2].includes(row)), rated);
   const old = await run(`${page}${openCup('前の版の大会')}${challenge}const g=${label};await until(()=>${label}.includes('DEAD'),12000);${toResult}return [g]`);
   check('前の版の大会は、主催者の決めたゲージのまま遊べる', old[0] === 'HARD', old);
+  } else {
   // アリーナ。相手は、この検証の中で動かす
   const server = await arena.startArenaServer(0, '127.0.0.1');
   const rival = new ArenaClient();
   try {
-    const code = await run(`await sleep(1100);await key(1);await sleep(400);${ROOM}${make('A', server.port)}await enter('手元の譜面');await enter('VERIFY SONG');await until(()=>rowAt());await row('rules');await key(1);await until(()=>document.querySelector('[aria-label="部屋の人数"] input'));type(document.querySelector('[aria-label="部屋の人数"] input'),'5');await sleep(200);all('[aria-label="1曲ごとの得点"] button')[1].click();await until(()=>all('[aria-label="1曲ごとの得点"] label').length===5);type(document.querySelector('[aria-label="1曲ごとの得点"] input'),'5');await sleep(200);[...document.querySelectorAll('[aria-label="倍率"] button')][0].click();await until(()=>document.querySelector('[aria-label="倍率"] label'));type(all('[aria-label="倍率"] label').find(l=>l.innerText.startsWith('EX-HARD')).querySelector('input'),'1.1');await sleep(200);document.activeElement.blur();await key(2);await until(()=>usable('ready'));return code`);
+    const code = await run(`${ROOM}${make('A', server.port)}await enter('手元の譜面');await enter('VERIFY SONG');await until(()=>rowAt());await row('rules');await key(1);await until(()=>document.querySelector('[aria-label="部屋の人数"] input'));type(document.querySelector('[aria-label="部屋の人数"] input'),'5');await sleep(200);all('[aria-label="1曲ごとの得点"] button')[1].click();await until(()=>all('[aria-label="1曲ごとの得点"] label').length===5);type(document.querySelector('[aria-label="1曲ごとの得点"] input'),'5');await sleep(200);[...document.querySelectorAll('[aria-label="倍率"] button')][0].click();await until(()=>document.querySelector('[aria-label="倍率"] label'));type(all('[aria-label="倍率"] label').find(l=>l.innerText.startsWith('EX-HARD')).querySelector('input'),'1.1');await sleep(200);document.activeElement.blur();await key(2);await until(()=>usable('ready'));return code`);
     rival.connect(`127.0.0.1:${server.port}`, code, 'B');
     const until = async (test) => { for (let i = 0; i < 100; i++) { const v = test(); if (v) return v; await sleep(100); } throw new Error(`こない: ${test}`); };
     await until(() => rival.baseChart());
@@ -248,7 +250,7 @@ try {
     const done = await run(`${toResult}await sleep(300);return [...document.querySelectorAll('.arena-table tr')].map(r=>[...r.cells].map(c=>c.innerText))`);
     const final = await until(() => rival.getState().room.phase === 'result' && rival.getState().room.players);
     check('曲が終わると、1位に決めた得点（5点）が入り、棄権した人は0点', final.map((p) => [p.name, p.points, p.total, p.place]).join('/') === 'A,5,5,1/B,0,0,2', [done, final.map((p) => [p.name, p.rank, p.points, p.total, p.verified, p.remarks])]);
-    const next = await run(`${ROOM}await sleep(1100);await key(1);await until(()=>usable('next'));await sleep(300);const t=line(document.querySelector('.arena-info').innerText);await row('next');await key(1);await until(()=>usable('song'));await row('rules');await key(1);const list=await until(()=>{const l=all('li').filter(l=>l.innerText.includes('合計')).map(l=>l.innerText);return l.length===2&&l});await key(2);await sleep(200);return [t,list]`);
+    const next = await run(`${ROOM}await sleep(1100);await key(1);await until(()=>usable('next'));await sleep(300);const t=line(document.querySelector('.arena-info').innerText);await row('next');await key(1);await until(()=>usable('song'));await row('rules');await key(1);const sums=await until(()=>{const l=all('li').filter(l=>l.innerText.includes('合計')).map(l=>l.innerText);return l.length===2&&l});await key(2);await sleep(200);return [t,sums]`);
     await shot('アリーナの合計点');
     check('合計点は、次の対戦へ引き継がれる', next[1].length === 2 && next[1][0].includes('合計 5点（1位）') && next[0].includes('1 / 2曲') && next[0].includes('×0.950'), next);
     const turn = await run(`return [line(document.querySelector('.arena-info').innerText),!!document.querySelector('[data-row=go]').classList.contains('off')]`);
@@ -265,6 +267,7 @@ try {
   } finally {
     rival.disconnect();
     server.close();
+  }
   }
   } else if (part === 'share') {
   // PC版を2つ開き、片方だけが持っている曲で対戦する。曲も配布元も、この場で作った物

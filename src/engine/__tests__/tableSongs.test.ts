@@ -8,7 +8,7 @@ import { answerFetch, cancelFetch, fetchEntry, keyOf, sourcesOf, tableFetches } 
 import type { DifficultyTable, TableEntry } from '../bms/difficultyTable';
 import { md5 } from '../bms/md5';
 import { originalOf } from '../bms/webArchive';
-import { directUrl, driveQuestion, innerPages, isOneSong, linkLabel, pageLinks, rankLinks, songTitle } from '../bms/songLink';
+import { directUrl, driveQuestion, innerPages, isOneSong, linkLabel, movedTo, pageLinks, rankLinks, songTitle } from '../bms/songLink';
 
 vi.mock('../bms/library', () => ({ requestLibrary: () => Promise.resolve() }));
 let tables: DifficultyTable[] = [];
@@ -248,6 +248,25 @@ describe('難易度表の曲を、持っていなくても選べる', () => {
     site[`${S}a.rar`] = { 'a.bms': a, 'k.ogg': oto };
     await fetchEntry(e);
     expect(fetched()).toEqual([e.url, `${S}aria.html`, `${S}a.rar`]);
+  });
+
+  it('移転の案内だけのページなら、移転先と、その中の BMS のページまで進む。ファイル名が副題だけでも分かる', async () => {
+    const a = chart('華獄　～kagoku～');
+    const e = entryOf('華獄　～kagoku～', a, `${S}home`);
+    const songs = ['one', 'two', 'three', 'kagoku', 'five'];
+    site[`${S}home`] = '<title>Area</title><a href="http://count.example/">counter</a><div>2017.8.18 サイト移転しました。</div><br><a href="http://new.example/top">http://new.example/top</a><a href="music.html"><img></a>';
+    site['http://new.example/top'] = '<html><a href="/works">WORKS</a><a href="/bms">BMS</a><a href="https://twitter.com/x">BMS</a>';
+    site['http://new.example/bms'] = `<html>${songs.map((n) => `<a href="/dl/${n}-X.rar"></a>`).join('')}`;
+    site['http://new.example/dl/kagoku-X.rar'] = { 'x/a.bms': a, 'x/k.ogg': oto };
+    expect((await fetchEntry(e)).md5).toBe(e.md5);
+    expect(fetched()).toEqual([`${S}home`, 'http://new.example/top', 'http://new.example/bms', 'http://new.example/dl/kagoku-X.rar']);
+  });
+
+  it('移転先とみなすのは、移転と書かれた直後の、よそのサイトのリンクだけ。難易度名は副題として使わない', () => {
+    expect(movedTo('<p>移転しました</p><a href="/in">ここ</a><a href="http://new.example/">新</a>', S)).toBe('http://new.example/');
+    expect(movedTo('<p>リンク集</p><a href="http://new.example/">友だち</a>', S)).toBeNull();
+    const links = pageLinks(['a-another', 'b-another', 'c-another', 'd-another'].map((n) => `<a href="/${n}.rar"></a>`).join(''), S);
+    expect(rankLinks(links, '曲 -ANOTHER-').some((r) => r.sure)).toBe(false);
   });
 
   it('上限を超えていたら、落とす前に断る。勝手には消さない', async () => {
