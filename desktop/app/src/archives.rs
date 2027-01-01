@@ -259,8 +259,7 @@ mod tests {
     #[test]
     fn archives_are_read_whatever_the_language_of_windows() {
         let names = |bytes: &[u8]| unpack(bytes).unwrap().into_iter().map(|(n, b)| (n.replace('\\', "/"), b.len())).collect::<Vec<_>>();
-        // 画像（曲/bg.png）は取り出さない
-        assert_eq!(names(include_bytes!("../tests/data/song.7z")), [("曲/a.BMS".to_string(), 9), ("曲/k.ogg".to_string(), 3)]);
+        assert_eq!(names(include_bytes!("../tests/data/song.7z")), [("曲/a.BMS".to_string(), 9), ("曲/bg.png".to_string(), 3), ("曲/k.ogg".to_string(), 3)]);
         assert_eq!(names(include_bytes!("../tests/data/names.7z")), [("café ♥ 한/a.bms".to_string(), 9), ("café ♥ 한/k.ogg".to_string(), 3)]);
         assert_eq!(names(include_bytes!("../tests/data/sjis.lzh")), [("曲/ａ♪.bms".to_string(), 19)]);
     }
@@ -270,12 +269,18 @@ mod tests {
     fn solid_rar_is_read_and_broken_ones_are_refused() {
         let whole = include_bytes!("../tests/data/solid.rar");
         let got = unpack(whole).unwrap();
-        assert_eq!(got.iter().map(|(n, b)| (n.as_str(), b.len())).collect::<Vec<_>>(), [("曲/a.bms", 3600), ("曲/k.ogg", 1800)]);
-        assert_eq!(got[1].1, b"#TITLE A\n".repeat(200));
+        assert_eq!(got.iter().map(|(n, b)| (n.as_str(), b.len())).collect::<Vec<_>>(), [("曲/a.bms", 3600), ("曲/bg.png", 2700), ("曲/k.ogg", 1800)]);
+        assert_eq!(got[2].1, b"#TITLE A\n".repeat(200));
         assert!(unpack(&whole[..whole.len() - 40]).is_err());
         let mut bad = whole.to_vec();
         bad[90] ^= 0xff;
         assert!(unpack(&bad).is_err());
+    }
+
+    #[test]
+    fn programs_and_unplayable_movies_are_left_out() {
+        assert!(["a.bme", "K.OGG", "bg.png", "bga.mp4"].iter().all(|n| wanted(n)));
+        assert!(!["setup.exe", "run.bat", "lib.dll", "bga.mpg", "bga.wmv", "bga.avi", "readme.txt", "png"].iter().any(|n| wanted(n)));
     }
 
     #[test]

@@ -216,7 +216,7 @@ const isWanted = (path: string): boolean => isBmsFileName(path) || isSongFileNam
 
 export type Opened = { kind: 'page'; html: string } | { kind: 'files'; files: StoredFile[] };
 
-/** 読んだ中身を開く。画像・動画・プログラムは取り出さない */
+/** 読んだ中身を開く。譜面・音・絵・再生できる映像だけを取り出す */
 export async function openArchive(bytes: Uint8Array<ArrayBuffer>, name: string, unpack: ((bytes: Uint8Array<ArrayBuffer>) => Promise<StoredFile[]>) | null): Promise<Opened> {
   const kind = kindOf(bytes);
   if (kind === 'html') return { kind: 'page', html: decodePage(bytes) };

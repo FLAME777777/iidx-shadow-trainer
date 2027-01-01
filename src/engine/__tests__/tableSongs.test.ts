@@ -4,9 +4,11 @@ import { bmsSongs, setFolderSongs } from '../../bmsSongs';
 import { setLinks } from '../../platform/links';
 import { setStore } from '../../platform/storage';
 import { openLink, removeSongs, setLinkLimitGb, storedSongs } from '../../storedSongs';
+import { mediaOf } from '../../songMedia';
 import { answerFetch, cancelFetch, fetchEntry, keyOf, sourcesOf, tableFetches } from '../../tableSongs';
 import type { DifficultyTable, TableEntry } from '../bms/difficultyTable';
 import { md5 } from '../bms/md5';
+import { readStored } from '../bms/songStore';
 import { originalOf } from '../bms/webArchive';
 import { directUrl, driveQuestion, innerPages, isOneSong, linkLabel, movedTo, pageLinks, rankLinks, songTitle } from '../bms/songLink';
 
@@ -248,6 +250,16 @@ describe('難易度表の曲を、持っていなくても選べる', () => {
     site[`${S}a.rar`] = { 'a.bms': a, 'k.ogg': oto };
     await fetchEntry(e);
     expect(fetched()).toEqual([e.url, `${S}aria.html`, `${S}a.rar`]);
+  });
+
+  it('取得した曲でも、絵と映像が使える。プログラムは取り出さない（MED-001）', async () => {
+    const a = text(`${new TextDecoder().decode(chart('Aria'))}#STAGEFILE title.bmp\n#BMP01 bga.mp4\n#00104:01\n`);
+    const e = entryOf('Aria', a, `${S}a.rar`);
+    site[e.url] = { 'x/a.bms': a, 'x/k.ogg': oto, 'x/title.png': oto, 'x/bga.mp4': oto, 'x/setup.exe': oto };
+    await fetchEntry(e);
+    const media = await mediaOf(e.md5);
+    expect([media?.art?.name, [...media!.files.values()].map((f) => f.name)]).toEqual(['title.png', ['bga.mp4']]);
+    expect((await readStored(storedSongs.get()[0].id))!.map((f) => f.path).some((p) => p.endsWith('.exe'))).toBe(false);
   });
 
   it('移転の案内だけのページなら、移転先と、その中の BMS のページまで進む。ファイル名が副題だけでも分かる', async () => {
