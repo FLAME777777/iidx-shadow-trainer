@@ -35,7 +35,9 @@ export async function openApp(data, { port = 9480 + Math.floor(Math.random() * 4
     if (d.id) waiting.get(d.id)?.(d.result ?? d.error);
     else if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text);
   };
-  const send = (method, params = {}) => new Promise((r) => (waiting.set(++id, r), ws.send(JSON.stringify({ id, method, params }))));
+  const lost = { exceptionDetails: { text: '画面との接続が切れた' } };
+  ws.onclose = () => waiting.forEach((r) => r(lost));
+  const send = (method, params = {}) => new Promise((r) => (ws.readyState === WebSocket.OPEN ? (waiting.set(++id, r), ws.send(JSON.stringify({ id, method, params }))) : r(lost)));
   await send('Runtime.enable');
   await send('Page.enable');
   // Rust から届くのと同じ形で、打鍵を画面に渡せるようにする。window.NATIVE({ kind: 'key', scan: 0x2c, down: true, atSec })
@@ -52,7 +54,7 @@ export async function openApp(data, { port = 9480 + Math.floor(Math.random() * 4
   const run = async (code) => {
     let r;
     // 開いた直後は、画面が入れ替わって答えが返らないことがある
-    for (let i = 0; i < 20 && !r?.result; i++) {
+    for (let i = 0; i < 20 && !r?.result && !r?.exceptionDetails; i++) {
       if (i > 0) await sleep(100);
       r = await send('Runtime.evaluate', { expression: `(async()=>{const invoke=(...a)=>window.__TAURI_INTERNALS__.invoke(...a);const sleep=ms=>new Promise(r=>setTimeout(r,ms));${code}})()`, returnByValue: true, awaitPromise: true, userGesture: true });
     }

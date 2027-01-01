@@ -14,6 +14,8 @@ import { BmsPicker } from './BmsPicker';
 import { useBmsTables } from './BmsTablePanel';
 import { PointsEditor, pointsText } from './PointsEditor';
 import { SongLinkPanel } from './SongLinkPanel';
+import { TableSongFetch } from './TableSongFetch';
+import { fetchEntry, findEntry } from '../tableSongs';
 import { PLACEMENT_LABELS } from './placementOptions';
 import { ClearRatesEditor, ratesText } from './ClearRatesEditor';
 import { InlineNumberInput } from './InlineNumberInput';
@@ -126,11 +128,12 @@ function SongLine({ client, song, ready }: { client: ArenaClient; song: SongProg
 /** 受け取る代わりに、配布元から自分で入手する */
 function OwnCopy({ client, md5 }: { client: ArenaClient; md5: string }) {
   const { tables } = useBmsTables();
-  const entry = tables.flatMap((t) => t.entries).find((e) => e.md5 === md5);
+  const entry = findEntry(tables, md5);
   return (
     <details>
       <summary>自分で配布元から読み込む</summary>
-      <SongLinkPanel url={entry?.url} urlDiff={entry?.urlDiff} onAdded={() => client.lookAgain()} />
+      {entry && <TableSongFetch entry={entry} label="難易度表のリンクから取得する" onStart={() => void fetchEntry(entry).then(() => client.lookAgain(), () => undefined)} />}
+      <SongLinkPanel onAdded={() => client.lookAgain()} />
     </details>
   );
 }
@@ -236,6 +239,7 @@ export function ArenaView({ arena, current, savedCharts, settings }: ArenaViewPr
               )}
               {chart?.source.kind === 'bms' && <SongLine client={client} song={state.song} ready={me?.state === 'ready'} />}
               {chart?.source.kind === 'bms' && chartStatus === 'received' && me?.state !== 'ready' && <OwnCopy key={chart.chartHash} client={client} md5={chart.source.md5} />}
+              {room.picking && !(isPicker && room.picking.name === me?.name) && <p className="panel-sub" role="status">{room.picking.name} が「{room.picking.title}」を配布元から取得しています… {room.picking.percent}%</p>}
               {(isPicker || isHost) && (
                 <div className="bms-tools">
                   <button className="btn btn-sm" onClick={() => propose(current)}>今のトレーニング設定の譜面にする</button>
@@ -254,7 +258,7 @@ export function ArenaView({ arena, current, savedCharts, settings }: ArenaViewPr
                   )}
                 </div>
               )}
-              {(isPicker || isHost) && <BmsPicker shared={room.library.shared} onPick={(song) => void proposeBms(song)} />}
+              {(isPicker || isHost) && <BmsPicker shared={room.library.shared} share turn={`${room.songs}/${chart?.chartHash ?? ''}`} onPick={(song) => void proposeBms(song)} onFetching={(title, percent) => client.send({ type: 'picking', title, percent })} />}
               <div className="bms-tools" role="group" aria-label="自分の配置">
                 <span className="panel-sub">自分の配置</span>
                 {ARENA_PLACEMENTS.map((p) => (

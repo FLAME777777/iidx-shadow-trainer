@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { loadOwnChart, packOwnSong } from './bmsSongs';
-import { keepReceived } from './storedSongs';
+import { dropReceived, keepReceived } from './storedSongs';
 import { ArenaClient } from './engine/arena/client';
 import type { ArenaState } from './engine/arena/client';
 
@@ -14,5 +14,10 @@ export function useArena(): Arena {
   const [client] = useState(() => new ArenaClient(loadOwnChart, { pack: packOwnSong, keep: keepReceived }));
   const state = useSyncExternalStore(client.subscribe, client.getState);
   useEffect(() => () => client.disconnect(), [client]);
+  // 部屋を出たら、残さない設定の曲を手放す
+  const inRoom = state.room !== null;
+  useEffect(() => {
+    if (!inRoom) dropReceived();
+  }, [inRoom]);
   return { client, state };
 }

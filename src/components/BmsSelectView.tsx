@@ -23,6 +23,8 @@ import { TraitTagList } from './ChartTraits';
 import { storage } from '../platform/storage';
 import { FolderPick, SongFolderList } from './SongFolderList';
 import { SongLinkPanel } from './SongLinkPanel';
+import { TableSongFetch } from './TableSongFetch';
+import { fetchEntry, fetchMark, keyOf, ownedEntry, tableFetches } from '../tableSongs';
 import { StoredSongList } from './StoredSongList';
 
 const MAX_ROWS = 300;
@@ -62,7 +64,7 @@ function tableRows(table: DifficultyTable, level: string, owned: ReadonlyMap<str
       level: `${table.symbol}${entry.level}`,
       title: entry.title,
       artist: entry.artist,
-      song: owned.get(entry.md5),
+      song: ownedEntry(entry, owned),
       entry,
     }))
     .filter((r) => level === '' || r.entry.level === level)
@@ -71,16 +73,16 @@ function tableRows(table: DifficultyTable, level: string, owned: ReadonlyMap<str
 
 type Detail = { md5: string; result?: BmsDetail; error?: string };
 
-function MissingPanel({ entry, history }: { entry: TableEntry; history?: ChartHistory }) {
+function MissingPanel({ entry, history, onFetch }: { entry: TableEntry; history?: ChartHistory; onFetch: () => void }) {
   return (
     <div className="bms-detail">
       <strong>{entry.title}</strong>
       <span className="panel-sub">{entry.artist}</span>
       {history && <PlayRecord history={history} />}
-      <span className="panel-sub">この譜面は、読み込んだフォルダにありません。入手すると、レーダーを表示できます。</span>
+      <span className="panel-sub">{entry.url || entry.urlDiff ? 'この譜面は手元にありません。難易度表のリンクから取得して、そのまま遊べます。' : 'この譜面は手元になく、表に入手先も書かれていません。同じ曲がほかの表にあれば、そのリンクから探します。'}</span>
       {entry.url && <a href={entry.url} target="_blank" rel="noreferrer noopener">曲の配布ページ</a>}
       {entry.urlDiff && <a href={entry.urlDiff} target="_blank" rel="noreferrer noopener">差分の配布ページ</a>}
-      <SongLinkPanel key={entry.md5 || entry.sha256} url={entry.url} urlDiff={entry.urlDiff} />
+      <TableSongFetch key={keyOf(entry)} entry={entry} label="取得して練習する" onStart={onFetch} />
     </div>
   );
 }
@@ -207,6 +209,23 @@ export function BmsSelectView({ onPlay, runs, onOpenRun }: BmsSelectViewProps) {
     library?.histories.get(library.keyOf({ md5: md5 || null, sha256: sha256 || null }));
   const table = bmsTables.tables.find((t) => t.source === source);
 
+  const fetches = useSyncExternalStore(tableFetches.subscribe, tableFetches.get);
+  /** 取得を頼んだ譜面。別の譜面を選び直したら、終わっても勝手に始めない */
+  const wantedRef = useRef<string | null>(null);
+  useEffect(() => () => void (wantedRef.current = null), []);
+  const fetchAndPlay = async (row: Row, entry: TableEntry) => {
+    wantedRef.current = row.key;
+    try {
+      const song = await fetchEntry(entry);
+      if (wantedRef.current !== row.key) return;
+      wantedRef.current = null;
+      const { data } = readBmsChart(new Uint8Array(await song.file.arrayBuffer()));
+      onPlay(bmsToChart(data, { kind: 'bms', md5: song.md5, title: song.title, artist: song.artist, level: song.level }));
+    } catch {
+      // 理由は、取得の欄に出ている
+    }
+  };
+
   const listRef = useRef<HTMLDivElement | null>(null);
   const appRecords = useMemo(() => recordsOfRuns(runs), [runs]);
   const toggleFavorite = (key: string) => {
@@ -247,7 +266,7 @@ export function BmsSelectView({ onPlay, runs, onOpenRun }: BmsSelectViewProps) {
     <div className="panel">
       <div className="panel-header">
         <span>BMS 選曲</span>
-        <span className="panel-sub">選んだ譜面を、そのまま練習できます（音のファイルがあれば、曲とキー音が鳴ります）</span>
+        <span className="panel-sub">選んだ譜面を、そのまま練習できます。難易度表の譜面は、持っていなくても取得して遊べます（音のファイルがあれば、曲とキー音が鳴ります）</span>
       </div>
       <div className="bms-tools">
         <FolderPick
@@ -345,14 +364,17 @@ export function BmsSelectView({ onPlay, runs, onOpenRun }: BmsSelectViewProps) {
               title={s.record.lamp}
               className={`bms-row ${selected?.key === s.key ? 'active' : ''} ${s.song ? '' : 'missing'}`}
               aria-pressed={selected?.key === s.key}
-              onClick={() => setSelectedKey(s.key)}
+              onClick={() => {
+                if (wantedRef.current !== s.key) wantedRef.current = null;
+                setSelectedKey(s.key);
+              }}
             >
               <span className="bms-level">{s.level || '-'}</span>
               <span>{s.favorite && '★ '}{s.title}</span>
-              <span className="panel-sub">{s.artist}</span>
+              <span className="panel-sub">{s.artist}{!s.song && s.entry && (fetchMark(fetches.get(keyOf(s.entry))) ? ` ／ ${fetchMark(fetches.get(keyOf(s.entry)))}` : s.entry.url || s.entry.urlDiff ? ' ／ 未取得' : ' ／ 入手先なし')}</span>
             </button>
           ))}
-          {!table && songs.length === 0 && <p className="panel-sub">フォルダを選ぶと、中の譜面がここに並びます。ファイルを端末の外に送るのは、アリーナであなたが曲を選んだときに、その曲を対戦相手へ渡すときだけです。</p>}
+          {!table && songs.length === 0 && <p className="panel-sub">フォルダを選ぶと、中の譜面がここに並びます。難易度表を足すと、持っていない曲も選んで取得できます。ファイルを端末の外に送るのは、アリーナであなたが曲を選んだときに、その曲を対戦相手へ渡すときだけです。</p>}
           {listed.length > 0 && rows.length === 0 && <p className="panel-sub">このフォルダに入る譜面はありません。</p>}
           {rows.length > MAX_ROWS && <p className="panel-sub">ほか {rows.length - MAX_ROWS} 譜面。絞り込むと表示されます。</p>}
         </div>
@@ -362,7 +384,7 @@ export function BmsSelectView({ onPlay, runs, onOpenRun }: BmsSelectViewProps) {
         {selected?.song ? (
           <BmsDetailPanel key={selected.song.md5} song={selected.song} history={historyOf(selected.song.md5, '')} runs={runs.filter((r) => r.source?.md5 === selected.song!.md5)} onPlay={onPlay} onOpenRun={onOpenRun} />
         ) : (
-          selected?.entry && <MissingPanel entry={selected.entry} history={historyOf(selected.entry.md5, selected.entry.sha256)} />
+          selected?.entry && <MissingPanel entry={selected.entry} history={historyOf(selected.entry.md5, selected.entry.sha256)} onFetch={() => void fetchAndPlay(selected, selected.entry!)} />
         )}
       </div>
     </div>

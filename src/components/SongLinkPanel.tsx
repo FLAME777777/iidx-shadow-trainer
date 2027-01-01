@@ -1,37 +1,37 @@
 import { useEffect, useRef, useState } from 'react';
 import { megabytes } from '../engine/arena/songParts';
 import type { StoredFile } from '../engine/bms/songStore';
+import { linkLabel } from '../engine/bms/songLink';
 import { openLink, openSaved } from '../storedSongs';
 import type { LinkResult } from '../storedSongs';
-import { links } from '../platform/links';
 import { FilePick } from './FilePick';
 
 interface Props {
-  /** 難易度表に書かれた、曲と差分の場所 */
-  url?: string;
-  urlDiff?: string;
   /** 読み込めたとき */
   onAdded?: () => void;
 }
 
 /** 配布元のリンクか、保存した書庫から、曲を読み込む（LINK-001〜004） */
-export function SongLinkPanel({ url = '', urlDiff = '', onAdded }: Props) {
+export function SongLinkPanel({ onAdded }: Props) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<{ text: string; url: string | null } | null>(null);
   const [result, setResult] = useState<LinkResult | null>(null);
   /** 先に読んだ差分。次に読むものを、元の曲とみなす */
   const [diff, setDiff] = useState<StoredFile[] | null>(null);
+  const [question, setQuestion] = useState<{ name: string; answer: (yes: boolean) => void } | null>(null);
   const aliveRef = useRef(true);
+  const stopRef = useRef<AbortController | null>(null);
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
-      links().cancel();
+      stopRef.current?.abort();
     };
   }, []);
 
   const run = async (from: string | null, task: () => Promise<LinkResult>) => {
+    stopRef.current = new AbortController();
     setBusy('読み込んでいます…');
     setProblem(null);
     setResult(null);
@@ -45,22 +45,32 @@ export function SongLinkPanel({ url = '', urlDiff = '', onAdded }: Props) {
     } catch (e) {
       if (aliveRef.current) setProblem({ text: e instanceof Error ? e.message : String(e), url: from });
     } finally {
-      if (aliveRef.current) setBusy(null);
+      if (aliveRef.current) {
+        setBusy(null);
+        setQuestion(null);
+      }
     }
   };
   const open = (at: string) =>
-    void run(at, () => openLink(at, (done, total) => aliveRef.current && setBusy(`読み込んでいます… ${megabytes(done)}${total ? ` / ${megabytes(total)}` : ''}`), diff));
+    void run(at, () => openLink(at, (done, total) => aliveRef.current && setBusy(`読み込んでいます… ${megabytes(done)}${total ? ` / ${megabytes(total)}` : ''}`), (name) => new Promise((answer) => {
+      stopRef.current?.signal.addEventListener('abort', () => answer(false));
+      setQuestion({ name, answer });
+    }), diff, stopRef.current?.signal));
 
   return (
     <div className="song-link">
       <div className="bms-tools">
-        {url && <button className="btn btn-sm" disabled={busy !== null} onClick={() => open(url)}>{urlDiff ? '元の曲を配布元から読み込む' : '配布元から読み込む'}</button>}
-        {urlDiff && <button className="btn btn-sm" disabled={busy !== null} onClick={() => open(urlDiff)}>差分を配布元から読み込む</button>}
         <input type="url" size={48} value={text} placeholder="https://…（zip などの配布リンク）" aria-label="曲の配布リンク" onChange={(e) => setText(e.target.value)} />
         <button className="btn btn-sm" disabled={busy !== null || text.trim() === ''} onClick={() => open(text)}>リンクから読み込む</button>
         <FilePick label="保存した書庫を開く" accept=".zip,.rar,.7z,.lzh,.bms,.bme,.bml" disabled={busy !== null} onPick={([file]) => void run(null, () => openSaved(file, diff))} />
       </div>
-      {busy && <div className="bms-tools"><span className="panel-sub" role="status">{busy}</span><button className="btn btn-sm" onClick={() => links().cancel()}>やめる</button></div>}
+      {busy && <div className="bms-tools"><span className="panel-sub" role="status">{busy}</span><button className="btn btn-sm" onClick={() => stopRef.current?.abort()}>やめる</button></div>}
+      {question && (
+        <div className="bms-tools" role="alert">
+          <span>Google Drive からの確認:「{question.name}」は大きいため、Google ではウイルスを調べられません。読み込みますか？</span>
+          <button className="btn btn-sm btn-primary" onClick={() => { question.answer(true); setQuestion(null); }}>読み込む</button>
+        </div>
+      )}
       {diff && (
         <div className="bms-tools">
           <span role="status">差分の譜面だけでした。続けて、元の曲を読み込んでください（リンク・書庫のどちらでも）。</span>
@@ -81,7 +91,7 @@ export function SongLinkPanel({ url = '', urlDiff = '', onAdded }: Props) {
           <ul className="weak-retry">
             {result.links.map((l) => (
               <li key={l.url}>
-                {l.text}{' '}
+                {linkLabel(l)}{' '}
                 {l.direct
                   ? <button className="btn btn-sm" disabled={busy !== null} onClick={() => open(l.url)}>これを読み込む</button>
                   : <a href={l.url} target="_blank" rel="noreferrer noopener">ブラウザで開いて保存する</a>}

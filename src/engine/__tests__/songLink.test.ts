@@ -88,7 +88,7 @@ describe('配布元のリンク', () => {
   it('ページから、書庫と置き場所のリンクだけを抜き出す', () => {
     const html = `<a href="song.zip">本体 <b>DL</b></a> <a href='https://mega.nz/file/x'>MEGA</a><a href=/dl/diff.rar>差分</a>
       <a href="about.html">説明</a><a href="https://docs.google.com/forms/d/x">問い合わせ</a><a href="https://drive.google.com/drive/folders/q">まとめ</a><a href="javascript:x()">x</a> <p>https://www.dropbox.com/s/q/a.zip?dl=0&amp;x=1</p><a href="song.zip#top">同じ</a>`;
-    expect(pageLinks(html, 'http://example.com/bms/index.html')).toEqual([
+    expect(pageLinks(html, 'http://example.com/bms/index.html').map(({ url, text, direct }) => ({ url, text, direct }))).toEqual([
       { url: 'http://example.com/bms/song.zip', text: '本体 DL', direct: true },
       { url: 'http://example.com/dl/diff.rar', text: '差分', direct: true },
       { url: 'https://www.dropbox.com/s/q/a.zip?dl=0&x=1', text: 'https://www.dropbox.com/s/q/a.zip?dl=0&x=1', direct: true },

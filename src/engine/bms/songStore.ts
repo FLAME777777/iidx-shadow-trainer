@@ -11,6 +11,8 @@ export interface StoredChart {
   artist: string;
   level: string;
   path: string;
+  /** 表に md5 がなく、sha256 だけのときに照らす */
+  sha256?: string;
 }
 export interface StoredSong {
   id: string;
@@ -21,6 +23,8 @@ export interface StoredSong {
   usedAt: number;
   /** 読み込んだ所 */
   from: string | null;
+  /** 難易度表に書かれた、この曲の場所。同じ曲の別の譜面を選んだときに、取り直さないため */
+  sources?: string[];
 }
 export interface StoredFile {
   path: string;

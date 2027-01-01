@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
-import { loadOwnChart, sourceOfSong } from '../bmsSongs';
+import { bmsSongs, loadOwnChart, sourceOfSong } from '../bmsSongs';
+import { findEntry } from '../tableSongs';
+import { useBmsTables } from './BmsTablePanel';
+import { TableSongFetch } from './TableSongFetch';
 import { ARENA_PLACEMENTS } from '../engine/arena/protocol';
 import { GAUGE_LADDER } from '../engine/gaugeShift';
 import { bmsToChart } from '../engine/bms/bmsChart';
@@ -143,10 +146,13 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
   // 自分の記録は保存せず、いつも手元の履歴から出す
   const table = standings([...entries.filter((e) => e.player.id !== me.id), ownEntry({ id: me.id, name: me.name || 'あなた' }, best)], t.rules);
   const open = now >= t.startsAt && now < t.endsAt;
+  const owned = useSyncExternalStore(bmsSongs.subscribe, bmsSongs.get);
+  const { tables } = useBmsTables();
+  const entryOf = (md5: string) => findEntry(tables, md5);
 
   const play = (song: TournamentSong) => run(async () => {
     const base = await baseOf(song);
-    if (!base) throw new Error('この譜面が手元にありません。「BMS 選曲」でフォルダを読み込んでください');
+    if (!base) throw new Error('この譜面が手元にありません。課題曲の横の「取得する」か、「BMS 選曲」でのフォルダの読み込みで用意してください');
     const placement = t.rules.placements.includes(settings.placement) ? settings.placement : t.rules.placements[0];
     const draw = needsDraw(t, placement) ? () => nextDraw(t.id, song.chartHash, me.id) : null;
     const seed = draw?.();
@@ -188,6 +194,7 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
           <li key={s.chartHash}>
             {songName(s.source)} <span className="panel-sub">{best[i] ? `自己ベスト EX ${best[i].digest.exScore}（${best[i].entry.clearLamp}）` : '未プレイ'}</span>{' '}
             <button className="btn btn-sm btn-primary" disabled={!open} onClick={() => void play(s)}>挑戦する</button>
+            {s.source.kind === 'bms' && !owned.has(s.source.md5) && entryOf(s.source.md5) && <TableSongFetch entry={entryOf(s.source.md5)!} label="持っていないので、難易度表から取得する" />}
           </li>
         ))}
       </ol>

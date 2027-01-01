@@ -68,6 +68,7 @@ function setup(count = 2) {
     return { got, send: (m: ClientMessage) => c.receive(JSON.stringify(m)), put: (bytes: Uint8Array) => c.receive(bytes), close: c.close };
   };
   const host = join('', 'A');
+  if (count > 4) host.send({ type: 'size', size: count });
   const others = [] as ReturnType<typeof join>[];
   for (let i = 1; i < count; i++) others.push(join(host.got.room.code, String.fromCharCode(65 + i)));
   const all = [host, ...others];
@@ -281,7 +282,7 @@ describe('試合の得点・選曲の順番・倍率', () => {
 
   it('部屋に入れる人数は2〜16人で、部屋主が決める', () => {
     const { join, host } = setup(4);
-    expect(host.got.room.size).toBe(16);
+    expect(host.got.room.size).toBe(4);
     for (const size of [1, 17, 4.5]) {
       host.send({ type: 'size', size });
       expect(host.got.errors.at(-1)).toContain('人数が読めません');

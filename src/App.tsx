@@ -35,6 +35,7 @@ import { buildPlayChart } from './engine/playChart';
 import { APP_NAME } from './engine/identity';
 import { startSeedingTables } from './engine/bms/tableLoader';
 import { loadStoredSongs } from './storedSongs';
+import { keepStorage } from './platform/database';
 import { configBandLabel, getLevelMeta } from './engine/levels';
 import { GENERATOR_VERSION } from './engine/limits';
 import { measureScratchKeys, scratchKeyGroup } from './engine/scratchKeys';
@@ -216,6 +217,7 @@ export default function App() {
   // 選んである難易度表の足りないものを読み、古い表を更新する。選ぶ前は何も読まない
   useEffect(startSeedingTables, []);
   useEffect(() => void loadStoredSongs(), []);
+  useEffect(() => void keepStorage(), []);
 
   const { judgeSkins, suddenMediaRef, liftMediaRef, judgeSkinsRef, suddenMedia, liftMedia, mediaError, handleUploadCoverMedia, handleClearCoverMedia, handleUploadJudgeSkin, handleClearJudgeSkin, customKeyFileName, handleImportAudio, handleDeleteCustomAudio, customScratchFileName, audioError } = useSkins({ audioRef, setSettings });
 

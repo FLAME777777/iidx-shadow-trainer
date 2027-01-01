@@ -4,7 +4,7 @@ import { bmsSongs, loadOwnChart, packOwnSong, setFolderSongs, songOf } from '../
 import { setLinks } from '../../platform/links';
 import type { LinkHost } from '../../platform/links';
 import { setStore } from '../../platform/storage';
-import { keepReceived, loadStoredSongs, openLink, removeSongs, setKeepsArenaSongs, storedSongs } from '../../storedSongs';
+import { dropReceived, keepReceived, loadStoredSongs, openLink, removeSongs, setKeepsArenaSongs, storedSongs } from '../../storedSongs';
 import { CHART_PATH } from '../arena/songParts';
 import { md5 } from '../bms/md5';
 import type { ChartSource } from '../types';
@@ -16,6 +16,7 @@ const chart = (title: string) => text(`#TITLE ${title}\n#ARTIST X\n#PLAYLEVEL 5\
 const sourceOf = (bytes: Uint8Array<ArrayBuffer>, title: string): ChartSource & { kind: 'bms' } => ({ kind: 'bms', md5: md5(bytes), title, artist: 'X', level: '5' }) as never;
 const partsOf = (bytes: Uint8Array<ArrayBuffer>) => [{ path: CHART_PATH, bytes }, { path: 'a/b/c/d/k.ogg', bytes: text('oto') }];
 const noop = () => {};
+const yes = () => Promise.resolve(true);
 
 describe('アプリの中に置く曲', () => {
   beforeEach(async () => {
@@ -29,6 +30,7 @@ describe('アプリの中に置く曲', () => {
   it('対戦で受け取った曲は、開き直しても遊べるが、選曲の一覧に出ず、ほかの人へも渡せない', async () => {
     const a = chart('A');
     await keepReceived(sourceOf(a, 'A'), partsOf(a));
+    dropReceived();
     storedSongs.set([]);
     await loadStoredSongs();
     expect((await loadOwnChart({ md5: md5(a) }))?.notes).toHaveLength(4);
@@ -44,14 +46,17 @@ describe('アプリの中に置く曲', () => {
     expect(storedSongs.get()).toEqual([]);
   });
 
-  it('残さない設定なら、その対戦でだけ使える', async () => {
-    setKeepsArenaSongs(false);
+  it('初めは残さない。その部屋にいる間だけ使え、部屋を出るか次の曲で手放す', async () => {
+    setStore({ getItem: () => null, setItem: noop, removeItem: noop });
     const [c, d] = [chart('C'), chart('D')];
     await keepReceived(sourceOf(c, 'C'), partsOf(c));
     expect(await loadOwnChart({ md5: md5(c) })).not.toBeNull();
     expect(storedSongs.get()).toEqual([]);
     await keepReceived(sourceOf(d, 'D'), partsOf(d));
     expect(songOf(md5(c))).toBeUndefined();
+    expect(songOf(md5(d))).toBeDefined();
+    dropReceived();
+    expect(songOf(md5(d))).toBeUndefined();
     await loadStoredSongs();
     expect(storedSongs.get()).toEqual([]);
   });
@@ -65,26 +70,26 @@ describe('アプリの中に置く曲', () => {
     });
     const e = chart('E');
     setLinks(host([{ path: '曲/e.bms', bytes: e }, { path: '曲/k.ogg', bytes: text('oto') }]));
-    expect(await openLink('http://example.com/e/', noop)).toMatchObject({ kind: 'page', links: [{ url: 'http://example.com/e/song.rar' }] });
-    expect(await openLink('http://example.com/e/song.rar', noop)).toMatchObject({ kind: 'added', silent: false });
+    expect(await openLink('http://example.com/e/', noop, yes)).toMatchObject({ kind: 'page', links: [{ url: 'http://example.com/e/song.rar' }] });
+    expect(await openLink('http://example.com/e/song.rar', noop, yes)).toMatchObject({ kind: 'added', silent: false });
     expect([...bmsSongs.get().values()].map((s) => s.title)).toEqual(['E']);
     expect((await packOwnSong({ md5: md5(e) })).map((p) => p.path)).toEqual([CHART_PATH, 'a/b/c/d/k.ogg']);
 
     // 差分だけを読むと、前に読み込んだ曲の音が合えば、そのまま足りる
     const e2 = chart('E [ANOTHER]');
     setLinks(host([{ path: 'e2.bms', bytes: e2 }]));
-    expect(await openLink('http://example.com/e2.rar', noop)).toMatchObject({ kind: 'added', silent: false });
+    expect(await openLink('http://example.com/e2.rar', noop, yes)).toMatchObject({ kind: 'added', silent: false });
     expect(storedSongs.get().map((s) => s.charts.length)).toEqual([2]);
     expect((await packOwnSong({ md5: md5(e2) })).map((p) => p.path)).toEqual([CHART_PATH, 'a/b/c/d/k.ogg']);
 
     await removeSongs(storedSongs.get().map((s) => s.id));
     expect(bmsSongs.get().size).toBe(0);
     // 元の曲がなければ、続けて読み込む
-    const need = await openLink('http://example.com/e2.rar', noop);
+    const need = await openLink('http://example.com/e2.rar', noop, yes);
     if (need.kind !== 'need-base') throw new Error(need.kind);
     setLinks(host([{ path: '曲/e.bms', bytes: e }, { path: '曲/k.ogg', bytes: text('oto') }]));
-    expect(await openLink('http://example.com/e.rar', noop, need.diff)).toMatchObject({ kind: 'added', charts: [{ title: 'E' }, { title: 'E [ANOTHER]' }] });
-    await expect(openLink('https://mega.nz/file/x', noop)).rejects.toThrow('ブラウザで開いて');
+    expect(await openLink('http://example.com/e.rar', noop, yes, need.diff)).toMatchObject({ kind: 'added', charts: [{ title: 'E' }, { title: 'E [ANOTHER]' }] });
+    await expect(openLink('https://mega.nz/file/x', noop, yes)).rejects.toThrow('ブラウザで開いて');
     setLinks(null);
   });
 });
