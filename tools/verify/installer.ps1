@@ -29,11 +29,13 @@ function Test-Kept { (Test-Path "$data\settings.json") -and ((Get-Content "$data
 try {
   Install-App
   Assert-That '管理者の権限なしで入り、開ける' (Start-Briefly)
+  $version = & "$app\ffmpeg\ffmpeg.exe" -version | Select-Object -First 1
+  Assert-That "映像の変換のプログラムとライセンスが入り、動く（$version）" (($version -like 'ffmpeg version*') -and (Test-Path "$app\ffmpeg\LGPL-3.0.txt") -and (Test-Path "$app\ffmpeg\FFmpeg-NOTICE.txt"))
   [IO.File]::WriteAllText("$data\settings.json", $note)
   Install-App
   Assert-That '上書きしても記録が残り、開ける' ((Start-Briefly) -and (Test-Kept))
   Uninstall-App
-  Assert-That '消すと、アプリだけがなくなる' (-not (Test-Path "$app\shadow-trainer.exe") -and (Test-Kept))
+  Assert-That '消すと、アプリだけがなくなる' (-not (Test-Path "$app\shadow-trainer.exe") -and -not (Test-Path "$app\ffmpeg\ffmpeg.exe") -and (Test-Kept))
   Install-App
   Assert-That '入れ直すと、前の記録で開ける' ((Start-Briefly) -and (Test-Kept))
   Uninstall-App
