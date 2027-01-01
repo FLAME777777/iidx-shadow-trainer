@@ -1,4 +1,7 @@
 import { computeChartHash } from './chartHash';
+import { courseWindows } from './course';
+import type { CourseLink } from './course';
+import type { JudgeWindows } from './judge';
 import { isBmsCn } from './cnBms';
 import { keepsShift } from './gaugeShift';
 import { stageOf } from './versus/clearRates';
@@ -57,6 +60,8 @@ interface ActiveRun {
   initialNoteCount: number;
   initialGaugeType: GaugeType;
   judgeTiming: JudgeTiming;
+  windows: JudgeWindows;
+  course: CourseLink | null;
   gaugeShift: GaugeShift;
   rate: number;
   controls: RunControl[];
@@ -79,6 +84,7 @@ export class PlaySession {
   private judgeTiming: JudgeTiming = 'normal';
   private gaugeShift: GaugeShift = 'continue';
   private run: ActiveRun | null = null;
+  private course: CourseLink | null = null;
   private hashCache: { chart: ChartData; noteCount: number; hash: string } | null = null;
 
   /** 入力を1つ受けるたびに呼ぶ相手を決める */
@@ -119,11 +125,21 @@ export class PlaySession {
     this.restart('start', 0);
   }
 
+  /** 段位の曲として始める。次の loadChart か restart から効く。ゲージ・判定幅は段位のものになる */
+  public setCourse(link: CourseLink | null): void {
+    this.course = link;
+  }
+
   /** 判定と記録を新しく始める。進行中の記録があれば中断として確定する。 */
   public restart(startKind: RunStartKind, startMs: number): void {
     this.close('interrupted');
     if (!this.chart) return;
-    this.judge.reset(this.chart.notes, this.gaugeType, JUDGE_TIMINGS[this.judgeTiming], keepsShift(this.gaugeShift) ? this.gaugeShift : null);
+    const { course } = this;
+    const windows = course ? courseWindows(JUDGE_TIMINGS[this.judgeTiming], course.constraints) : JUDGE_TIMINGS[this.judgeTiming];
+    const gaugeShift: GaugeShift = course ? 'end' : this.gaugeShift;
+    const gaugeType: GaugeType = course ? 'class' : this.gaugeType;
+    this.judge.reset(this.chart.notes, gaugeType, windows, keepsShift(gaugeShift) ? gaugeShift : null);
+    if (course) this.judge.carry(course.gauge, course.combo);
     if (startKind !== 'start') this.judge.resetFromTime(startMs);
     this.log.clear();
     this.run = {
@@ -133,9 +149,11 @@ export class PlaySession {
       startKind,
       startMs,
       initialNoteCount: this.chart.notes.length,
-      initialGaugeType: this.gaugeType,
+      initialGaugeType: gaugeType,
       judgeTiming: this.judgeTiming,
-      gaugeShift: this.gaugeShift,
+      windows,
+      course,
+      gaugeShift,
       rate: 1,
       controls: [],
     };
@@ -176,6 +194,7 @@ export class PlaySession {
   public setGaugeType(gaugeType: GaugeType, chartMs: number): void {
     if (this.gaugeType === gaugeType) return;
     this.gaugeType = gaugeType;
+    if (this.course) return;
     if (this.run && this.run.env === null) this.run.initialGaugeType = gaugeType;
     else this.control({ type: 'gauge', gaugeType, chartMs });
     this.judge.setGaugeType(gaugeType);
@@ -277,7 +296,8 @@ export class PlaySession {
       initialGaugeType: run.initialGaugeType,
       ...(keepsShift(run.gaugeShift) ? { gaugeShift: run.gaugeShift } : {}),
       ...(run.gaugeShift === 'under' || run.gaugeShift === 'best' ? { gaugeFloor: 'assist-easy' as const } : {}),
-      judgeTiming: { id: run.judgeTiming, windows: structuredClone(JUDGE_TIMINGS[run.judgeTiming]) },
+      judgeTiming: { id: run.judgeTiming, windows: structuredClone(run.windows) },
+      ...(run.course ? { course: structuredClone(run.course) } : {}),
       initialRate: run.env.rate,
       initialNoteCount: run.initialNoteCount,
       finalWatermarkMs: Number.isFinite(w) ? w : null,

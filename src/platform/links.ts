@@ -11,20 +11,23 @@ export interface Unpacked {
 }
 
 export interface LinkHost {
-  fetch: (url: string, onProgress: (done: number, total: number | null) => void) => Promise<Fetched>;
+  /** from は、リンクのあったページ。配布元によっては、これがないと断る */
+  fetch: (url: string, onProgress: (done: number, total: number | null) => void, from?: string) => Promise<Fetched>;
   cancel: () => void;
+  /** ふだん使うブラウザで開く */
+  open: (url: string) => Promise<void>;
   /** zip 以外の書庫を開く。できない端末では null */
   unpack: ((bytes: Uint8Array<ArrayBuffer>) => Promise<Unpacked[]>) | null;
 }
 
 const MAX_BYTES = 500 * 1024 * 1024;
-let stop: AbortController | null = null;
+let running: AbortController[] = [];
 
 /** ブラウザでは、配布元がほかのサイトからの読み込みを許しているときだけ読める */
 const browserLinks: LinkHost = {
   fetch: async (url, onProgress) => {
-    stop?.abort();
-    const mine = (stop = new AbortController());
+    const mine = new AbortController();
+    running.push(mine);
     let response: Response;
     try {
       response = await fetch(url, { signal: mine.signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
@@ -49,7 +52,14 @@ const browserLinks: LinkHost = {
     }
     return { url: response.url, type: response.headers.get('content-type') ?? '', bytes: new Uint8Array(await new Blob(parts).arrayBuffer()) };
   },
-  cancel: () => stop?.abort(),
+  cancel: () => {
+    for (const r of running) r.abort();
+    running = [];
+  },
+  open: (url) => {
+    window.open(url, '_blank', 'noopener,noreferrer');
+    return Promise.resolve();
+  },
   unpack: null,
 };
 

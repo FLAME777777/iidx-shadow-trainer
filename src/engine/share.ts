@@ -594,7 +594,7 @@ export function loadPlaySettings(): PlaySettings {
       fullComboEffect: obj.fullComboEffect !== false,
       scoreGraphEnabled: obj.scoreGraphEnabled !== false,
       bestLaneEnabled: obj.bestLaneEnabled === true,
-      scoreTarget: obj.scoreTarget === 'AA' || obj.scoreTarget === 'A' ? obj.scoreTarget : d.scoreTarget,
+      scoreTarget: (['MAX', 'MAX-', 'AA', 'A'] as const).find((t) => t === obj.scoreTarget) ?? d.scoreTarget,
       showFastSlow: obj.showFastSlow === undefined ? d.showFastSlow : Boolean(obj.showFastSlow),
       showEarlyLateMs:
         obj.showEarlyLateMs === undefined ? d.showEarlyLateMs : Boolean(obj.showEarlyLateMs),

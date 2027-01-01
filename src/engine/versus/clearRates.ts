@@ -15,7 +15,7 @@ export function stageOf(snapshot: JudgeLiveSnapshot, completed: boolean): Stage 
   const lamp = determineClearLamp(snapshot, completed);
   if (lamp === 'PRACTICE') return 'failed';
   if (lamp === 'FULL COMBO') return 'full-combo';
-  return lamp !== 'FAILED' && snapshot.gaugeType === snapshot.selectedGauge ? snapshot.gaugeType : (snapshot.fallback ?? 'failed');
+  return lamp !== 'FAILED' && snapshot.gaugeType === snapshot.selectedGauge && snapshot.gaugeType !== 'class' ? snapshot.gaugeType : (snapshot.fallback ?? 'failed');
 }
 
 /** 段階ごとの倍率。整数の千分率で持ち、同点の判定に端数の誤差を入れない */

@@ -12,7 +12,7 @@ import type {
   LaneHit,
 } from './types';
 import { GAUGE_LADDER, fallbackOf, pickGauge, startOf } from './gaugeShift';
-import type { GaugeFloor, KeptShift, MovingShift } from './gaugeShift';
+import type { GaugeFloor, KeptShift, LadderGauge, MovingShift } from './gaugeShift';
 
 /** 判定幅（ms、前後それぞれ） */
 export interface JudgeWindow {
@@ -121,6 +121,9 @@ const GROOVE_DAMAGE: Readonly<Partial<Record<GaugeType, { bad: number; miss: num
   normal: { bad: 4, miss: 6, emptyPoor: 2 },
 };
 
+/** 段位のゲージ（%）。beatoraja の LR2 段位ゲージの値（表の指定は gauge_lr2）。本家の値が取れたら見直す（DAN-002） */
+const CLASS_GAUGE = { gain: 0.1, good: 0.05, bad: 2, miss: 3, emptyPoor: 2, softBelow: 32, soft: 0.6, deadBelow: 2 } as const;
+
 export class JudgeEngine {
   private readonly emptyPoorAnywhere: boolean;
 
@@ -178,6 +181,22 @@ export class JudgeEngine {
   private hellStart = 0;
   /** 見逃し処理をどの譜面時刻まで確定させたか。後戻りしない。 */
   private watermarkMs = Number.NEGATIVE_INFINITY;
+
+  /** 段位で、前の曲から続いているコンボ。1度でも切れたら0 */
+  private linkedCombo = 0;
+  private longest = 0;
+
+  /** 段位の2曲目からは、ゲージとコンボを前の曲から引き継ぐ（DAN-003）。reset のすぐ後に呼ぶ */
+  public carry(gauge: number, combo: number): void {
+    this.gauge = gauge;
+    this.gaugeHistory = [{ timeMs: 0, gauge }];
+    this.linkedCombo = combo;
+    this.longest = combo;
+  }
+  /** 次の曲へ引き継ぐコンボと、ここまででいちばん長いコンボ */
+  public get linked(): { combo: number; longest: number } {
+    return { combo: this.combo + this.linkedCombo, longest: this.longest };
+  }
 
   /** 判定幅はここで決まり、次の reset まで変わらない */
   public reset(
@@ -655,6 +674,8 @@ export class JudgeEngine {
     this.slowCount = 0;
     this.combo = 0;
     this.maxCombo = 0;
+    this.linkedCombo = 0;
+    this.longest = 0;
     this.exScore = 0;
     this.judgedCount = 0;
     this.lastFeedback = null;
@@ -728,7 +749,9 @@ export class JudgeEngine {
       this.combo++;
     } else {
       this.combo = 0;
+      this.linkedCombo = 0;
     }
+    this.longest = Math.max(this.longest, this.combo + this.linkedCombo);
     if (judge === 'PGREAT' || judge === 'GREAT') this.laneHits[lane] = { judge, atPerfMs: perfNowMs };
     if (this.combo > this.maxCombo) {
       this.maxCombo = this.combo;
@@ -762,7 +785,7 @@ export class JudgeEngine {
 
     this.lastFeedback = {
       judge,
-      combo: this.combo,
+      combo: this.combo + this.linkedCombo,
       deltaMs: rec.deltaMs,
       isFast,
       isSlow,
@@ -809,6 +832,13 @@ export class JudgeEngine {
       return Math.max(2, Math.min(100, gauge));
     }
 
+    if (type === 'class') {
+      const d = CLASS_GAUGE;
+      const change = judge === 'PGREAT' || judge === 'GREAT' ? d.gain : judge === 'GOOD' ? d.good : judge === 'BAD' ? -d.bad : isEmptyPoor ? -d.emptyPoor : -d.miss;
+      const next = Math.min(100, gauge + (change < 0 && gauge < d.softBelow ? change * d.soft : change));
+      return next < d.deadBelow ? 0 : next;
+    }
+
     const isEx = type === 'ex-hard';
     const lowZoneScale = !isEx && gauge <= 30 ? 0.6 : 1.0;
 
@@ -823,7 +853,7 @@ export class JudgeEngine {
   /** ゲージの自動の切り替え。全部を同時に進めておき、使うものを選び直す */
   private shiftGauge(): void {
     if (!this.shift) return;
-    const values = Object.fromEntries(this.runningGauges.map((g) => [g.type, g.value])) as Record<GaugeType, number>;
+    const values = Object.fromEntries(this.runningGauges.map((g) => [g.type, g.value])) as Record<LadderGauge, number>;
     const type = pickGauge(this.shift, this.selectedGauge, values, this.gaugeFloor);
     const g = this.runningGauges.find((x) => x.type === type)!;
     this.gaugeType = type;

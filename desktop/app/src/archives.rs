@@ -1,5 +1,5 @@
-//! ソリッド（まとめて圧縮した）RAR4 だけは、その部品が対応していないので `rars`（Apache-2.0）で開く。
-//! rar・7z・lzh を開く。Windows に付属の部品（archiveint.dll。中身は libarchive）を直接呼ぶ。
+//! rar は `rars`（Apache-2.0）で開く。Windows の部品は、ソリッドや音の専用圧縮を使った RAR を開けない。
+//! 7z・lzh は、Windows に付属の部品（archiveint.dll。中身は libarchive）を直接呼ぶ。
 //! 同じ部品を使う `tar.exe` は、名前を Windows の言語の文字に直すので、「é」や「♥」のある書庫を開けない
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::cell::RefCell;
@@ -103,13 +103,8 @@ impl Reader<'_> {
     }
 }
 
-fn wanted(name: &str) -> bool {
+pub fn wanted(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, e)| WANTED.iter().any(|w| e.eq_ignore_ascii_case(w)))
-}
-
-/// 先頭の印と、書庫全体の旗の「ソリッド」
-fn is_solid_rar4(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"Rar!\x1a\x07\x00") && bytes.get(10).is_some_and(|flags| flags & 8 != 0)
 }
 
 /// 古い RAR の名前。UTF-8 でなければ Shift_JIS とみなす
@@ -150,7 +145,7 @@ impl Write for Sink {
     }
 }
 
-fn unpack_solid(bytes: &[u8]) -> Done<Vec<(String, Vec<u8>)>> {
+fn unpack_rar(bytes: &[u8]) -> Done<Vec<(String, Vec<u8>)>> {
     let problem = |e: rars::Error| match e {
         rars::Error::NeedPassword => "パスワード付きの書庫は開けません".to_string(),
         e => format!("書庫を開けませんでした（{e}）"),
@@ -177,9 +172,14 @@ fn unpack_solid(bytes: &[u8]) -> Done<Vec<(String, Vec<u8>)>> {
 
 /// 譜面と音だけを、場所と中身の組で返す。1つでも読めなければ失敗にする。音の欠けた曲を、そろった曲に見せないため
 pub fn unpack(bytes: &[u8]) -> Done<Vec<(String, Vec<u8>)>> {
-    if is_solid_rar4(bytes) {
-        return unpack_solid(bytes);
+    if !bytes.starts_with(b"Rar!") {
+        return unpack_others(bytes);
     }
+    // Windows の部品は、ソリッドや、音の圧縮に専用の仕組みを使った RAR を開けない。反対に開けるときのために、後で試す
+    unpack_rar(bytes).or_else(|e| unpack_others(bytes).map_err(|_| e))
+}
+
+fn unpack_others(bytes: &[u8]) -> Done<Vec<(String, Vec<u8>)>> {
     let lib = library()?;
     // SAFETY: どの呼び出しも、生きている reader と、大きさの分かっている領域だけを渡す。bytes は reader より長く生きる
     unsafe {
@@ -267,7 +267,6 @@ mod tests {
     #[test]
     fn solid_rar_is_read_and_broken_ones_are_refused() {
         let whole = include_bytes!("../tests/data/solid.rar");
-        assert!(is_solid_rar4(whole));
         let got = unpack(whole).unwrap();
         assert_eq!(got.iter().map(|(n, b)| (n.as_str(), b.len())).collect::<Vec<_>>(), [("曲/a.bms", 3600), ("曲/k.ogg", 1800)]);
         assert_eq!(got[1].1, b"#TITLE A\n".repeat(200));

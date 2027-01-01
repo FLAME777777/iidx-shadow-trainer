@@ -3,6 +3,7 @@ import type { BmsSong } from './engine/bms/bmsFile';
 import { folderOf } from './engine/bms/soundFiles';
 import { chartsIn, directUrl, driveQuestion, isDrive, joinDiff, mustOpenByHand, openArchive, pageLinks } from './engine/bms/songLink';
 import type { PageLink } from './engine/bms/songLink';
+import { captureList, captureOf, isArchived, isGone, originalOf } from './engine/bms/webArchive';
 import { listStored, overflow, putStored, readStored, removeStored, touchStored } from './engine/bms/songStore';
 import type { StoredChart, StoredFile, StoredSong } from './engine/bms/songStore';
 import { requestLibrary } from './engine/bms/library';
@@ -228,12 +229,12 @@ const explain = (e: unknown): Error => {
   return new Error(reason ? `${reason}（${text}）` : text);
 };
 
-async function fetchOnce(url: string, onProgress: OnProgress, signal?: AbortSignal) {
+async function fetchOnce(url: string, onProgress: OnProgress, signal?: AbortSignal, from?: string) {
   if (signal?.aborted) throw new Error('読み込みをやめました');
   const stop = () => links().cancel();
   signal?.addEventListener('abort', stop);
   try {
-    return await links().fetch(url, onProgress);
+    return await links().fetch(url, onProgress, from);
   } catch (e) {
     throw explain(e);
   } finally {
@@ -242,10 +243,10 @@ async function fetchOnce(url: string, onProgress: OnProgress, signal?: AbortSign
 }
 
 /** 1つのリンクを読んで開く */
-export async function readLink(url: string, onProgress: OnProgress, ask: AskDrive, signal?: AbortSignal) {
+export async function readLink(url: string, onProgress: OnProgress, ask: AskDrive, signal?: AbortSignal, from?: string) {
   const target = directUrl(url);
   if (mustOpenByHand(target)) throw new Error('この置き場所は、確認の画面や専用の仕組みがあるので直接読めません。ブラウザで開いて保存し、「保存した書庫を開く」を使ってください');
-  let got = await fetchOnce(target, onProgress, signal);
+  let got = await fetchOnce(target, onProgress, signal, from);
   let opened = await openArchive(got.bytes, got.url, links().unpack);
   if (opened.kind === 'page' && isDrive(target)) {
     const question = driveQuestion(opened.html);
@@ -255,13 +256,44 @@ export async function readLink(url: string, onProgress: OnProgress, ask: AskDriv
     opened = await openArchive(got.bytes, got.url, links().unpack);
     if (opened.kind === 'page') throw new Error('Google Drive が、ファイルを返しませんでした。ブラウザで開いて保存し、「保存した書庫を開く」を使ってください');
   }
-  return { got, opened };
+  return { got: opened.kind === 'page' ? { ...got, url: originalOf(got.url) } : got, opened };
+}
+
+const quiet: OnProgress = () => undefined;
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** 消えた場所の、保存庫にある控えを探す */
+async function captured(url: string, why: unknown, signal?: AbortSignal): Promise<string> {
+  if (signal?.aborted || isArchived(url) || !isGone(message(why))) throw why;
+  const list = await fetchOnce(captureList(url), quiet, signal).catch(() => null);
+  const at = list && captureOf(new TextDecoder().decode(list.bytes));
+  if (!at) throw why;
+  return at;
+}
+
+/** 読んで開く。消えていたら、保存庫の控えを使う。場所は元のまま返す（ページの中の相対リンクのため） */
+export async function readAlive(url: string, onProgress: OnProgress, ask: AskDrive, signal?: AbortSignal, from?: string): ReturnType<typeof readLink> {
+  try {
+    return await readLink(url, onProgress, ask, signal, from);
+  } catch (e) {
+    const { got, opened } = await readLink(await captured(url, e, signal), onProgress, ask, signal).catch((next: unknown) => Promise.reject(signal?.aborted ? next : e));
+    return { got: { ...got, url }, opened };
+  }
+}
+
+/** 表の情報など、文字だけのものを読む。kept なら、消えていたとき保存庫の控えを使う */
+export async function readText(url: string, signal?: AbortSignal, kept = false): Promise<string> {
+  const got = await fetchOnce(url, quiet, signal).catch(async (e: unknown) => {
+    if (!kept) throw e;
+    return fetchOnce(await captured(url, e, signal), quiet, signal);
+  });
+  return new TextDecoder().decode(got.bytes);
 }
 
 /** リンク先を読む。ページだったら、その中の候補を返す */
 export const openLink = (url: string, onProgress: OnProgress, ask: AskDrive, diff: StoredFile[] | null = null, signal?: AbortSignal): Promise<LinkResult> => inTurn(async () => {
   checkRoom();
-  const { got, opened } = await readLink(url, onProgress, ask, signal);
+  const { got, opened } = await readAlive(url, onProgress, ask, signal);
   if (opened.kind === 'page') return { kind: 'page', url: got.url, links: pageLinks(opened.html, got.url) };
   return diff ? settle(diff, url, opened.files) : settle(opened.files, url, null);
 });

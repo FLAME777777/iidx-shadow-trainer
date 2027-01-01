@@ -65,6 +65,7 @@ export class ReplayPlayer {
       record.gaugeShift ?? null,
       record.gaugeFloor ?? 'normal'
     );
+    if (record.course) this.engine.carry(record.course.gauge, record.course.combo);
     if (record.start.kind !== 'start') this.engine.resetFromTime(record.start.chartMs);
     this.nextInput = 0;
     this.nextControl = 0;

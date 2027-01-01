@@ -1,40 +1,53 @@
-/** 選曲画面を、専用コントローラーで動かすための受け渡し。画面が受け取る間だけ、皿と鍵盤の入力を渡す */
+/**
+ * 止まっている画面を、専用コントローラーとキーボードで動かすための受け渡し（docs/specs/controls.md の NAV）。
+ * 選曲リストのように自分で動きを決める画面は takeMenuInput で受け取る。受け取る画面がなければ focusNav が、ボタンを順に選ぶ
+ */
 export type MenuMove = 'up' | 'down' | 'open' | 'back';
+export interface MenuHandler {
+  /** 1本ぶん動かす */
+  turn: (by: 1 | -1) => void;
+  /** 1〜7鍵 */
+  key: (lane: number) => void;
+}
 
-let handler: ((move: MenuMove) => void) | null = null;
+const handlers: MenuHandler[] = [];
 let turned = 0;
-/** 1曲ぶん動く、皿の回転量 */
-const TURN = 15;
+/** 1本ぶん動く、皿の回転量。beatoraja の初めの設定と同じ、8ビットの軸の3目盛り（3/127）に、皿の感度の初めの値 180 を掛けたもの */
+export const TURN = (3 / 127) * 180;
 
-/** 受け取りを始める。返した関数を呼ぶと、やめる */
-export function takeMenuInput(next: (move: MenuMove) => void): () => void {
-  handler = next;
+/** 受け取りを始める。後から受け取った画面が優先。返した関数を呼ぶと、やめる */
+export function takeMenu(next: MenuHandler): () => void {
+  handlers.push(next);
   turned = 0;
   return () => {
-    if (handler === next) handler = null;
+    const at = handlers.indexOf(next);
+    if (at >= 0) handlers.splice(at, 1);
   };
 }
 
-/** 皿の回転。受け取る画面がなければ false */
-export function turnMenu(amount: number): boolean {
-  if (!handler) return false;
+/** 動きが「上下・開く・戻る」だけの画面 */
+export const takeMenuInput = (next: (move: MenuMove) => void): (() => void) =>
+  takeMenu({ turn: (by) => next(by > 0 ? 'down' : 'up'), key: (lane) => next(lane % 2 === 1 ? 'open' : 'back') });
+
+/** 皿の回転を、1本ずつに区切る */
+export function eachTurn(amount: number, move: (by: 1 | -1) => void): void {
   if (Math.sign(amount) !== Math.sign(turned)) turned = 0;
   turned += amount;
-  for (; Math.abs(turned) >= TURN; turned -= Math.sign(turned) * TURN) handler(turned > 0 ? 'down' : 'up');
-  return true;
+  // 3目盛りちょうどのときに、足し算の誤差で足りなくならないようにする
+  for (; Math.abs(turned) >= TURN - 1e-6; turned -= Math.sign(turned) * TURN) move(turned > 0 ? 1 : -1);
 }
 
-/** キーボードの矢印・Enter・Esc を、選曲画面の操作に読み替える。使わないキーなら false */
+/** 受け取る画面がなければ null */
+export const menuHandler = (): MenuHandler | null => handlers.at(-1) ?? null;
+
+/** 矢印・Enter・Esc を、コントローラーの操作に読み替える。使わないキーなら false */
 export function keyMenu(code: string): boolean {
-  const move = ({ ArrowUp: 'up', ArrowDown: 'down', Enter: 'open', NumpadEnter: 'open', Escape: 'back', Backspace: 'back' } as Partial<Record<string, MenuMove>>)[code];
-  if (!handler || !move) return false;
-  handler(move);
-  return true;
-}
-
-/** 白鍵で決定、黒鍵で戻る。皿（0）は turnMenu が受け持つ */
-export function pressMenu(lane: number): boolean {
-  if (!handler || lane === 0) return false;
-  handler(lane % 2 === 1 ? 'open' : 'back');
+  const handler = menuHandler();
+  if (!handler) return false;
+  const lane = ({ Enter: 1, NumpadEnter: 1, ArrowRight: 1, Escape: 2, Backspace: 2, ArrowLeft: 2 } as Partial<Record<string, number>>)[code];
+  const by = ({ ArrowUp: -1, ArrowDown: 1 } as const)[code as 'ArrowUp'];
+  if (by) handler.turn(by);
+  else if (lane) handler.key(lane);
+  else return false;
   return true;
 }

@@ -28,7 +28,7 @@ function computeMeanAndSd(values: number[]): { meanMs: number | null; sdMs: numb
   };
 }
 
-const CLEAR_LAMPS: Record<GaugeType, ClearLamp> = { 'assist-easy': 'ASSIST CLEAR', easy: 'EASY CLEAR', normal: 'CLEAR', hard: 'HARD CLEAR', 'ex-hard': 'EX-HARD CLEAR' };
+const CLEAR_LAMPS: Record<GaugeType, ClearLamp> = { 'assist-easy': 'ASSIST CLEAR', easy: 'EASY CLEAR', normal: 'CLEAR', hard: 'HARD CLEAR', 'ex-hard': 'EX-HARD CLEAR', class: 'CLEAR' };
 
 export function determineClearLamp(
   snapshot: JudgeLiveSnapshot,

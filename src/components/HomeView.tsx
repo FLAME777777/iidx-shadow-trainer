@@ -26,6 +26,7 @@ import { RecommendView } from './RecommendView';
 import { ArenaView } from './ArenaView';
 import type { ArenaSpec } from './ArenaView';
 import type { Arena } from '../useArena';
+import type { Course } from '../engine/course';
 import { RivalView } from './RivalView';
 import { FirstTableChoice } from './TableChooser';
 import { TournamentView } from './TournamentView';
@@ -35,10 +36,12 @@ import { SongListView } from './SongListView';
 import { copyText } from '../platform/files';
 import { FilePick } from './FilePick';
 
-export type HomeTab = 'hub' | 'songs' | 'bms' | 'recommend' | 'rival' | 'arena' | 'tournament' | 'analytics' | 'saved' | 'config';
+export type HomeTab = 'hub' | 'songs' | 'bms' | 'dan' | 'recommend' | 'rival' | 'arena' | 'tournament' | 'analytics' | 'saved' | 'config';
 
 interface HomeViewProps {
   initialTab: HomeTab;
+  /** 増えるたびに、モードを選ぶ画面へ戻る */
+  back: number;
   settings: PlaySettings;
   currentLevel: DifficultyLevel;
   savedCharts: SavedChartItem[];
@@ -46,6 +49,7 @@ interface HomeViewProps {
   /** 保存してある記録のリザルトを開く */
   onOpenRun: (record: RunRecord) => void;
   onPlayBms: (chart: ChartData, from?: HomeTab) => void;
+  onCourse: (course: Course, charts: ChartData[], from: HomeTab) => void;
   connectedGamepad: string | null;
   suddenMedia: CoverMediaAsset | null;
   liftMedia: CoverMediaAsset | null;
@@ -70,12 +74,14 @@ interface HomeViewProps {
 
 export function HomeView({
   initialTab,
+  back,
   settings,
   currentLevel,
   savedCharts,
   runHistory,
   onOpenRun,
   onPlayBms,
+  onCourse,
   connectedGamepad,
   suddenMedia,
   liftMedia,
@@ -107,6 +113,11 @@ export function HomeView({
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
+  const [shownBack, setShownBack] = useState(back);
+  if (shownBack !== back) {
+    setShownBack(back);
+    setTab('hub');
+  }
 
   const handleImportSubmit = () => {
     setImportError(null);
@@ -134,7 +145,7 @@ export function HomeView({
   };
 
   return (
-    <div className={`home-container ${tab === 'songs' ? 'wide' : ''}`}>
+    <div className={`home-container ${tab === 'songs' || tab === 'bms' || tab === 'dan' ? 'wide' : ''}`}>
       <FirstTableChoice />
       <div className="home-hero">
         <div>
@@ -161,6 +172,12 @@ export function HomeView({
             onClick={() => setTab('bms')}
           >
             BMS 選曲
+          </button>
+          <button
+            className={`pill ${tab === 'dan' ? 'active' : ''}`}
+            onClick={() => setTab('dan')}
+          >
+            段位認定
           </button>
           <button
             className={`pill ${tab === 'recommend' ? 'active' : ''}`}
@@ -208,8 +225,8 @@ export function HomeView({
       </div>
 
       {tab === 'hub' && (
-        <div className="home-grid">
-          <div className="hub-card primary" onClick={onStartTraining}>
+        <div className="home-grid" data-pad-first>
+          <div className="hub-card primary" role="button" tabIndex={0} onClick={onStartTraining}>
             <div className="hub-badge">自動生成</div>
             <h2>1. 自動生成トレーニング</h2>
             <p>
@@ -218,7 +235,7 @@ export function HomeView({
             <div className="hub-cta">プレイ画面へ進む →</div>
           </div>
 
-          <div className="hub-card" onClick={() => setTab('arena')}>
+          <div className="hub-card" role="button" tabIndex={0} onClick={() => setTab('arena')}>
             <div className="hub-badge">NEW</div>
             <h2>2. アリーナ</h2>
             <p>
@@ -227,16 +244,16 @@ export function HomeView({
             <div className="hub-cta">アリーナを開く →</div>
           </div>
 
-          <div className="hub-card upcoming">
-            <div className="hub-badge muted">準備中</div>
+          <div className="hub-card" role="button" tabIndex={0} onClick={() => setTab('dan')}>
+            <div className="hub-badge">NEW</div>
             <h2>3. 段位認定</h2>
             <p>
-              決まった課題曲を、ゲージを引き継いで続けて遊ぶモードです。コースの中身を決めてから作ります。
+              読み込んだ難易度表に入っている段位コースに挑戦します。4曲を、ゲージとコンボを引き継いで続けて遊びます。持っていない曲は、その場で取得できます。
             </p>
-            <div className="hub-cta muted">準備中</div>
+            <div className="hub-cta">段位を選ぶ →</div>
           </div>
 
-          <div className="hub-card" onClick={() => setTab('tournament')}>
+          <div className="hub-card" role="button" tabIndex={0} onClick={() => setTab('tournament')}>
             <div className="hub-badge">PLAY</div>
             <h2>4. カジュアル大会</h2>
             <p>
@@ -245,7 +262,7 @@ export function HomeView({
             <div className="hub-cta">大会を見る →</div>
           </div>
 
-          <div className="hub-card" onClick={() => setTab('bms')}>
+          <div className="hub-card" role="button" tabIndex={0} onClick={() => setTab('bms')}>
             <div className="hub-badge">NEW</div>
             <h2>5. BMSモード</h2>
             <p>
@@ -254,7 +271,7 @@ export function HomeView({
             <div className="hub-cta">BMS 選曲を開く →</div>
           </div>
 
-          <div className="hub-card" onClick={() => setTab('analytics')}>
+          <div className="hub-card" role="button" tabIndex={0} onClick={() => setTab('analytics')}>
             <div className="hub-badge">BPIM2風 系統分析 ＆ 7選メニュー</div>
             <h2>6. 系統別分析・弱点対策</h2>
             <p>
@@ -263,7 +280,7 @@ export function HomeView({
             <div className="hub-cta">分析・対策メニューを開く →</div>
           </div>
 
-          <div className="hub-card" onClick={() => setTab('saved')}>
+          <div className="hub-card" role="button" tabIndex={0} onClick={() => setTab('saved')}>
             <div className="hub-badge">ローカル保存 ＆ コード共有</div>
             <h2>7. 保存済み・共有譜面</h2>
             <p>
@@ -272,7 +289,7 @@ export function HomeView({
             <div className="hub-cta">マイ譜面・コード読込を開く →</div>
           </div>
 
-          <div className="hub-card" onClick={() => setTab('config')}>
+          <div className="hub-card" role="button" tabIndex={0} onClick={() => setTab('config')}>
             <div className="hub-badge">カスタマイズ</div>
             <h2>8. 全体コンフィグ</h2>
             <p>
@@ -281,7 +298,7 @@ export function HomeView({
             <div className="hub-cta">設定を開く →</div>
           </div>
 
-          <div className="hub-card" onClick={() => setTab('recommend')}>
+          <div className="hub-card" role="button" tabIndex={0} onClick={() => setTab('recommend')}>
             <div className="hub-badge">NEW</div>
             <h2>9. リコメンド</h2>
             <p>
@@ -290,7 +307,7 @@ export function HomeView({
             <div className="hub-cta">リコメンドを開く →</div>
           </div>
 
-          <div className="hub-card" onClick={() => setTab('rival')}>
+          <div className="hub-card" role="button" tabIndex={0} onClick={() => setTab('rival')}>
             <div className="hub-badge">NEW</div>
             <h2>10. ライバル</h2>
             <p>
@@ -312,7 +329,7 @@ export function HomeView({
       )}
 
       {tab === 'songs' && <SongListView runs={runHistory.bmsRuns} practiceRuns={completeRuns} onPlay={(chart) => onPlayBms(chart, 'songs')} onLaunchSpec={onLaunchSpec} />}
-      {tab === 'bms' && <BmsSelectView onPlay={onPlayBms} runs={runHistory.bmsRuns} onOpenRun={onOpenRun} />}
+      {(tab === 'bms' || tab === 'dan') && <BmsSelectView key={tab} top={tab === 'dan' ? 'dan' : 'root'} onPlay={(chart) => onPlayBms(chart, tab)} onCourse={(course, charts) => onCourse(course, charts, tab)} runs={runHistory.bmsRuns} onOpenRun={onOpenRun} />}
       {tab === 'arena' && <ArenaView arena={arena} current={arenaSpec} savedCharts={savedCharts} settings={settings} />}
       {tab === 'rival' && (
         <RivalView runs={runHistory.completeRuns} onLoadSavedChart={onLoadSavedChart} onUpdateSettings={onUpdateSettings} />

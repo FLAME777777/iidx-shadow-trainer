@@ -108,6 +108,8 @@ export function parseBundle(raw: unknown): RunBundle {
   if (record.gaugeShift !== undefined && !keepsShift(record.gaugeShift)) throw new Error('ゲージの設定が不正です。');
   if (record.gaugeFloor !== undefined && record.gaugeFloor !== 'normal' && record.gaugeFloor !== 'assist-easy') throw new Error('ゲージの設定が不正です。');
   if (!isGaugeType(record.initialGaugeType)) throw new Error('ゲージの設定が不正です。');
+  const { course } = record;
+  if (course !== undefined && !(typeof course?.name === 'string' && Array.isArray(course.constraints) && [course.stage, course.stages, course.combo].every((v) => Number.isInteger(v) && v >= 0) && course.gauge > 0 && course.gauge <= 100)) throw new Error('段位の記録が不正です。');
   const times = [record.finalWatermarkMs, ...record.controls.map((c) => c.watermarkMs)];
   if (
     !isChartTime(record.start.chartMs) ||

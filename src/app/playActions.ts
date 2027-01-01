@@ -1,4 +1,4 @@
-import type { ControllerActions } from '../engine/gamepad';
+import type { ControllerActions, OptionPanel } from '../engine/gamepad';
 import type { Retry } from '../engine/quickRetry';
 import type { RunOutcome } from '../engine/runTypes';
 import type { PlaySettings } from '../engine/types';
@@ -24,9 +24,14 @@ export interface PlayActions {
   pressResult: (lane: number) => void;
   releaseResult: (lane: number) => void;
   pressReady: (lane: number) => void;
-  nextMenuTab: () => void;
-  /** 設定の変更に使ったら true */
-  pressMenuKey: (lane: number, held: boolean) => boolean;
+  /** START・SELECT を押している間の、オプションの画面 */
+  holdOption: (from: 'pad' | 'keys', panel: OptionPanel) => void;
+  pressOption: (lane: number, pressed: boolean) => void;
+  turnOption: (amount: number) => void;
+  /** 始まる前の空白をやめて、選ぶ画面へ戻る */
+  leaveReady: () => void;
+  /** 今の画面を1つ戻る。開いている窓があれば閉じる */
+  back: () => void;
   resetHiSpeed: () => void;
   holdCountdown: () => void;
   endStartPause: () => void;

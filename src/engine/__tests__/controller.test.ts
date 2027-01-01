@@ -62,10 +62,13 @@ describe('コントローラーの読み取り（出入口を分ける前後で�
   });
 
   it('1目盛りの揺れや跳ね返りは皿の入力にせず、2目盛り返したら32ms以内でも次の入力にする（PAD-001・002）', () => {
-    const at = (ticks: number[]) => play(true, [{}, ...ticks.map((n) => ({ axis: (n * 2) / 254 }))]).log.filter((l) => l.startsWith('0 '));
+    const at = (ticks: number[]) => {
+      const from = now;
+      return play(true, [{}, ...ticks.map((n) => ({ axis: (n * 2) / 254 }))]).log.filter((l) => l.startsWith('0 press')).map((l) => Number(l.split(' ')[2]) - from);
+    };
     expect(at([1, 0, 1, 0, 1, 0])).toEqual([]);
-    expect(at([1, 2, 3, 4, 3, 4, 5]).map((l) => l.split(' ').slice(0, 3).join(' '))).toEqual(['0 press 30']);
-    expect(at([2, 4, 3, 2]).map((l) => l.split(' ').slice(0, 3).join(' '))).toEqual(['0 press 20', '0 press 50']);
+    expect(at([1, 2, 3, 4, 3, 4, 5])).toEqual([30]);
+    expect(at([2, 4, 3, 2])).toEqual([20, 50]);
   });
 
   it('皿の軸は、端で折り返しても向きが変わらない', () => {

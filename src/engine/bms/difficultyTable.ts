@@ -1,3 +1,6 @@
+import { coursesOf } from '../course';
+import type { Course } from '../course';
+
 /**
  * BMS の難易度表。表のページ（meta の bmstable）→ ヘッダ JSON → 譜面一覧 JSON の順にたどる、広く使われている形式。
  * 表の中身はアプリに同梱せず、利用者の端末が公開元から読む。
@@ -21,6 +24,8 @@ export interface DifficultyTable {
   levels: string[];
   entries: TableEntry[];
   fetchedAt: number;
+  /** 段位などのコース。読めるようになる前に保存した表にはない */
+  courses?: Course[];
 }
 
 type Json = Record<string, unknown>;
@@ -76,6 +81,7 @@ export function buildTable(source: string, header: unknown, data: unknown, fetch
     levels: [...known, ...rest],
     entries,
     fetchedAt,
+    courses: coursesOf(header),
   };
 }
 

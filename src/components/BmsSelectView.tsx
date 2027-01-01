@@ -1,36 +1,39 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { addBmsFiles, bmsScan, bmsSongs } from '../bmsSongs';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { turnFocus, pressFocus } from '../app/focusNav';
+import { addBmsFiles, bmsScan, bmsSongs, sourceOfSong } from '../bmsSongs';
+import { courseRecords } from '../courseRecords';
 import { bmsToChart, readBmsChart } from '../engine/bms/bmsChart';
-import { analyzeBmsSong, isBmsFileName } from '../engine/bms/bmsFile';
-import type { BmsDetail, BmsSong } from '../engine/bms/bmsFile';
-import type { DifficultyTable, TableEntry } from '../engine/bms/difficultyTable';
-import { BMS_OPTION_LABELS } from '../engine/bms/bmsPlay';
-import type { ChartHistory } from '../engine/bms/bmsPlay';
+import type { BmsSong } from '../engine/bms/bmsFile';
+import { isBmsFileName } from '../engine/bms/bmsFile';
+import type { TableEntry } from '../engine/bms/difficultyTable';
 import { requestLibrary } from '../engine/bms/library';
-import { FOLDERS, NO_RECORD, SORTS, distribution, inFolder, recordOfHistory, recordsOfRuns, sortItems } from '../engine/bms/selectList';
+import { NO_RECORD, SORTS, distribution, inFolder, recordOfHistory, recordsOfRuns, sortItems } from '../engine/bms/selectList';
 import type { FolderId, SortId } from '../engine/bms/selectList';
+import { courseEntries, foldersAt, labelOf, ownedRows, parentOf, placeKey, tableRows } from '../engine/bms/selectTree';
+import type { Place, Row } from '../engine/bms/selectTree';
+import { linkLabel } from '../engine/bms/songLink';
+import { constraintText, courseKey } from '../engine/course';
+import type { Course } from '../engine/course';
 import { storageKey } from '../engine/identity';
 import type { RunRecord } from '../engine/runTypes';
-import type { BmsChartData } from '../engine/bms/bmsChart';
-import type { ChartData, ChartSource } from '../engine/types';
-import { useBmsLibrary } from '../useBmsLibrary';
-import { BmsPlayImport } from './BmsPlayImport';
-import { BmsRadar } from './BmsRadar';
-import { BmsTablePanel, useBmsTables } from './BmsTablePanel';
-import { LAMP_COLORS, LampBar } from './LampBar';
-import { SongPractice } from './SongPractice';
-import { TraitTagList } from './ChartTraits';
+import type { ChartData } from '../engine/types';
+import { takeMenu } from '../menuInput';
+import { links } from '../platform/links';
 import { storage } from '../platform/storage';
+import { answerFetch, cancelFetch, fetchEntry, fetchMark, keyOf, ownedEntry, searchUrl, tableFetches } from '../tableSongs';
+import { useBmsLibrary } from '../useBmsLibrary';
+import { BarWheel } from './BarWheel';
+import type { Bar } from './BarWheel';
+import { BmsDetailPanel, MissingPanel } from './BmsDetail';
+import { BmsPlayImport } from './BmsPlayImport';
+import { BmsTablePanel, useBmsTables } from './BmsTablePanel';
+import { CoursePanel } from './CoursePanel';
+import { LAMP_COLORS, LampBar } from './LampBar';
 import { FolderPick, SongFolderList } from './SongFolderList';
 import { SongLinkPanel } from './SongLinkPanel';
-import { TableSongFetch } from './TableSongFetch';
-import { fetchEntry, fetchMark, keyOf, ownedEntry, tableFetches } from '../tableSongs';
 import { StoredSongList } from './StoredSongList';
 
-const MAX_ROWS = 300;
-const FOLDER_GROUPS = [...new Set(FOLDERS.map((f) => f.group))];
 const FAVORITES_KEY = storageKey('bms-favorites');
-
 function loadFavorites(): ReadonlySet<string> {
   try {
     const raw: unknown = JSON.parse(storage.getItem(FAVORITES_KEY) ?? '[]');
@@ -47,227 +50,263 @@ function saveFavorites(keys: ReadonlySet<string>): void {
   }
 }
 
-interface Row {
-  key: string;
-  level: string;
-  title: string;
-  artist: string;
-  song?: BmsSong;
-  entry?: TableEntry;
+/** プレイから戻ったときに、同じ場所の同じ帯へ戻すためのもの（SEL-004） */
+interface Memory {
+  place: Place;
+  /** 場所ごとの、選んでいた帯 */
+  at: Map<string, string>;
+  sort: SortId;
+  filter: FolderId;
 }
+const memories = new Map<string, Memory>();
 
-function tableRows(table: DifficultyTable, level: string, owned: ReadonlyMap<string, BmsSong>): Row[] {
-  const rank = new Map(table.levels.map((l, i) => [l, i]));
-  return table.entries
-    .map((entry, i) => ({
-      key: `${entry.md5 || entry.sha256}-${i}`,
-      level: `${table.symbol}${entry.level}`,
-      title: entry.title,
-      artist: entry.artist,
-      song: ownedEntry(entry, owned),
-      entry,
-    }))
-    .filter((r) => level === '' || r.entry.level === level)
-    .sort((a, b) => rank.get(a.entry.level)! - rank.get(b.entry.level)! || a.title.localeCompare(b.title, 'ja'));
-}
-
-type Detail = { md5: string; result?: BmsDetail; error?: string };
-
-function MissingPanel({ entry, history, onFetch }: { entry: TableEntry; history?: ChartHistory; onFetch: () => void }) {
-  return (
-    <div className="bms-detail">
-      <strong>{entry.title}</strong>
-      <span className="panel-sub">{entry.artist}</span>
-      {history && <PlayRecord history={history} />}
-      <span className="panel-sub">{entry.url || entry.urlDiff ? 'この譜面は手元にありません。難易度表のリンクから取得して、そのまま遊べます。' : 'この譜面は手元になく、表に入手先も書かれていません。同じ曲がほかの表にあれば、そのリンクから探します。'}</span>
-      {entry.url && <a href={entry.url} target="_blank" rel="noreferrer noopener">曲の配布ページ</a>}
-      {entry.urlDiff && <a href={entry.urlDiff} target="_blank" rel="noreferrer noopener">差分の配布ページ</a>}
-      <TableSongFetch key={keyOf(entry)} entry={entry} label="取得して練習する" onStart={onFetch} />
-    </div>
-  );
-}
-
-function PlayRecord({ history }: { history: ChartHistory }) {
-  const { best } = history;
-  return (
-    <dl className="bms-record">
-      <dt>ランプ</dt>
-      <dd>{best.lamp}{best.achievedAt !== null && `（${new Date(best.achievedAt).toLocaleDateString('ja-JP')}）`}</dd>
-      <dt>最小BP</dt>
-      <dd>{history.bestBp ?? '-'}</dd>
-      <dt>EXスコア</dt>
-      <dd>{history.bestExScore ?? '-'}</dd>
-      <dt>MAXコンボ</dt>
-      <dd>{history.maxCombo ?? '-'}</dd>
-      <dt>プレイ回数</dt>
-      <dd>{history.playCount}{history.lastPlayedAt !== null && `（最後 ${new Date(history.lastPlayedAt).toLocaleDateString('ja-JP')}）`}</dd>
-      <dt>オプション</dt>
-      <dd>{history.lastOption ? BMS_OPTION_LABELS[history.lastOption] : '-'}</dd>
-    </dl>
-  );
-}
-
-/** このアプリでのプレイ */
-function OwnRuns({ runs, onOpenRun }: { runs: readonly RunRecord[]; onOpenRun: (record: RunRecord) => void }) {
-  return (
-    <div>
-      <h4 className="analysis-sub">このアプリでの記録（{runs.length} 回）</h4>
-      <ul className="weak-retry">
-        {runs.slice(0, 5).map((r) => (
-          <li key={r.id}>
-            {new Date(r.startedAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} {r.entry.clearLamp} EX {r.digest.exScore} BP {r.digest.counts.BAD + r.digest.counts.POOR}{' '}
-            <button className="btn btn-sm" onClick={() => onOpenRun(r)}>リザルト</button>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-interface BmsDetailProps extends BmsSelectViewProps {
-  song: BmsSong;
-  history?: ChartHistory;
-}
-
-function BmsDetailPanel({ song, history, runs, onPlay, onOpenRun }: BmsDetailProps) {
-  const [playError, setPlayError] = useState<string | null>(null);
-  const [practiceData, setPracticeData] = useState<BmsChartData | null>(null);
-  const source = useMemo((): ChartSource => ({ kind: 'bms', md5: song.md5, title: song.title, artist: song.artist, level: song.level }), [song]);
-  const withData = async (then: (data: BmsChartData) => void) => {
-    try {
-      const { data } = readBmsChart(new Uint8Array(await song.file.arrayBuffer()));
-      then(data);
-    } catch (e) {
-      setPlayError(e instanceof Error ? e.message : String(e));
-    }
-  };
-  const [detail, setDetail] = useState<Detail | null>(null);
-  useEffect(() => {
-    let alive = true;
-    analyzeBmsSong(song)
-      .then((result) => alive && setDetail({ md5: song.md5, result }))
-      .catch((e: unknown) => alive && setDetail({ md5: song.md5, error: e instanceof Error ? e.message : String(e) }));
-    return () => {
-      alive = false;
-    };
-  }, [song]);
-  const shown = detail?.md5 === song.md5 ? detail : null;
-  return (
-    <div className="bms-detail">
-      <strong>{song.title}</strong>
-      <span className="panel-sub">{song.artist}</span>
-      {history && <PlayRecord history={history} />}
-      {!shown && <span className="panel-sub">計算中…</span>}
-      {shown?.error && <div className="error-text">この譜面は読めません: {shown.error}</div>}
-      {shown?.result && (
-        <>
-          <button className="btn btn-primary" onClick={() => void withData((data) => onPlay(bmsToChart(data, source)))}>この譜面を練習する</button>
-          {practiceData ? <SongPractice data={practiceData} source={source} onPlay={onPlay} /> : <button className="btn" onClick={() => void withData(setPracticeData)}>難所を調べて、専用の練習譜面を作る</button>}
-          {playError && <div className="error-text" role="alert">{playError}</div>}
-          <BmsRadar radar={shown.result.radar} />
-          <div>
-            <TraitTagList traits={shown.result.traits} />
-          </div>
-          <span className="panel-sub">
-            {shown.result.noteCount} ノーツ。値は譜面から計算した本アプリ独自の目安で、上限はありません
-          </span>
-          {runs.length > 0 && <OwnRuns runs={runs} onOpenRun={onOpenRun} />}
-          {shown.result.warnings.map((w) => (
-            <span key={w} className="panel-sub">{w}</span>
-          ))}
-        </>
-      )}
-    </div>
-  );
+/** BMS の譜面を読んで、プレイ用にする */
+export async function chartOfSong(song: BmsSong): Promise<ChartData> {
+  const { data } = readBmsChart(new Uint8Array(await song.file.arrayBuffer()));
+  return bmsToChart(data, await sourceOfSong(song));
 }
 
 interface BmsSelectViewProps {
+  /** dan なら、段位のコースだけを並べる */
+  top?: 'root' | 'dan';
   onPlay: (chart: ChartData) => void;
+  onCourse: (course: Course, charts: ChartData[]) => void;
   /** このアプリで通しで遊んだ BMS */
   runs: readonly RunRecord[];
   onOpenRun: (record: RunRecord) => void;
 }
 
-/** BMS の選曲画面。譜面は端末の中だけで読み、どこにも送らない */
-export function BmsSelectView({ onPlay, runs, onOpenRun }: BmsSelectViewProps) {
-  const owned = useSyncExternalStore(bmsSongs.subscribe, bmsSongs.get);
-  const songs = useMemo(() => [...owned.values()], [owned]);
-  const progress = useSyncExternalStore(bmsScan.subscribe, bmsScan.get);
+/** BMS の選曲画面。輪のバー列と階層で選ぶ（docs/specs/controls.md の SEL）。譜面は端末の中だけで読み、どこにも送らない */
+export function BmsSelectView({ top = 'root', onPlay, onCourse, runs, onOpenRun }: BmsSelectViewProps) {
+  const root = useMemo((): Place => ({ kind: top }), [top]);
+  const [memory] = useState((): Memory => {
+    const known = memories.get(top) ?? { place: root, at: new Map(), sort: 'default', filter: 'all' };
+    memories.set(top, known);
+    return known;
+  });
+  const [place, setPlace] = useState(memory.place);
+  const [selected, setSelected] = useState(memory.at.get(placeKey(memory.place)) ?? null);
+  const [sort, setSort] = useState(memory.sort);
+  const [filter, setFilter] = useState(memory.filter);
   const [query, setQuery] = useState('');
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [source, setSource] = useState('');
-  const [level, setLevel] = useState('');
+  const words = useDeferredValue(query).toLowerCase().split(/\s+/).filter(Boolean).join(' ');
   const [ownedOnly, setOwnedOnly] = useState(false);
-  const [folder, setFolder] = useState<FolderId>('all');
-  const [sort, setSort] = useState<SortId>('default');
   const [share, setShare] = useState<'lamp' | 'dj'>('lamp');
-  const [from, setFrom] = useState<'import' | 'app'>('import');
+  const [from, setFrom] = useState<'import' | 'app' | 'both'>('both');
   const [favorites, setFavorites] = useState(loadFavorites);
-  const bmsTables = useBmsTables();
-  const library = useBmsLibrary();
-  const historyOf = (md5: string, sha256: string) =>
-    library?.histories.get(library.keyOf({ md5: md5 || null, sha256: sha256 || null }));
-  const table = bmsTables.tables.find((t) => t.source === source);
+  const [mode, setMode] = useState<'list' | 'practice' | 'manage'>('list');
+  const [problem, setProblem] = useState<string | null>(null);
 
+  const owned = useSyncExternalStore(bmsSongs.subscribe, bmsSongs.get);
+  const progress = useSyncExternalStore(bmsScan.subscribe, bmsScan.get);
   const fetches = useSyncExternalStore(tableFetches.subscribe, tableFetches.get);
+  const records = useSyncExternalStore(courseRecords.subscribe, courseRecords.get);
+  const bmsTables = useBmsTables();
+  const { tables } = bmsTables;
+  const library = useBmsLibrary();
+  const historyOf = (md5: string, sha256: string) => library?.histories.get(library.keyOf({ md5: md5 || null, sha256: sha256 || null }));
+  const appRecords = useMemo(() => recordsOfRuns(runs), [runs]);
+
+  const goTo = (next: Place, key: string | null = memory.at.get(placeKey(next)) ?? null) => {
+    memory.place = next;
+    setPlace(next);
+    setSelected(key);
+    setFilter('all');
+    memory.filter = 'all';
+    setProblem(null);
+  };
+
+  /** 成績を付けた譜面の一覧 */
+  const withRecords = useMemo(() => (rows: Row[]) => rows.map((r) => {
+    const md5 = r.song?.md5 ?? r.entry?.md5 ?? '';
+    const sha256 = r.entry?.sha256 ?? '';
+    const history = from === 'app' ? undefined : library?.histories.get(library.keyOf({ md5: md5 || null, sha256: sha256 || null }));
+    const own = from === 'import' ? undefined : appRecords.get(md5);
+    const imported = history && recordOfHistory(history);
+    const rank = (x: typeof own) => (x ? Object.keys(LAMP_COLORS).indexOf(x.lamp) : -1);
+    // 両方にあれば、ランプの上のほうを出す
+    const record = (rank(own) > rank(imported) ? own : imported) ?? own ?? NO_RECORD;
+    return { ...r, md5, record, favorite: favorites.has(md5 || sha256), radar: library?.analyses.get(md5)?.radar ?? null };
+  }), [library, appRecords, from, favorites]);
+  const mine = useMemo(() => withRecords(ownedRows(owned.values())), [owned, withRecords]);
+
+  const folders = useMemo(() => {
+    const now = Date.now();
+    return foldersAt(place, tables, mine.length, (id) => inFolder(mine, id, now).length);
+  }, [place, tables, mine]);
+  const searching = words !== '' && folders !== null && place.kind !== 'dan';
+  const courses = place.kind === 'courses' ? (tables.find((t) => t.source === place.source)?.courses ?? []) : null;
+
+  /** 譜面の並ぶ場所なら、その一覧。フォルダの並ぶ場所で検索したときは、その下の全部から探す */
+  const listed = useMemo(() => {
+    const ownedOf = (e: TableEntry) => ownedEntry(e, owned);
+    const fits = (r: Row) => (!ownedOnly || r.song !== undefined) && words.split(' ').every((w) => `${r.title} ${r.artist}`.toLowerCase().includes(w));
+    const of = (source: string, level: string) => {
+      const table = tables.find((t) => t.source === source);
+      return table ? withRecords(tableRows(table, level, ownedOf).filter(fits)) : [];
+    };
+    if (place.kind === 'level') return of(place.source, place.level);
+    if (place.kind === 'owned') return mine.filter(fits);
+    if (place.kind === 'folder') return inFolder(mine, place.id, Date.now()).filter(fits);
+    if (!searching) return [];
+    if (place.kind === 'table') return of(place.source, '');
+    const seen = new Set(mine.map((r) => r.md5));
+    const others = tables.flatMap((t) => of(t.source, '')).filter((r) => r.md5 === '' || (!seen.has(r.md5) && seen.add(r.md5)));
+    return [...mine.filter(fits), ...others];
+  }, [place, tables, owned, mine, ownedOnly, words, searching, withRecords]);
+  const rows = useMemo(() => sortItems(inFolder(listed, filter, Date.now()), sort), [listed, filter, sort]);
+
+  const inCourses = courses !== null;
+  const showsRows = !inCourses && (folders === null || searching);
+  const keys = showsRows ? rows.map((r) => r.key) : inCourses ? courses.map(courseKey) : [...folders!.map((n) => n.key), 'manage'];
+  const at = Math.max(0, keys.indexOf(selected ?? ''));
+  const pick = (key: string) => {
+    memory.at.set(placeKey(place), key);
+    setSelected(key);
+    setProblem(null);
+  };
+  const row = showsRows ? rows[at] : undefined;
+  const course = inCourses ? courses[at] : undefined;
+  const entries = useMemo(() => (course ? courseEntries(course, tables) : []), [course, tables]);
+
   /** 取得を頼んだ譜面。別の譜面を選び直したら、終わっても勝手に始めない */
   const wantedRef = useRef<string | null>(null);
   useEffect(() => () => void (wantedRef.current = null), []);
-  const fetchAndPlay = async (row: Row, entry: TableEntry) => {
-    wantedRef.current = row.key;
+  const here = keys[at] ?? null;
+  useEffect(() => {
+    if (wantedRef.current !== here) wantedRef.current = null;
+  }, [here]);
+  const say = (e: unknown) => setProblem(e instanceof Error ? e.message : String(e));
+  const start = async (r: Row) => {
+    wantedRef.current = r.key;
     try {
-      const song = await fetchEntry(entry);
-      if (wantedRef.current !== row.key) return;
-      wantedRef.current = null;
-      const { data } = readBmsChart(new Uint8Array(await song.file.arrayBuffer()));
-      onPlay(bmsToChart(data, { kind: 'bms', md5: song.md5, title: song.title, artist: song.artist, level: song.level }));
-    } catch {
-      // 理由は、取得の欄に出ている
+      const song = r.song ?? (await fetchEntry(r.entry!).catch(() => null));
+      // 取得できなかった理由は、取得の欄に出ている
+      if (!song || wantedRef.current !== r.key) return;
+      const chart = await chartOfSong(song);
+      if (wantedRef.current === r.key) onPlay(chart);
+    } catch (e) {
+      say(e);
     }
   };
-
-  const listRef = useRef<HTMLDivElement | null>(null);
-  const appRecords = useMemo(() => recordsOfRuns(runs), [runs]);
-  const toggleFavorite = (key: string) => {
+  /** 足りない曲を取得してから、コースを始める */
+  const startCourse = async (c: Course) => {
+    const key = courseKey(c);
+    wantedRef.current = key;
+    try {
+      const charts: ChartData[] = [];
+      for (const entry of entries) {
+        const song = ownedEntry(entry) ?? (await fetchEntry(entry).catch(() => null));
+        if (!song || wantedRef.current !== key) return;
+        charts.push(await chartOfSong(song));
+      }
+      if (wantedRef.current === key) onCourse(c, charts);
+    } catch (e) {
+      say(e);
+    }
+  };
+  const favorite = (r: { md5: string; entry?: TableEntry }) => {
+    const key = r.md5 || r.entry?.sha256;
+    if (!key) return;
     const next = new Set(favorites);
     if (!next.delete(key)) next.add(key);
     setFavorites(next);
     saveFavorites(next);
   };
-
-  /** 検索と難易度で絞った一覧。フォルダの中身と内訳は、ここから作る */
-  const listed = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const all: Row[] = table
-      ? tableRows(table, level, owned)
-      : songs
-          .map((song) => ({ key: song.md5, level: song.level, title: song.title, artist: song.artist, song }))
-          .sort((a, b) => a.title.localeCompare(b.title, 'ja'));
-    return all
-      .filter((r) => (!ownedOnly || r.song) && words.every((w) => `${r.title} ${r.artist}`.toLowerCase().includes(w)))
-      .map((r) => {
-        const md5 = r.song?.md5 ?? r.entry?.md5 ?? '';
-        const sha256 = r.entry?.sha256 ?? '';
-        const history = from === 'import' ? library?.histories.get(library.keyOf({ md5: md5 || null, sha256: sha256 || null })) : undefined;
-        const record = (history ? recordOfHistory(history) : from === 'app' ? appRecords.get(md5) : undefined) ?? NO_RECORD;
-        return { ...r, md5, record, favorite: favorites.has(md5 || sha256), radar: library?.analyses.get(md5)?.radar ?? null };
-      });
-  }, [songs, owned, query, table, level, ownedOnly, library, appRecords, from, favorites]);
-  const rows = useMemo(() => sortItems(inFolder(listed, folder, Date.now()), sort), [listed, folder, sort]);
-  const playable = rows.filter((r) => r.song);
-  const pickRandom = () => {
-    const next = playable[Math.floor(Math.random() * playable.length)];
-    setSelectedKey(next.key);
-    listRef.current?.querySelector(`[data-key="${next.key}"]`)?.scrollIntoView({ block: 'center' });
+  const openLink = (url: string | undefined) => {
+    if (url) void links().open(url).catch(say);
   };
-  const selected = rows.find((r) => r.key === selectedKey);
 
-  return (
-    <div className="panel">
-      <div className="panel-header">
-        <span>BMS 選曲</span>
-        <span className="panel-sub">選んだ譜面を、そのまま練習できます。難易度表の譜面は、持っていなくても取得して遊べます（音のファイルがあれば、曲とキー音が鳴ります）</span>
-      </div>
+  // 取得の途中で聞くこと。輪のバーとして並べ、同じ操作で答える（SEL-005）
+  const asked = (row?.entry && !row.song ? [row.entry] : entries).map((entry) => ({ entry, f: fetches.get(keyOf(entry)) })).find(({ f }) => f && (f.state === 'drive' || f.state === 'choose' || f.state === 'failed'));
+  const answers = useMemo((): { key: string; text: string; run: () => void }[] => {
+    if (!asked?.f) return [];
+    const { entry, f } = asked;
+    const key = keyOf(entry);
+    const close = { key: 'close', text: f.state === 'failed' ? '閉じる' : 'やめる', run: () => cancelFetch(key) };
+    if (f.state === 'drive') return [{ key: 'yes', text: '読み込む（Google では大きすぎてウイルスを調べられません）', run: () => answerFetch(key, 'yes') }, { key: 'always', text: '今後も聞かずに読み込む', run: () => answerFetch(key, 'always') }, close];
+    if (f.state === 'choose') return [...f.links.map((l) => ({ key: l.url, text: linkLabel(l), run: () => answerFetch(key, l) })), { key: 'none', text: 'この中にはない', run: () => answerFetch(key, null) }, close];
+    return [
+      { key: 'again', text: 'やり直す', run: () => (row ? void start(row) : course && void startCourse(course)) },
+      ...f.links.map((l) => ({ key: l.url, text: `ブラウザで開く: ${l.text === '配布元のページ' ? l.text : linkLabel(l)}`, run: () => openLink(l.url) })),
+      { key: 'search', text: 'ブラウザで検索する', run: () => openLink(searchUrl(entry)) },
+      close,
+    ];
+    // start などは毎回作り直すが、中身は row と course で決まる
+  }, [asked?.entry, asked?.f, row, course]);
+  const [answerAt, setAnswerAt] = useState(0);
+  const question = answers.length > 0 ? `${keyOf(asked!.entry)}-${asked!.f!.state}` : null;
+  const [lastQuestion, setLastQuestion] = useState(question);
+  if (lastQuestion !== question) {
+    setLastQuestion(question);
+    setAnswerAt(0);
+  }
+
+  const back = () => {
+    if (query !== '') return setQuery('');
+    const up = parentOf(place, root);
+    if (!up) return;
+    const name = place.kind === 'folder' ? place.id : place.kind === 'level' ? (place.level === '' ? 'all' : `level:${place.level}`) : place.kind === 'table' ? `table:${place.source}` : place.kind === 'courses' ? `courses:${place.source}` : place.kind;
+    goTo(up, name);
+  };
+  const SORT_IDS = Object.keys(SORTS) as SortId[];
+  const changeSort = (next: SortId) => {
+    memory.sort = next;
+    setSort(next);
+  };
+  const latest = row && runs.find((r) => r.source?.md5 === row.md5);
+  const onKey = (lane: number) => {
+    if (answers.length > 0) return lane % 2 === 1 ? answers[answerAt]?.run() : cancelFetch(keyOf(asked!.entry));
+    if (lane === 2) return back();
+    if (lane === 4) return showsRows ? changeSort(SORT_IDS[(SORT_IDS.indexOf(sort) + 1) % SORT_IDS.length]) : back();
+    if (lane === 6) return row && favorite(row);
+    if (course) {
+      if (lane === 5) return openLink(entries.find((e) => !ownedEntry(e, owned))?.url);
+      return void startCourse(course);
+    }
+    if (row) {
+      if (lane === 1) return void start(row);
+      if (row.song) return lane === 3 ? setMode('practice') : latest && onOpenRun(latest);
+      return openLink(lane === 5 ? row.entry?.url : lane === 7 ? row.entry?.urlDiff || row.entry?.url : searchUrl(row.entry!));
+    }
+    const node = folders?.[at];
+    if (node && !inCourses) return goTo(node.to);
+    if (!inCourses) setMode('manage');
+  };
+
+  // 難所の練習と、曲・表の管理では、ボタンを順に選ぶ操作にする
+  useEffect(() => (mode === 'list' ? undefined : takeMenu({ turn: turnFocus, key: (lane) => pressFocus(lane, () => setMode('list')) })), [mode]);
+
+  const bars = ((): Bar[] => {
+    if (answers.length > 0) return answers.map((a) => ({ key: a.key, className: 'folder smart', body: <span className="wheel-title">{a.text}</span> }));
+    if (showsRows) return rows.map((r) => {
+      const mark = r.entry && !r.song ? fetchMark(fetches.get(keyOf(r.entry))) || (r.entry.url || r.entry.urlDiff ? '未取得' : '入手先なし') : '';
+      return {
+        key: r.key, className: r.song ? '' : 'missing', color: LAMP_COLORS[r.record.lamp],
+        body: <><span className="bms-level">{r.level || '-'}</span><span className="wheel-title">{r.favorite && '★ '}{r.title}</span>{mark && <span className="wheel-badge">{mark}</span>}<span className="wheel-badge">{r.record.lamp}</span></>,
+      };
+    });
+    if (courses) return courses.map((c) => {
+      const record = records.get(courseKey(c));
+      const has = courseEntries(c, tables).filter((e) => ownedEntry(e, owned)).length;
+      return { key: courseKey(c), className: 'course', color: record?.passed ? LAMP_COLORS.CLEAR : record ? LAMP_COLORS.FAILED : undefined, body: <><span className="wheel-title">{c.name}</span>{has < c.charts.length && <span className="wheel-badge">手元 {has}/{c.charts.length}</span>}<span className="wheel-badge">{record ? (record.passed ? '合格' : '不合格') : '未挑戦'}</span></> };
+    });
+    return [
+      ...folders!.map((n): Bar => ({ key: n.key, className: `folder ${n.smart ? 'smart' : ''}`, body: <><span className="wheel-title">{n.label}</span><span className="panel-sub">{n.count}</span></> })),
+      { key: 'manage', className: 'folder', body: <span className="wheel-title">曲と難易度表を追加する・管理する</span> },
+    ];
+  })();
+
+  // 皿で流している間は、詳しい計算をしない
+  const [settled, setSettled] = useState<string | null>(null);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettled(here), 180);
+    return () => window.clearTimeout(timer);
+  }, [here]);
+
+  const manage = (
+    <div data-pad-scope className="home-stack">
+      <button className="btn" onClick={() => setMode('list')}>← 選曲へ戻る（2鍵）</button>
       <div className="bms-tools">
         <FolderPick
           look="btn-primary"
@@ -278,115 +317,79 @@ export function BmsSelectView({ onPlay, runs, onOpenRun }: BmsSelectViewProps) {
             void addBmsFiles(files);
           }}
         />
-        <input
-          type="search"
-          value={query}
-          placeholder="曲名・アーティストで絞り込み"
-          aria-label="曲名・アーティストで絞り込み"
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        {table && (
-          <label className="panel-sub">
-            <input type="checkbox" checked={ownedOnly} onChange={(e) => setOwnedOnly(e.target.checked)} /> 手元にある譜面だけ
-          </label>
-        )}
         {progress && <span className="panel-sub" role="status">{progress}</span>}
       </div>
       <SongFolderList />
-      <details>
-        <summary>リンクや、保存した書庫から曲を読み込む</summary>
-        <SongLinkPanel />
-      </details>
-      <StoredSongList />
       <BmsTablePanel {...bmsTables} />
+      <SongLinkPanel />
+      <StoredSongList />
       <BmsPlayImport playCount={library?.plays.length ?? 0} />
-      <div className="mode-pills" role="group" aria-label="並べる譜面">
-        <button className={`pill ${table ? '' : 'active'}`} aria-pressed={!table} onClick={() => setSource('')}>
-          手元の譜面（{songs.length}）
-        </button>
-        {bmsTables.tables.map((t) => (
-          <button
-            key={t.source}
-            className={`pill ${t === table ? 'active' : ''}`}
-            aria-pressed={t === table}
-            onClick={() => {
-              setSource(t.source);
-              setLevel('');
-            }}
-          >
-            {t.symbol} {t.name}
-          </button>
-        ))}
-      </div>
-      {table && (
-        <div className="bms-levels" role="group" aria-label="難易度">
-          {['', ...table.levels].map((l) => (
-            <button key={l} className={`pill ${l === level ? 'active' : ''}`} aria-pressed={l === level} onClick={() => setLevel(l)}>
-              {l === '' ? 'すべて' : `${table.symbol}${l}`}
-            </button>
-          ))}
+    </div>
+  );
+  if (mode === 'manage') return <div className="panel"><div className="panel-header"><h2 className="panel-title">曲と難易度表</h2></div>{manage}</div>;
+
+  const empty = keys.length === 0;
+  return (
+    <div className="panel bms-select">
+      <section className="bms-left">
+        <div className="bms-tools">
+          <input type="search" value={query} placeholder="曲名・アーティストで検索" aria-label="曲名・アーティストで検索" onChange={(e) => setQuery(e.target.value)} />
+          {showsRows && (
+            <>
+              <select className="select-input" aria-label="並び" value={sort} onChange={(e) => changeSort(e.target.value as SortId)}>
+                {Object.entries(SORTS).map(([id, label]) => <option key={id} value={id}>並び: {label}</option>)}
+              </select>
+              <select className="select-input" aria-label="成績" value={from} onChange={(e) => setFrom(e.target.value as typeof from)}>
+                <option value="both">成績: よいほう</option>
+                <option value="import">成績: BMSプレイヤーから取り込んだもの</option>
+                <option value="app">成績: このアプリで遊んだもの</option>
+              </select>
+              <label className="panel-sub"><input type="checkbox" checked={ownedOnly} onChange={(e) => setOwnedOnly(e.target.checked)} /> 手元にある譜面だけ</label>
+              <button className="btn btn-sm" onClick={() => setShare(share === 'lamp' ? 'dj' : 'lamp')}>内訳: {share === 'lamp' ? 'ランプ' : 'スコアランク'}</button>
+            </>
+          )}
         </div>
-      )}
-      <div className="bms-tools">
-        <label className="panel-sub">
-          フォルダ{' '}
-          <select className="select-input" value={folder} onChange={(e) => setFolder(e.target.value)}>
-            {FOLDER_GROUPS.map((group) => {
-              const options = FOLDERS.filter((f) => f.group === group).map((f) => <option key={f.id} value={f.id}>{f.label}</option>);
-              return group === '' ? options : <optgroup key={group} label={group}>{options}</optgroup>;
-            })}
-          </select>
-        </label>
-        <label className="panel-sub">
-          並び{' '}
-          <select className="select-input" value={sort} onChange={(e) => setSort(e.target.value as SortId)}>
-            {Object.entries(SORTS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          </select>
-        </label>
-        <label className="panel-sub">
-          成績{' '}
-          <select className="select-input" value={from} onChange={(e) => setFrom(e.target.value as 'import' | 'app')}>
-            <option value="import">BMSプレイヤーから取り込んだもの</option>
-            <option value="app">このアプリで遊んだもの</option>
-          </select>
-        </label>
-        <button className="btn btn-sm" disabled={playable.length === 0} title="今の一覧の、手元にある譜面から1つ選びます" onClick={pickRandom}>ランダムに選ぶ（{playable.length}）</button>
-        <button className="btn btn-sm" onClick={() => setShare(share === 'lamp' ? 'dj' : 'lamp')}>内訳: {share === 'lamp' ? 'ランプ' : 'スコアランク'}</button>
-      </div>
-      <LampBar shares={distribution(listed, share)} active={folder} onPick={setFolder} />
-      <div className="bms-body">
-        <div className="bms-list" ref={listRef}>
-          {rows.slice(0, MAX_ROWS).map((s) => (
-            <button
-              key={s.key}
-              data-key={s.key}
-              style={{ borderLeftColor: LAMP_COLORS[s.record.lamp] }}
-              title={s.record.lamp}
-              className={`bms-row ${selected?.key === s.key ? 'active' : ''} ${s.song ? '' : 'missing'}`}
-              aria-pressed={selected?.key === s.key}
-              onClick={() => {
-                if (wantedRef.current !== s.key) wantedRef.current = null;
-                setSelectedKey(s.key);
-              }}
-            >
-              <span className="bms-level">{s.level || '-'}</span>
-              <span>{s.favorite && '★ '}{s.title}</span>
-              <span className="panel-sub">{s.artist}{!s.song && s.entry && (fetchMark(fetches.get(keyOf(s.entry))) ? ` ／ ${fetchMark(fetches.get(keyOf(s.entry)))}` : s.entry.url || s.entry.urlDiff ? ' ／ 未取得' : ' ／ 入手先なし')}</span>
-            </button>
-          ))}
-          {!table && songs.length === 0 && <p className="panel-sub">フォルダを選ぶと、中の譜面がここに並びます。難易度表を足すと、持っていない曲も選んで取得できます。ファイルを端末の外に送るのは、アリーナであなたが曲を選んだときに、その曲を対戦相手へ渡すときだけです。</p>}
-          {listed.length > 0 && rows.length === 0 && <p className="panel-sub">このフォルダに入る譜面はありません。</p>}
-          {rows.length > MAX_ROWS && <p className="panel-sub">ほか {rows.length - MAX_ROWS} 譜面。絞り込むと表示されます。</p>}
+        {progress && <span className="panel-sub" role="status">{progress}</span>}
+        {showsRows && <LampBar shares={distribution(listed, share)} active={filter} onPick={(id) => {
+          memory.filter = id;
+          setFilter(id);
+        }} />}
+        {problem && <div className="error-text" role="alert">{problem}</div>}
+        {row && (row.song ? (
+          settled === row.key || mode === 'practice' ? <BmsDetailPanel key={row.song.md5} song={row.song} history={historyOf(row.song.md5, '')} runs={runs.filter((r) => r.source?.md5 === row.md5)} onPlay={onPlay} onOpenRun={onOpenRun} practice={mode === 'practice'} onPractice={(open) => setMode(open ? 'practice' : 'list')} /> : <div className="bms-detail"><h2 className="bms-title">{row.title}</h2><span className="panel-sub">{row.artist}</span></div>
+        ) : <MissingPanel entry={row.entry!} history={historyOf(row.entry!.md5, row.entry!.sha256)} onFetch={() => void start(row)} />)}
+        {row && <button className="btn btn-sm" aria-pressed={row.favorite} onClick={() => favorite(row)}>{row.favorite ? '★ お気に入りから外す' : '☆ お気に入りに入れる'}（6鍵）</button>}
+        {course && <CoursePanel course={course} entries={entries} owned={(e) => ownedEntry(e, owned) !== undefined} record={records.get(courseKey(course))} onStart={() => void startCourse(course)} />}
+        {!showsRows && !inCourses && (
+          <div className="panel-sub">
+            {top === 'dan'
+              ? folders!.length > 0 ? '難易度表に入っている段位コースです。コースを選ぶと、4曲をゲージを引き継いで続けて遊びます。' : '読み込んだ難易度表に、段位コースがありません。「曲と難易度表を追加する・管理する」から、段位のある表（NEW GENERATION 通常・発狂難易度表など）を選んでください。'
+              : '難易度表の譜面は、持っていなくても、選ぶとリンクから取得して遊べます。ファイルを端末の外に送るのは、アリーナであなたが曲を選んだときに、その曲を対戦相手へ渡すときだけです。'}
+          </div>
+        )}
+      </section>
+      <section className="bms-right">
+        <div className="inline-row">
+          {parentOf(place, root) && <button className="btn btn-sm" onClick={back}>← 戻る</button>}
+          <strong>{answers.length > 0 ? `「${asked!.entry.title}」${asked!.f!.state === 'failed' ? `を取得できませんでした: ${asked!.f!.text}` : asked!.f!.state === 'choose' ? 'の書庫を選んでください' : ''}` : searching ? `「${query}」の検索` : labelOf(place, tables)}</strong>
+          <span className="panel-sub">{empty ? 0 : at + 1} / {keys.length}</span>
         </div>
-        {selected && (
-          <button className="btn btn-sm" aria-pressed={selected.favorite} onClick={() => toggleFavorite(selected.md5 || selected.entry!.sha256)}>{selected.favorite ? '★ お気に入りから外す' : '☆ お気に入りに入れる'}</button>
-        )}
-        {selected?.song ? (
-          <BmsDetailPanel key={selected.song.md5} song={selected.song} history={historyOf(selected.song.md5, '')} runs={runs.filter((r) => r.source?.md5 === selected.song!.md5)} onPlay={onPlay} onOpenRun={onOpenRun} />
-        ) : (
-          selected?.entry && <MissingPanel entry={selected.entry} history={historyOf(selected.entry.md5, selected.entry.sha256)} onFetch={() => void fetchAndPlay(selected, selected.entry!)} />
-        )}
-      </div>
+        {empty ? <p className="panel-sub">ここに入る譜面はありません。</p> : null}
+        <BarWheel
+          bars={bars}
+          at={answers.length > 0 ? Math.min(answerAt, answers.length - 1) : at}
+          onAt={(i) => (answers.length > 0 ? setAnswerAt(i) : keys[i] !== undefined && pick(keys[i]))}
+          onKey={onKey}
+          list={question ?? `${placeKey(place)}|${searching}`}
+          label={labelOf(place, tables)}
+          active={mode === 'list'}
+          hint={answers.length > 0 ? '皿 選ぶ　白鍵 決める　黒鍵 やめる'
+            : course ? '皿 選ぶ　白鍵 はじめる　5鍵 足りない曲の配布ページ　2鍵 戻る　START・SELECT オプション'
+              : row ? (row.song ? '皿 選ぶ　1鍵 はじめる　3鍵 難所の練習　5・7鍵 記録とリプレイ　4鍵 並び　6鍵 お気に入り　2鍵 戻る　START・SELECT オプション' : '皿 選ぶ　1鍵 取得して遊ぶ　3鍵 検索　5鍵 曲の配布ページ　7鍵 差分の配布ページ　4鍵 並び　2鍵 戻る')
+                : '皿 選ぶ　白鍵 開く　黒鍵 戻る　START・SELECT オプション'}
+        />
+        {course && <p className="panel-sub">{constraintText(course)}</p>}
+      </section>
     </div>
   );
 }

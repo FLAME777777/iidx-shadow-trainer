@@ -414,6 +414,7 @@ fn main() {
             songs::song_names,
             links::link_fetch,
             links::link_cancel,
+            links::link_open,
             links::archive_unpack,
             window::window_fullscreen,
             window::window_quit

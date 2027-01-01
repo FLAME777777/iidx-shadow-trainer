@@ -41,6 +41,8 @@ export function directUrl(text: string): string {
   // 終わった公開フォルダ（/u/…）は、難易度表も使っている写しから読む
   if (/^dl\.dropbox(usercontent)?\.com$/i.test(u.hostname) && u.pathname.startsWith('/u/')) return `https://dropbox.bms.ms${u.pathname}`;
   if (DROPBOX.test(u.hostname)) u.searchParams.set('dl', '1');
+  // 保存庫は、そのままだと案内のページで包んで返す。中身だけを返す書き方にする
+  if (/^web\.archive\.org$/i.test(u.hostname)) return u.href.replace(/^http:/i, 'https:').replace(/(\/web\/\d{4,14})(?:[a-z]{2}_)?\//i, '$1id_/');
   const id = driveId(u);
   if (id) return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`;
   return u.href;
@@ -78,13 +80,34 @@ export function pageLinks(html: string, pageUrl: string): PageLink[] {
 /** 枠（frame）や自動の転送だけのページが、中身として指す場所 */
 export function innerPages(html: string, pageUrl: string): string[] {
   const at = (tag: string, name: string) => new RegExp(`${name}\\s*=\\s*["']?([^"'\\s>]+)`, 'i').exec(tag)?.[1];
-  const found = [...html.matchAll(/<i?frame\b[^>]*>/gi)].map((m) => at(m[0], 'src'));
+  const found = [...html.matchAll(/<frame\b[^>]*>/gi)].map((m) => at(m[0], 'src'));
+  const beside = new Set([...html.matchAll(/<iframe\b[^>]*>/gi)].map((m) => at(m[0], 'src')));
   for (const [tag] of html.matchAll(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh[^>]*>/gi)) found.push(at(tag, 'url'));
   const { hostname } = new URL(pageUrl);
-  return [...new Set(found.flatMap((raw) => {
+  const small = plain(html.replace(/<(script|style|title)[\s\S]*?<\/\1>/gi, '')).length < 200;
+  if (small) for (const m of html.matchAll(/location(?:\.href)?\s*=\s*["']([^"']+)["']|location\.replace\(\s*["']([^"']+)["']/gi)) found.push(m[1] ?? m[2]);
+  return [...new Set([...found, ...beside].flatMap((raw) => {
     const u = raw ? parse(raw.replaceAll('&amp;', '&'), pageUrl) : null;
-    return u && u.hostname === hostname ? [u.href] : [];
+    // 広告の枠は読まない。転送だけのページと、枠だけのページは、別の場所を指していても開く
+    return u && u.href !== pageUrl && (u.hostname === hostname || (small && !beside.has(raw))) ? [u.href] : [];
   }))].slice(0, 3);
+}
+
+/** 書庫のリンクがないページから、次に開くページ。曲名のリンクか、「ダウンロード」と書かれた、同じ配布元のもの */
+export function nextPages(html: string, pageUrl: string, title: string): string[] {
+  const want = songTitle(title);
+  const { hostname } = new URL(pageUrl);
+  const found: { url: string; score: number }[] = [];
+  for (const m of html.matchAll(/<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi)) {
+    const u = parse((m[1] ?? m[2] ?? m[3]).replaceAll('&amp;', '&').trim(), pageUrl);
+    if (!u || u.hostname !== hostname) continue;
+    u.hash = '';
+    if (u.href === pageUrl.split('#')[0] || /\.(jpe?g|png|gif|mp3|wav|ogg|css|js|pdf|txt)$/i.test(u.pathname)) continue;
+    const text = plain(m[4]);
+    const named = want.length > 1 && squash(text).includes(want);
+    if (named || /^(download|dl|ダウンロード|bms)s?$/i.test(text)) found.push({ url: u.href, score: named ? 1 : 0 });
+  }
+  return [...new Set(found.sort((a, b) => b.score - a.score).map((f) => f.url))].slice(0, 2);
 }
 
 /** Google Drive の「大きくてウイルスを調べられない」という確認の画面。利用者が続けると決めたときに開く場所を返す */
@@ -147,6 +170,17 @@ export function rankLinks(links: readonly PageLink[], title: string, { isDiff = 
   return scored.sort((a, b) => b.score - a.score || a.i - b.i).map(({ link, sure }) => ({ link, sure }));
 }
 
+/** ページの文字。書かれた文字コードに従い、なければ中身から見分ける */
+export function decodePage(bytes: Uint8Array): string {
+  const name = /charset\s*=\s*["']?([\w-]+)/i.exec(new TextDecoder('latin1').decode(bytes.subarray(0, 4096)))?.[1];
+  try {
+    if (name && !/shift|sjis|utf-?8/i.test(name)) return new TextDecoder(name).decode(bytes);
+  } catch {
+    // 知らない名前
+  }
+  return decodeBms(bytes);
+}
+
 const isWanted = (path: string): boolean => isBmsFileName(path) || isSoundName(path);
 
 export type Opened = { kind: 'page'; html: string } | { kind: 'files'; files: StoredFile[] };
@@ -154,7 +188,7 @@ export type Opened = { kind: 'page'; html: string } | { kind: 'files'; files: St
 /** 読んだ中身を開く。画像・動画・プログラムは取り出さない */
 export async function openArchive(bytes: Uint8Array<ArrayBuffer>, name: string, unpack: ((bytes: Uint8Array<ArrayBuffer>) => Promise<StoredFile[]>) | null): Promise<Opened> {
   const kind = kindOf(bytes);
-  if (kind === 'html') return { kind: 'page', html: decodeBms(bytes) };
+  if (kind === 'html') return { kind: 'page', html: decodePage(bytes) };
   if (kind === 'bms') {
     const last = safePath(decodeURIComponentSafe(name.split(/[?#]/)[0].split('/').at(-1) ?? '')) ?? 'chart.bms';
     return { kind: 'files', files: [{ path: isBmsFileName(last) ? last : `${last}.bms`, bytes }] };

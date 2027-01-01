@@ -1,8 +1,10 @@
 import { bmsSongs, soundsFor } from './bmsSongs';
 import type { BmsSong } from './engine/bms/bmsFile';
+import { headerUrlOf, loadTable } from './engine/bms/difficultyTable';
 import type { DifficultyTable, TableEntry } from './engine/bms/difficultyTable';
+import { findWork } from './engine/bms/bmsSearch';
 import { md5 as md5Of } from './engine/bms/md5';
-import { chartsIn, innerPages, isOneSong, joinDiff, mustOpenByHand, pageLinks, rankLinks, songTitle } from './engine/bms/songLink';
+import { chartsIn, innerPages, isDrive, isOneSong, joinDiff, mustOpenByHand, nextPages, pageLinks, rankLinks, songTitle } from './engine/bms/songLink';
 import type { PageLink } from './engine/bms/songLink';
 import { readStored } from './engine/bms/songStore';
 import type { StoredFile } from './engine/bms/songStore';
@@ -11,8 +13,7 @@ import { listTables } from './engine/bms/tableStore';
 import { storageKey } from './engine/identity';
 import { LiveStore } from './liveStore';
 import { storage } from './platform/storage';
-import { addSong, checkRoom, inTurn, readLink, sha256Of, storedSongs } from './storedSongs';
-import type { OnProgress } from './storedSongs';
+import { addSong, checkRoom, inTurn, readAlive, readLink, readText, sha256Of, storedSongs } from './storedSongs';
 
 /** 難易度表から選んだ、持っていない譜面を、表のリンクから手に入れる（LINK-005〜008） */
 export interface TableFetch {
@@ -93,7 +94,6 @@ class NotThere extends Error {}
 async function obtain(entry: TableEntry, tables: Tables, show: (next: Partial<TableFetch>) => void, stop: AbortSignal, wait: <T>(shown: Partial<TableFetch>) => Promise<T>): Promise<void> {
   checkRoom();
   const { base, diff } = sourcesOf(entry, tables);
-  if (base.length + diff.length === 0) throw new Error('この譜面は、難易度表に入手先が書かれていません');
   const byHand: PageLink[] = [];
   const problems: string[] = [];
   const isWanted = async (f: StoredFile) => isBmsFileName(f.path) && (entry.md5 ? md5Of(f.bytes) === entry.md5 : (await sha256Of(f.bytes)) === entry.sha256);
@@ -114,11 +114,30 @@ async function obtain(entry: TableEntry, tables: Tables, show: (next: Partial<Ta
     return said !== null && said !== undefined;
   };
 
+  /** 同じ場所は1度だけ読む。先に読み始めておいて、あとで受け取ることもできる */
+  const reads = new Map<string, ReturnType<typeof readLink>>();
+  let watching = '';
+  let label = '';
+  const begin = (url: string, from?: string, how = readAlive) => {
+    const known = reads.get(url);
+    if (known) return known;
+    const mine = how(url, (done, total) => {
+      if (watching === url) show({ text: label, done, total });
+    }, ask, stop, from);
+    reads.set(url, mine);
+    mine.catch(() => undefined);
+    return mine;
+  };
+  const read = (url: string, from?: string, how = readAlive) => {
+    watching = url;
+    show({ text: label });
+    return begin(url, from, how);
+  };
+  const page = (at: string): PageLink => ({ url: at, text: '配布元のページ', near: '', tail: '', direct: false });
+
   /** 1つの場所から、good を満たすものを探す。ページなら、中の候補を順に試す */
-  const search = async <T>(url: string, what: string, isDiff: boolean, good: (files: StoredFile[]) => Promise<T | null>): Promise<T | null> => {
-    const progress: OnProgress = (done, total) => show({ text: what, done, total });
-    show({ text: what });
-    const page = (at: string): PageLink => ({ url: at, text: '配布元のページ', near: '', tail: '', direct: false });
+  const search = async <T>(url: string, what: string, isDiff: boolean, good: (files: StoredFile[]) => Promise<T | null>, depth = 0): Promise<T | null> => {
+    label = what;
     if (mustOpenByHand(url)) {
       byHand.push({ ...page(url), text: what });
       problems.push('確認の画面や専用の仕組みがある置き場所なので、直接読めません');
@@ -126,7 +145,7 @@ async function obtain(entry: TableEntry, tables: Tables, show: (next: Partial<Ta
     }
     let first;
     try {
-      first = await readLink(url, progress, ask, stop);
+      first = await read(url);
     } catch (e) {
       if (stop.aborted) throw e;
       byHand.push(page(url));
@@ -134,44 +153,84 @@ async function obtain(entry: TableEntry, tables: Tables, show: (next: Partial<Ta
       return null;
     }
     if (first.opened.kind === 'files') return good(first.opened.files);
+    const { html } = first.opened;
+    const at = first.got.url;
 
-    let found = pageLinks(first.opened.html, first.got.url);
-    if (found.length === 0) {
-      for (const inner of innerPages(first.opened.html, first.got.url)) {
-        const next = await readLink(inner, progress, ask, stop).catch(() => null);
+    // 差分の置き場所として、作者の難易度表が書かれていることがある。曲名は表の情報の中にしかない
+    if (depth === 0 && headerUrlOf(html, at)) {
+      const table = await loadTable(at, (u) => (u === at ? Promise.resolve(html) : readText(u, stop, true))).catch(() => null);
+      const row = table?.entries.find((e) => (entry.md5 && e.md5 === entry.md5) || (entry.sha256 && e.sha256 === entry.sha256)) ?? table?.entries.find((e) => e.title === entry.title);
+      const next = row && ((isDiff && row.urlDiff) || row.url);
+      if (next && next !== url) return search(next, what, isDiff, good, 1);
+    }
+
+    let found = pageLinks(html, at);
+    const more = async (pages: string[]) => {
+      for (const inner of pages) {
+        const next = await read(inner, at).catch(() => null);
+        if (stop.aborted) throw new Error('読み込みをやめました');
         if (next?.opened.kind === 'page') found = [...found, ...pageLinks(next.opened.html, next.got.url)];
       }
-    }
-    byHand.push(page(first.got.url), ...found.filter((l) => !l.direct));
+    };
+    if (found.length === 0) await more(innerPages(html, at));
+    const oneSong = isOneSong(html, at, entry.title);
+    const rank = () => rankLinks(found, entry.title, { isDiff, oneSong });
+    // 曲の一覧のページなら、その曲のページへ1段だけ進む
+    if (!rank().some((r) => r.sure)) await more(nextPages(html, at, entry.title));
+    byHand.push(page(at), ...found.filter((l) => !l.direct));
     if (found.length === 0) problems.push('配布ページの中に、書庫へのリンクが見つかりません');
     else if (found.every((l) => !l.direct)) problems.push('配布ページのリンク先は、直接読めない置き場所です');
-    const attempt = async (link: PageLink) => {
+    const dead: PageLink[] = [];
+    const attempt = async (link: PageLink, how = readAlive) => {
       try {
-        const { opened } = await readLink(link.url, progress, ask, stop);
+        const { opened } = await read(link.url, at, how);
         const got = opened.kind === 'files' ? await good(opened.files) : null;
         if (!got) problems.push(opened.kind === 'files' ? '読んだ書庫は、別の曲でした' : 'リンクの先は、書庫ではありませんでした');
         return got;
       } catch (e) {
         if (stop.aborted) throw e;
-        problems.push(e instanceof Error ? e.message : String(e));
+        reads.delete(link.url);
+        if (how === readLink) dead.push(link);
+        else problems.push(e instanceof Error ? e.message : String(e));
         return null;
       }
     };
-    const ranked = rankLinks(found, entry.title, { isDiff, oneSong: isOneSong(first.opened.html, first.got.url, entry.title) });
+    const ranked = rank();
     const tried = new Set<string>();
     for (const { link } of ranked.filter((r) => r.sure).slice(0, AUTO_TRIES)) {
       tried.add(link.url);
+      const got = await attempt(link, readLink);
+      if (got) return got;
+    }
+    // 今ある所がどれもだめなら、消えた所の控えを探す
+    for (const link of dead) {
       const got = await attempt(link);
       if (got) return got;
     }
-    // どれか分からないときは、当てずっぽうで落とさず、利用者に選んでもらう
-    let rest = ranked.map((r) => r.link).filter((l) => !tried.has(l.url));
-    while (rest.length > 0) {
-      const picked = await wait<PageLink | null>({ state: 'choose', text: what, links: rest });
-      if (!picked) return null;
-      const got = await attempt(picked);
+    // どれか分からないときは、当てずっぽうで落とさず、あとで利用者に選んでもらう
+    const rest = ranked.map((r) => r.link).filter((l) => !tried.has(l.url));
+    if (rest.length > 0) later.push(async () => {
+      let left = rest;
+      while (left.length > 0) {
+        const picked = await wait<PageLink | null>({ state: 'choose', text: what, links: left });
+        if (!picked) return null;
+        label = what;
+        const got = await attempt(picked);
+        if (got) return got;
+        left = left.filter((l) => l.url !== picked.url);
+      }
+      return null;
+    });
+    return null;
+  };
+  /** 自動で決められなかった候補。ほかの場所もだめだったときだけ聞く */
+  let later: (() => Promise<unknown>)[] = [];
+  const askLater = async <T>(): Promise<T | null> => {
+    const questions = later;
+    later = [];
+    for (const q of questions) {
+      const got = (await q()) as T | null;
       if (got) return got;
-      rest = rest.filter((l) => l.url !== picked.url);
     }
     return null;
   };
@@ -181,6 +240,8 @@ async function obtain(entry: TableEntry, tables: Tables, show: (next: Partial<Ta
   const wantedDiff = async (): Promise<StoredFile[] | null> => {
     if (diffFiles !== undefined) return diffFiles;
     diffFiles = null;
+    const before = later;
+    later = [];
     for (const url of diff) {
       if (base.includes(url)) continue;
       diffFiles = await search(url, '差分の譜面を取得しています', true, async (files) => {
@@ -190,6 +251,8 @@ async function obtain(entry: TableEntry, tables: Tables, show: (next: Partial<Ta
       });
       if (diffFiles) break;
     }
+    diffFiles ??= await askLater<StoredFile[]>();
+    later = before;
     return diffFiles;
   };
   const complete = async (files: StoredFile[]): Promise<StoredFile[] | null> => {
@@ -217,19 +280,37 @@ async function obtain(entry: TableEntry, tables: Tables, show: (next: Partial<Ta
     }
   }
 
+  // 差分は小さいので、曲を待つ間に読んでおく。確認のいる場所は、順番が来てから
+  const early = diff.find((u) => !base.includes(u) && !mustOpenByHand(u) && !isDrive(u));
+  if (early) void begin(early).catch(() => undefined);
+
   let nearly: { files: StoredFile[]; url: string } | null = null;
-  for (const url of base) {
-    const found = await search<{ files: StoredFile[]; whole: boolean }>(url, '曲を取得しています', false, async (got) => {
-      const files = await complete(got);
-      if (files) return { files, whole: true };
-      // 曲は合っているのに、譜面だけがない。ほかの候補がだめだったときのために、覚えておく
-      if ((await chartsIn(got)).some((c) => songTitle(c.title) === songTitle(entry.title))) nearly ??= { files: got, url };
-      // 足りないのが差分なら、同じ曲の別の形式を落としても増えない
-      return nearly && diff.length > 0 ? { files: got, whole: false } : null;
-    });
+  type Found = { files: StoredFile[]; whole: boolean };
+  const whole = async (got: StoredFile[], url: string): Promise<Found | null> => {
+    const files = await complete(got);
+    if (files) return { files, whole: true };
+    // 曲は合っているのに、譜面だけがない。ほかの候補がだめだったときのために、覚えておく
+    if ((await chartsIn(got)).some((c) => songTitle(c.title) === songTitle(entry.title))) nearly ??= { files: got, url };
+    // 足りないのが差分なら、同じ曲の別の形式を落としても増えない
+    return nearly && diff.length > 0 ? { files: got, whole: false } : null;
+  };
+  // 書庫そのもの → BMS SEARCH に登録された配布先 → 配布ページ、の順。ページを開いて探す手間を省く
+  const isFile = (u: string) => /\.(zip|rar|7z|lzh)([?#]|$)/i.test(u);
+  const places = async function* () {
+    yield* base.filter(isFile);
+    show({ text: '配布先を調べています' });
+    const work = await findWork({ ...entry, url: base[0] ?? '' }, (u) => readText(u, stop)).catch(() => null);
+    if (stop.aborted) throw new Error('読み込みをやめました');
+    yield* work?.downloads.map((d) => d.url).filter((u) => !base.includes(u)).slice(0, 3) ?? [];
+    yield* base.filter((u) => !isFile(u));
+  };
+  for await (const url of places()) {
+    const found = await search<Found>(url, '曲を取得しています', false, (got) => whole(got, url));
     if (found?.whole) return keep(found.files, url);
-    if (nearly) break;
+    if (nearly && diff.length > 0) break;
   }
+  const chosen = nearly ? null : await askLater<Found>();
+  if (chosen?.whole) return keep(chosen.files, base[0] ?? null);
   // 差分の書庫に、曲の音まで入っていることがある
   const only = await wantedDiff();
   if (only && only.length > 1 && base.length === 0) return keep(only, diff[0]);
@@ -239,7 +320,7 @@ async function obtain(entry: TableEntry, tables: Tables, show: (next: Partial<Ta
     problems.push('曲は取得して選曲の一覧に入れましたが、表と同じ譜面が入っていません（配布元で譜面が変わったか、差分が手に入りません）');
   }
   const seen = new Set<string>();
-  throw Object.assign(new NotThere([...new Set(problems)].slice(-2).join('。') || '曲が見つかりませんでした'), { links: byHand.filter((l) => !seen.has(l.url) && seen.add(l.url)).slice(0, 6) });
+  throw Object.assign(new NotThere([...new Set(problems)].slice(-2).join('。') || '難易度表に入手先がなく、BMS SEARCH にも配布先が見つかりませんでした'), { links: byHand.filter((l) => !seen.has(l.url) && seen.add(l.url)).slice(0, 6) });
 }
 
 /** 選んだ譜面を手に入れる。持っていれば、すぐに返す。同じ譜面を続けて頼んでも、取りに行くのは1回 */

@@ -10,7 +10,7 @@ import { setSoundDevice, setSoundOutput } from '../platform/sound';
 import { setStore } from '../platform/storage';
 import { startNativeClock } from './nativeClock';
 import { nativeFolders } from './nativeFolders';
-import { nativeLinks } from './nativeLinks';
+import { nativeLinks, openLinksOutside } from './nativeLinks';
 import { openNativeInput } from './nativeInput';
 import { openNativeSound } from './nativeSound';
 import { createNativeStore } from './nativeStore';
@@ -50,5 +50,6 @@ input.listenKeys({
 const folders = createSongFolders(nativeFolders, (files) => requestLibrary('scan', files));
 setSongFolders(folders);
 setLinks(nativeLinks);
+openLinksOutside();
 await import('../main');
 await folders.start();
