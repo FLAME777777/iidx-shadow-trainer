@@ -57,12 +57,12 @@ export const saveAutoUpdate = (on: boolean): Promise<void> =>
 /** 自動更新の間隔。公開元に負担をかけないよう、1つの表につき1日1回まで */
 const UPDATE_INTERVAL_MS = 24 * 3_600_000;
 
-/** ファイルから入れた表には読み込み元がないので、更新しない */
-export const needsUpdate = (table: Pick<DifficultyTable, 'source' | 'fetchedAt'>, now: number): boolean =>
-  !table.source.startsWith('file:') && now - table.fetchedAt >= UPDATE_INTERVAL_MS;
+/** 段位を読む前の版が保存した表は、すぐに読み直す。ファイルから入れた表には読み込み元がないので、更新しない */
+export const needsUpdate = (table: Pick<DifficultyTable, 'source' | 'fetchedAt' | 'courses'>, now: number): boolean =>
+  !table.source.startsWith('file:') && (table.courses === undefined || now - table.fetchedAt >= UPDATE_INTERVAL_MS);
 
 export const sameContents = (a: DifficultyTable, b: DifficultyTable): boolean =>
-  JSON.stringify([a.name, a.symbol, a.levels, a.entries]) === JSON.stringify([b.name, b.symbol, b.levels, b.entries]);
+  JSON.stringify([a.name, a.symbol, a.levels, a.entries, a.courses]) === JSON.stringify([b.name, b.symbol, b.levels, b.entries, b.courses]);
 
 /** 古くなった表を1つずつ読み直す */
 export async function updateOldTables(onProgress: (p: SeedProgress) => void, now = Date.now()): Promise<void> {

@@ -38,6 +38,8 @@ interface ResultViewProps {
   /** 遊んだ直後だけ。難しさや譜面を選ぶ画面へ戻る */
   onChooseAgain?: () => void;
   chooseLabel?: string;
+  /** 段位の途中。やり直しはできず、次の曲か、コースの結果へ進む */
+  course?: { name: string; stage: number; stages: number } | null;
 }
 
 const LANE_LABELS = ['皿', '1鍵', '2鍵', '3鍵', '4鍵', '5鍵', '6鍵', '7鍵'];
@@ -84,6 +86,7 @@ export function ResultView({
   onResetBreakTimer,
   onClose,
   onChooseAgain,
+  course,
   chooseLabel,
 }: ResultViewProps) {
   /** 遊んだ直後は、重ねた窓ではなく1つの画面として出す */
@@ -169,8 +172,19 @@ export function ResultView({
           </div>
           {page ? (
             <div className="inline-row">
-              <button className="btn btn-sm" onClick={onChooseAgain}>{chooseLabel}（黒鍵 / Esc）</button>
-              <button className="btn btn-sm btn-primary" onClick={onClose}>始める前の画面へ（白鍵 / Enter）</button>
+              {course ? (
+                <>
+                  <strong>{course.name}　{course.stage} / {course.stages} 曲目</strong>
+                  <button className="btn btn-sm btn-primary" onClick={onClose}>{course.stage < course.stages && !snapshot.gaugeDead && !result.stopped ? '次の曲へ' : 'コースの結果へ'}（どの鍵盤でも / Enter）</button>
+                </>
+              ) : result.source && chooseLabel?.startsWith('選曲') ? (
+                <button className="btn btn-sm btn-primary" onClick={onClose}>{chooseLabel}（どの鍵盤でも / Enter）</button>
+              ) : (
+                <>
+                  <button className="btn btn-sm" onClick={onChooseAgain}>{chooseLabel}（黒鍵 / Esc）</button>
+                  <button className="btn btn-sm btn-primary" onClick={onClose}>始める前の画面へ（白鍵 / Enter）</button>
+                </>
+              )}
             </div>
           ) : (
             <button className="btn btn-sm" onClick={onClose}>
@@ -451,7 +465,7 @@ export function ResultView({
             {formatDuration(continuousPlaySec)}）
           </span>
           <div className="inline-row">
-            {!playedAt && (
+            {!playedAt && !course && (
               <>
                 <button className="btn btn-sm" onClick={onOpenAnalytics}>
                   系統別分析を見る

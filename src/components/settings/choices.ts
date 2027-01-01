@@ -1,7 +1,7 @@
 import type { ChartMode, MixableMode, PlacementOption } from '../../engine/types';
 
 /** 設定のカテゴリ */
-export type ControlTab = 'basic' | 'generator' | 'display' | 'sound' | 'share';
+export type ControlTab = 'generator' | 'display' | 'sound' | 'share';
 
 /** 同時に狙える傾向の数。増やすほど1つあたりが薄まり、狙いが外れやすくなる。 */
 export const MAX_TARGET_TAGS = 3;

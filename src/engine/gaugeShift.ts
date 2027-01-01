@@ -15,9 +15,10 @@ export type KeptShift = MovingShift | 'freeze';
 export const keepsShift = (v: unknown): v is KeptShift => v === 'groove' || v === 'best' || isMatchShift(v);
 
 /** 下から上へ。beatoraja の並び（AID-011） */
-export const GAUGE_LADDER: readonly GaugeType[] = ['assist-easy', 'easy', 'normal', 'hard', 'ex-hard'];
-export const GAUGE_LABELS: Record<GaugeType, string> = { 'assist-easy': 'ASSIST EASY', easy: 'EASY', normal: 'NORMAL', hard: 'HARD', 'ex-hard': 'EX-HARD' };
-export const isGaugeType = (v: unknown): v is GaugeType => GAUGE_LADDER.includes(v as GaugeType);
+export type LadderGauge = Exclude<GaugeType, 'class'>;
+export const GAUGE_LADDER: readonly LadderGauge[] = ['assist-easy', 'easy', 'normal', 'hard', 'ex-hard'];
+export const GAUGE_LABELS: Record<GaugeType, string> = { 'assist-easy': 'ASSIST EASY', easy: 'EASY', normal: 'NORMAL', hard: 'HARD', 'ex-hard': 'EX-HARD', class: '段位' };
+export const isGaugeType = (v: unknown): v is GaugeType => v === 'class' || GAUGE_LADDER.includes(v as LadderGauge);
 export const SELECT_GAUGES: readonly SelectGauge[] = ['normal', 'hard', 'ex-hard'];
 export const isSelectGauge = (v: unknown): v is SelectGauge => SELECT_GAUGES.includes(v as SelectGauge);
 
@@ -30,9 +31,10 @@ export const isCleared = (gauge: GaugeType, value: number): boolean => value > 0
 export type GaugeFloor = 'normal' | 'assist-easy';
 
 /** 今のゲージの値（0 はなくなったもの）から、使うゲージを選ぶ。下がるだけでなく、値が基準に戻れば上がる */
-export function pickGauge(shift: MovingShift, selected: GaugeType, values: Readonly<Record<GaugeType, number>>, floor: GaugeFloor = 'assist-easy'): GaugeType {
+export function pickGauge(shift: MovingShift, selected: GaugeType, values: Readonly<Record<LadderGauge, number>>, floor: GaugeFloor = 'assist-easy'): GaugeType {
+  if (selected === 'class') return selected;
   if (shift === 'groove') return values[selected] > 0 ? selected : 'normal';
-  const top = shift === 'best' ? GAUGE_LADDER.length : GAUGE_LADDER.indexOf(selected) + 1;
+  const top = shift === 'best' ? GAUGE_LADDER.length : GAUGE_LADDER.indexOf(selected as LadderGauge) + 1;
   return GAUGE_LADDER.slice(GAUGE_LADDER.indexOf(floor), top).findLast((g) => isCleared(g, values[g])) ?? floor;
 }
 

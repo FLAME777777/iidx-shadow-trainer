@@ -21,7 +21,7 @@ const session = async (work) => {
   };
   await work(look, f11, app);
   // 書き終わった大きさと場所を残して閉じる
-  void app.run(`await invoke('window_quit')`);
+  void app.run(`await invoke('window_quit')`).catch(() => undefined);
   await Promise.race([app.exited, sleep(3000)]);
   app.app.kill();
   await sleep(500);

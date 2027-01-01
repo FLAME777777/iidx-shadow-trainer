@@ -65,6 +65,7 @@ describe('アプリの中に置く曲', () => {
     const page = text('<html><a href="song.rar">DL</a></html>');
     const host = (files: { path: string; bytes: Uint8Array<ArrayBuffer> }[]): LinkHost => ({
       cancel: noop,
+      open: () => Promise.resolve(),
       fetch: (url) => Promise.resolve({ url, type: '', bytes: url.endsWith('.rar') ? text('Rar!') : page }),
       unpack: () => Promise.resolve(files),
     });

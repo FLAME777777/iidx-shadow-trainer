@@ -1,11 +1,10 @@
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { useRef, useState } from 'react';
-import type { ControlTab } from '../components/settings/choices';
 import type { HandclapEngine } from '../engine/audio';
 import { ClockMap } from '../engine/clock';
 import type { FrameLog } from '../engine/frameLog';
 import { beatToTimeMs } from '../engine/generator';
-import type { HoldMenu } from '../engine/holdMenu';
+import type { SettingsMenu } from '../engine/settingsMenu';
 import { canPause } from '../engine/pauseRule';
 import type { PlaySession } from '../engine/playSession';
 import type { RunBundle, RunOutcome } from '../engine/runTypes';
@@ -19,8 +18,7 @@ interface PlaybackInput {
   audioRef: RefObject<HandclapEngine | null>;
   session: PlaySession;
   setIsPlaying: Dispatch<SetStateAction<boolean>>;
-  menu: HoldMenu;
-  setActiveTab: Dispatch<SetStateAction<ControlTab>>;
+  menu: SettingsMenu;
   matchRef: RefObject<LiveMatch | null>;
   chartRef: RefObject<ChartData>;
   pendingChangesRef: RefObject<number>;
@@ -41,7 +39,6 @@ export function usePlayback({
   session,
   setIsPlaying,
   menu,
-  setActiveTab,
   matchRef,
   chartRef,
   pendingChangesRef,
@@ -87,7 +84,6 @@ export function usePlayback({
   const beginStartPause = () => {
     cancelWaitingStart();
     menu.set(false);
-    setActiveTab('basic');
     startPauseRef.current.begin();
     cancelStartRef.current = () => {};
     setIsPausing(true);

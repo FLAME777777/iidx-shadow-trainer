@@ -63,7 +63,7 @@ export function ControllerBar({
       ) : (
       <div className="shortcut-chips">
         <span>
-          <span className="kbd">停止中 E1</span>設定
+          <span className="kbd">停止中 E1・E2</span>押している間 オプション
         </span>
         <span>
           <span className="kbd">プレイ中 E1連打</span>SUD+切替(FHS再同期)

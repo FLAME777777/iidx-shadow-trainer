@@ -1,5 +1,5 @@
-import { useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { KeyboardEvent, RefObject } from 'react';
+import { useContext, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { KeyboardEvent } from 'react';
 import { bmsSongs, loadOwnChart } from '../bmsSongs';
 import { RULERS } from '../engine/ability/domains';
 import type { Domain } from '../engine/ability/domains';
@@ -26,6 +26,7 @@ import { LAMP_COLORS } from './LampBar';
 import { DrillPage } from './DrillPage';
 import { WeakPractice } from './WeakPractice';
 import { glide, nearest, useWheelPosition } from './useGlide';
+import { EDGE, useRoom } from './useRoom';
 
 const MAX_ROWS = 200;
 /** ホイールで、選んだ曲の上下に見せる数 */
@@ -33,28 +34,10 @@ const AROUND = 14;
 /** 1曲の帯の高さ（px）と、選んでいない帯を右へ下げる幅 */
 const BAR = 34;
 const INDENT = 28;
-/** 枠の下の余白（px）と、リストの下に置く操作の説明の高さ */
-const EDGE = 30;
+/** リストの下に置く操作の説明の高さ（px） */
 const HINT = 34;
 
 /** その場所から、下に below を残して使える高さ（px）。上にある操作欄の行数が変わっても、画面の大きさが変わっても測り直す */
-function useRoom(ref: RefObject<HTMLElement | null>, below = EDGE): number {
-  const [room, setRoom] = useState(480);
-  useLayoutEffect(() => {
-    const measure = () => {
-      const box = ref.current;
-      const home = box?.closest('.home-container');
-      if (box && home) setRoom(Math.max(240, Math.floor(home.getBoundingClientRect().bottom - box.getBoundingClientRect().top - home.scrollTop - below)));
-    };
-    measure();
-    const watch = new ResizeObserver(measure);
-    watch.observe(document.documentElement);
-    const above = ref.current?.closest('.panel');
-    if (above) watch.observe(above);
-    return () => watch.disconnect();
-  }, [ref, below]);
-  return room;
-}
 const WORTH = ['－', '△', '○', '◎'];
 const KIND_NAMES = { A: 'ANOTHER', L: 'LEGGENDARIA' } as const;
 const day = (at: number) => new Date(at).toLocaleDateString('ja-JP');

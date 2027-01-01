@@ -4,8 +4,6 @@ import { CalibrationModal } from './components/CalibrationModal';
 import type { CalibrationTapHandler } from './components/CalibrationModal';
 import { ControllerModal } from './components/ControllerModal';
 import { PLACEMENT_OPTIONS } from './components/placementOptions';
-import { QuickOptions } from './components/QuickOptions';
-import type { QuickItem } from './components/QuickOptions';
 import { HomeView } from './components/HomeView';
 import type { HomeTab } from './components/HomeView';
 import { BestLane } from './components/BestLane';
@@ -27,7 +25,7 @@ import { input } from './platform/input';
 import { onClosing } from './platform/closing';
 import { soundDevice } from './platform/sound';
 import { FrameLog } from './engine/frameLog';
-import { HoldMenu } from './engine/holdMenu';
+import { SettingsMenu } from './engine/settingsMenu';
 import { loadKeyboard, saveKeyboard } from './engine/keyboard';
 import type { KeyboardMapping } from './engine/keyboard';
 import { loadFrameReports, saveFrameReport } from './engine/frameReports';
@@ -35,6 +33,7 @@ import { buildPlayChart } from './engine/playChart';
 import { APP_NAME } from './engine/identity';
 import { startSeedingTables } from './engine/bms/tableLoader';
 import { loadStoredSongs } from './storedSongs';
+import { loadEdits } from './editedSongs';
 import { keepStorage } from './platform/database';
 import { configBandLabel, getLevelMeta } from './engine/levels';
 import { GENERATOR_VERSION } from './engine/limits';
@@ -57,8 +56,8 @@ import type { DecodedShareResult } from './engine/share';
 import type {
   ChartData,
   CountermeasureLaunchSpec,
-  SelectGauge,
   JudgeLiveSnapshot,
+  PlacementOption,
   PlayResultPayload,
   PlaySettings,
   SavedChartItem,
@@ -96,6 +95,14 @@ import { usePlayClock } from './app/usePlayClock';
 import { usePlayKeys } from './app/usePlayKeys';
 import { usePlayLoop } from './app/usePlayLoop';
 import type { PadContext } from './app/padActions';
+import { CourseResultView } from './components/CoursePanel';
+import { recordCourse } from './courseRecords';
+import { allowedPlacement, courseResult } from './engine/course';
+import type { Course, CourseResult, StageScore } from './engine/course';
+import { pressFocus, pressMarked } from './app/focusNav';
+import { useOptionMenu } from './app/useOptionMenu';
+import { OptionMenu } from './components/OptionMenu';
+import type { OptionPanel } from './engine/gamepad';
 import { useArenaMatch } from './app/useArenaMatch';
 import { useBestRun } from './app/useBestRun';
 import { usePlayback } from './app/usePlayback';
@@ -104,8 +111,16 @@ import { useOwnSetup } from './app/useOwnSetup';
 /** 1080p の画面での、ハイスピードの目盛りの幅と、判定ラインから上端までの高さ */
 const HS_LIST_W = 146;
 const HS_LIST_UP = 423;
-const TAB_NAMES: Record<ControlTab, string> = { basic: '基本', generator: '譜面・16段階Lv', display: '判定・表示・詳細', sound: 'サウンド・校正', share: '保存・共有コード' };
-const GAUGE_ORDER: { id: SelectGauge; label: string }[] = [{ id: 'normal', label: 'NORMAL' }, { id: 'hard', label: 'HARD' }, { id: 'ex-hard', label: 'EX-HARD' }];
+const TAB_NAMES: Record<ControlTab, string> = { generator: '譜面・16段階Lv', display: '判定・表示・詳細', sound: 'サウンド・校正', share: '保存・共有コード' };
+
+/** 挑戦中の段位。own は、始める前に選んでいた配置 */
+interface CourseRun {
+  course: Course;
+  charts: ChartData[];
+  at: number;
+  stages: StageScore[];
+  own: PlacementOption;
+}
 
 /** リザルトが出てから、鍵盤での移動を受け付けるまでの時間。打ち終わりの連打で閉じてしまうのを防ぐ */
 const RESULT_GUARD_MS = 1000;
@@ -113,13 +128,17 @@ const RESULT_GUARD_MS = 1000;
 export default function App() {
   const [view, setView] = useState<'home' | 'play'>('home');
   const [homeInitialTab, setHomeInitialTab] = useState<HomeTab>('hub');
-  const [activeTab, setActiveTab] = useState<ControlTab>('basic');
+  const [activeTab, setActiveTab] = useState<ControlTab>('display');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [menu] = useState(() => new HoldMenu(setMenuOpen));
-  const menuRef = useRef<HTMLElement | null>(null);
+  /** コントローラーで、ホームの中の画面を1つ戻った回数 */
+  const [homeBack, setHomeBack] = useState(0);
+  const [menu] = useState(() => new SettingsMenu(setMenuOpen));
   /** E1（START）を押している間 */
   const startHeldStore = useLiveStore(() => false);
   const enterHeldRef = useRef(false);
+  /** 挑戦中の段位と、終わった段位の結果 */
+  const [courseRun, setCourseRun] = useState<CourseRun | null>(null);
+  const [courseResultShown, setCourseResult] = useState<CourseResult | null>(null);
   /** 曲を途中で終わらせた直後の「STAGE FAILED」 */
   const [stageFailed, setStageFailed] = useState(false);
   /** 選曲から始めた BMS。null なら、下の設定から生成した譜面を流す */
@@ -164,7 +183,6 @@ export default function App() {
   const [frameLog] = useState(() => new FrameLog());
   const [frameReports, setFrameReports] = useState(loadFrameReports);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const controlSectionRef = useRef<HTMLElement | null>(null);
   const audioRef = useRef<HandclapEngine | null>(null);
   if (!audioRef.current) audioRef.current = new HandclapEngine();
 
@@ -217,6 +235,7 @@ export default function App() {
   // 選んである難易度表の足りないものを読み、古い表を更新する。選ぶ前は何も読まない
   useEffect(startSeedingTables, []);
   useEffect(() => void loadStoredSongs(), []);
+  useEffect(() => void loadEdits(), []);
   useEffect(() => void keepStorage(), []);
 
   const { judgeSkins, suddenMediaRef, liftMediaRef, judgeSkinsRef, suddenMedia, liftMedia, mediaError, handleUploadCoverMedia, handleClearCoverMedia, handleUploadJudgeSkin, handleClearJudgeSkin, customKeyFileName, handleImportAudio, handleDeleteCustomAudio, customScratchFileName, audioError } = useSkins({ audioRef, setSettings });
@@ -277,7 +296,7 @@ export default function App() {
   const showCalibrationModalRef = useRef(showCalibrationModal);
   showCalibrationModalRef.current = showCalibrationModal;
   /** 譜面の上に、リザルトやリプレイを開いている */
-  const overlayOpen = playResult !== null || replayBundle !== null || savedRun !== null;
+  const overlayOpen = playResult !== null || replayBundle !== null || savedRun !== null || courseResultShown !== null;
   const overlayRef = useRef(overlayOpen);
   overlayRef.current = overlayOpen;
   const loopRangeRef = useRef<{ start: number | null; end: number | null }>({
@@ -340,6 +359,14 @@ export default function App() {
   /** stopped は、曲の途中で終わらせたとき。記録は中断のまま、画面には FAILED と出す */
   const openResultModal = (outcome: RunOutcome, stopped = false) => {
     const curChart = chartRef.current;
+    if (courseRun) {
+      const s = session.judge.getSnapshot();
+      const notes = curChart.notes.reduce((n, x) => n + (x.type === 1 ? 2 : 1), 0);
+      setCourseRun({ ...courseRun, stages: [...courseRun.stages, {
+        title: curChart.source?.title ?? '', exScore: s.exScore, maxEx: notes * 2,
+        bp: s.counts.BAD + s.counts.POOR + (notes - s.judgedCount), gauge: s.gauge, maxCombo: session.judge.linked.longest, passed: outcome === 'full' && !s.gaugeDead,
+      }] });
+    }
     const { estimatedHz, isLowRefreshWarning } = frameMonitorRef.current.getStats();
     setResultRun(lastRunRef.current);
     setPlayResult(
@@ -378,7 +405,7 @@ export default function App() {
     arenaClient.send({ type: 'retire' });
   };
 
-  const { pausable, endSong, pausePlayback, startPlayback, cancelStartRef, togglePlay, holdCountdown, endStartPause, startPoint, startPauseRef, cancelWaitingStart, isPreparing, isPausing } = usePlayback({ retireMatch, audioRef, session, setIsPlaying, menu, setActiveTab, matchRef, chartRef, pendingChangesRef, bmsSoundPendingRef, loopRangeRef, setLiveJudge, settingsRef, liveRateRef, clockMapRef, lastRunRef, frameLog });
+  const { pausable, endSong, pausePlayback, startPlayback, cancelStartRef, togglePlay, holdCountdown, endStartPause, startPoint, startPauseRef, cancelWaitingStart, isPreparing, isPausing } = usePlayback({ retireMatch, audioRef, session, setIsPlaying, menu, matchRef, chartRef, pendingChangesRef, bmsSoundPendingRef, loopRangeRef, setLiveJudge, settingsRef, liveRateRef, clockMapRef, lastRunRef, frameLog });
 
   // 開始の合図が届いたら、部屋の譜面と設定に切り替える。実際に始めるのは、譜面ができてから
   const { room, myId } = arenaState;
@@ -388,6 +415,8 @@ export default function App() {
 
   /** 配置を引き直したあと、新しい譜面ができたらすぐに始める */
   const quickStartRef = useRef(false);
+  /** 譜面創作モードから、途中の小節を試すときの時刻 */
+  const testFromRef = useRef(0);
   const retrySame = () => {
     if (drawPlacement) return retryShuffled();
     setPlayResult(null);
@@ -404,6 +433,11 @@ export default function App() {
   useEffect(() => {
     if (!quickStartRef.current) return;
     quickStartRef.current = false;
+    if (testFromRef.current > 0) {
+      audioRef.current?.seek(testFromRef.current, chart.notes);
+      session.restart('seek', testFromRef.current);
+      testFromRef.current = 0;
+    }
     actionsRef.current.togglePlay();
   }, [chart]);
 
@@ -444,6 +478,8 @@ export default function App() {
   const stageShownRef = useRef(stageShown);
   stageShownRef.current = stageShown;
   const quickRetry = (kind: Retry) => {
+    // 段位は、やり直しができない（beatoraja と同じ）
+    if (courseRun) return nextStage();
     setStageFailed(false);
     if (kind === 'shuffled' && RANDOM_PLACEMENTS.includes(settings.placement)) retryShuffled();
     else retrySame();
@@ -466,24 +502,32 @@ export default function App() {
     closeResult();
     handleReset();
   };
-  /** リザルトで鍵盤が押されたとき。黒鍵は選び直し、白鍵はプレイ前の画面。5鍵と7鍵は、押し続けるとやり直し。打ち終わりの連打では動かさない */
+  /** BMS は選曲の同じ位置へ、生成した譜面は始める前の画面へ */
+  const leaveResult = () => (bmsChart && !room && !attempt ? handleLeaveToHome(pickedFrom) : backToReady());
+  /** リザルトで鍵盤が押されたとき。皿で選んだボタンがあれば、それを押す。5鍵と7鍵は、押し続けるとやり直し。打ち終わりの連打では動かさない */
   const pressResult = (lane: number) => {
-    if (!playResult || replayBundle || stageFailed || lane === 0 || performance.now() - resultShownAtRef.current < RESULT_GUARD_MS) return;
-    if (isRetryLane(lane)) resultRetry.press(lane, (kind) => actionsRef.current.quickRetry(kind));
+    if (lane === 0 || stageFailed) return;
+    if (replayBundle || savedRun) return pressFocus(lane, leaveOverlay);
+    if (courseResultShown) return setCourseResult(null);
+    if (!playResult || performance.now() - resultShownAtRef.current < RESULT_GUARD_MS) return;
+    if (courseRun) nextStage();
+    else if (isRetryLane(lane)) resultRetry.press(lane, (kind) => actionsRef.current.quickRetry(kind));
     else if (lane % 2 === 0) chooseAgain();
-    else backToReady();
+    else if (!pressMarked()) leaveResult();
   };
   const releaseResult = (lane: number) => {
-    if (resultRetry.release(lane)) backToReady();
+    if (resultRetry.release(lane)) leaveResult();
   };
-  /** 始める前のプレイ画面で鍵盤が押されたとき。白鍵で始め、黒鍵で選ぶ画面へ戻る。途中で止めているときは何もしない */
+  /** 始める前のプレイ画面で鍵盤が押されたとき。白鍵で始め、2鍵で選ぶ画面へ戻り、4鍵で詳しい設定を開き、6鍵で譜面を引き直す。途中で止めているときは何もしない */
   const pressReady = (lane: number) => {
     const engine = audioRef.current;
     if (!engine || engine.isPlaying() || cancelStartRef.current || matchRef.current || lane === 0) return;
     const at = engine.getCurrentTimeMs();
     if (at > 0 && at < chart.totalDurationMs) return;
     if (lane % 2 === 1) togglePlay();
-    else if (bmsChart && !room && !attempt) handleLeaveToHome(pickedFrom);
+    else if (lane === 4) menu.set(true);
+    else if (lane === 6 && !bmsChart) rerollChart();
+    else if (lane === 2 && !room && !attempt) handleLeaveToHome(bmsChart ? pickedFrom : 'hub');
   };
 
   /** 大会は続けて挑戦するので、戻すのは画面を離れるとき */
@@ -496,50 +540,43 @@ export default function App() {
   const leaveOverlay = () => {
     if (replayBundle) return setReplayBundle(null);
     if (savedRun) return setSavedRun(null);
+    if (courseResultShown) return setCourseResult(null);
     pressResult(2);
   };
 
-  /** 止まっているときの設定。カテゴリの並びと、「基本」で鍵盤ごとに変えるもの */
   const menuTabs = (Object.keys(TAB_NAMES) as ControlTab[]).filter((t) => !bmsChart || (t !== 'generator' && t !== 'share'));
-  const shownTab = menuTabs.includes(activeTab) ? activeTab : 'basic';
-  const nextMenuTab = () => {
-    if (!menu.visible) return;
-    menu.use();
-    setActiveTab(menuTabs[(menuTabs.indexOf(shownTab) + 1) % menuTabs.length]);
-    menuRef.current?.scrollTo(0, 0);
-  };
-  const after = <T extends { id: unknown }>(list: readonly T[], id: unknown): T => list[(list.findIndex((x) => x.id === id) + 1) % list.length];
+  const shownTab = menuTabs.includes(activeTab) ? activeTab : menuTabs[0];
   const inArenaMatch = arena.state.room?.phase === 'playing';
   const placementLocked = drawPlacement !== null || inArenaMatch;
-  const quickItems: QuickItem[] = [
-    { name: '配置', value: PLACEMENT_OPTIONS.find((o) => o.id === settings.placement)?.label ?? '', disabled: placementLocked, run: () => setSettings((s) => {
-      const { id } = after(PLACEMENT_OPTIONS, s.placement);
-      return { ...s, placement: id, placementSeed: RANDOM_PLACEMENTS.includes(id) ? randomSeed() : s.placementSeed };
-    }) },
-    { name: 'ゲージ', value: GAUGE_ORDER.find((g) => g.id === settings.gaugeType)?.label ?? '', disabled: !settings.judgeEnabled || inArenaMatch, run: () => setSettings((s) => ({ ...s, gaugeType: after(GAUGE_ORDER, s.gaugeType).id })) },
-    { name: 'SUDDEN+', value: settings.suddenEnabled ? '入' : '切', run: () => updateWhiteCover({ suddenEnabled: !settingsRef.current.suddenEnabled }) },
-    { name: '集中モード', value: settings.theaterMode ? '入' : '切', run: () => setSettings((s) => ({ ...s, theaterMode: !s.theaterMode })) },
-    { name: 'ハイスピード', value: '下げる', run: () => adjustHiSpeedByStep(-1) },
-    { name: 'FHS（緑数字を固定）', value: settings.fhs ? '入' : '切', run: toggleFhsMode },
-    { name: 'ハイスピード', value: '上げる', run: () => adjustHiSpeedByStep(1) },
-  ];
-  /** 設定を出している間の鍵盤。始める操作には渡さない。ほかのカテゴリで E1 を押したままなら、ハイスピードに使う */
-  const pressMenuKey = (lane: number, held: boolean): boolean => {
-    if (!menu.visible) return false;
-    if (shownTab !== 'basic') return !held;
-    menu.use();
-    const item = quickItems[lane - 1];
-    if (item && !item.disabled) item.run();
-    return true;
+  const option = useOptionMenu({
+    settings, setSettings, setFhsMode, switchSide,
+    onGreen: handleTargetGreenChange,
+    locked: { placement: placementLocked || courseRun !== null, gauge: inArenaMatch || courseRun !== null || (borrowed && attempt !== null), shift: courseRun !== null || (borrowed && isMatchShift(settings.gaugeShift)) },
+  });
+  /** コントローラーとキーボードの、どちらかが出していれば出す */
+  const heldPanels = useRef({ pad: 0, keys: 0 });
+  const holdOption = (from: 'pad' | 'keys', panel: OptionPanel) => {
+    heldPanels.current[from] = panel;
+    option.hold((heldPanels.current.pad | heldPanels.current.keys) as OptionPanel);
+  };
+  /** 今の画面を1つ戻る */
+  const back = () => {
+    if (showControllerModal) return setShowControllerModal(false);
+    if (overlayRef.current) return leaveOverlay();
+    if (menu.visible) return menu.set(false);
+    if (view === 'play') return handleLeaveToHome(bmsChart ? pickedFrom : 'hub');
+    setHomeBack((n) => n + 1);
   };
 
+  const fixedSpeed = courseRun?.course.constraints.includes('no_speed') ?? false;
   const actions: PlayActions = {
     togglePlay,
     stopSong,
     quickRetry,
-    toggleFhsMode,
+    // ハイスピード変更なしの段位では、動かさない
+    toggleFhsMode: fixedSpeed ? () => undefined : toggleFhsMode,
     updateWhiteCover,
-    adjustHiSpeedByStep,
+    adjustHiSpeedByStep: fixedSpeed ? () => undefined : adjustHiSpeedByStep,
     handleCaptureComplete,
     openResultModal,
     bumpDailyPress,
@@ -550,8 +587,11 @@ export default function App() {
     pressResult,
     releaseResult,
     pressReady,
-    nextMenuTab,
-    pressMenuKey,
+    holdOption,
+    pressOption: option.press,
+    turnOption: option.turn,
+    leaveReady: () => handleLeaveToHome(bmsChart ? pickedFrom : 'hub'),
+    back,
     resetHiSpeed,
     holdCountdown,
     endStartPause,
@@ -564,7 +604,7 @@ export default function App() {
   // 音の出力先が変わるときは、時計が途切れる
   useEffect(() => soundDevice()?.onInterrupt(() => actionsRef.current.pausePlayback()), []);
 
-  const pad: PadContext = { viewRef, overlayRef, showCalibrationModalRef, showControllerModalRef, settingsRef, actionsRef, menu, session, toJudgeMs, getAudibleChartMs, calibrationTapRef, menuRef, controlSectionRef, setConnectedGamepad, matchRef, cancelStartRef };
+  const pad: PadContext = { viewRef, overlayRef, showCalibrationModalRef, showControllerModalRef, settingsRef, actionsRef, menu, session, toJudgeMs, getAudibleChartMs, calibrationTapRef, setConnectedGamepad, matchRef, cancelStartRef };
   usePlayLoop({ pad, audioRef, controllerRef, frameMonitorRef, clockMapRef, diagnosticsStore, canvasRef, chartRef, loopRangeRef, liveRateRef, frameLog, setLiveJudge, setIsPlaying, startPauseRef, pendingChangesRef, bmsSoundPendingRef, liveHiSpeedRef, suddenMediaRef, liftMediaRef, judgeSkinsRef, liveBpmRef, playedGreenRef, processorRef, setInfiniteTick, lastStepUpBlockRef, setLiveRate, setCurrentMeasure, setLiveBpm, setLiveGreen, enterHeldRef, setStartHeld: startHeldStore.set, stageShownRef });
 
   usePlayKeys({ audioRef, controllerRef, showCalibrationModalRef, showControllerModalRef, overlayRef, actionsRef, viewRef, session, toJudgeMs, getAudibleChartMs, settingsRef, matchRef, frameLog, titleRef, setMatchNotice, keyboardMappingRef, menu, enterHeldRef, setSettings });
@@ -592,6 +632,7 @@ export default function App() {
 
   const handleLeaveToHome = (targetTab: HomeTab = 'hub') => {
     pausePlayback();
+    endCourse();
     giveBackSetup();
     setPlayResult(null);
     menu.set(false);
@@ -626,8 +667,49 @@ export default function App() {
     setPickedFrom(from);
     pausePlayback();
     setPlayResult(null);
+    // 選んだら、そのまま始まる。大会は、ルールを確かめてから始める
+    quickStartRef.current = from !== 'tournament';
     setBmsChart(next);
     setView('play');
+  };
+
+  /** 段位を始める。1曲目の譜面ができたら、そのまま始まる */
+  const startStage = (next: CourseRun, gauge: number, combo: number) => {
+    setCourseRun(next);
+    session.setCourse({ name: next.course.name, stage: next.at, stages: next.charts.length, gauge, combo, constraints: next.course.constraints });
+    setSettings((s) => {
+      const placement = allowedPlacement(next.course, s.placement);
+      return { ...s, placement, placementSeed: RANDOM_PLACEMENTS.includes(placement) ? randomSeed() : s.placementSeed };
+    });
+    setPlayResult(null);
+    quickStartRef.current = true;
+    // 同じ曲が2度入っているコースでも、譜面を変えたことにする
+    setBmsChart({ ...next.charts[next.at] });
+    setView('play');
+  };
+  const handleCourse = (course: Course, charts: ChartData[], from: HomeTab) => {
+    setPickedFrom(from);
+    pausePlayback();
+    setCourseResult(null);
+    startStage({ course, charts, at: 0, stages: [], own: settings.placement }, 100, 0);
+  };
+  const endCourse = () => {
+    if (!courseRun) return;
+    setSettings((s) => ({ ...s, placement: courseRun.own }));
+    session.setCourse(null);
+    setCourseRun(null);
+  };
+  /** 1曲が終わった後。残っていれば次の曲へ、終わりか不合格なら、コースの結果を出す */
+  const nextStage = () => {
+    if (!courseRun) return;
+    const last = courseRun.stages.at(-1);
+    if (last?.passed && courseRun.at + 1 < courseRun.charts.length) return startStage({ ...courseRun, at: courseRun.at + 1 }, last.gauge, session.judge.linked.combo);
+    const rest = courseRun.charts.slice(courseRun.stages.length).reduce((n, c) => n + c.notes.reduce((m, note) => m + (note.type === 1 ? 4 : 2), 0), 0);
+    const result = courseResult(courseRun.course, courseRun.stages, rest, Date.now());
+    recordCourse(courseRun.course, result);
+    setCourseResult(result);
+    endCourse();
+    handleLeaveToHome(pickedFrom);
   };
 
   const handleOpenCalibration = () => {
@@ -764,7 +846,7 @@ export default function App() {
                 系統別分析
               </button>
               <button className={`btn ${menuOpen ? 'btn-primary' : ''}`} aria-expanded={menuOpen} onClick={() => menu.set(!menuOpen)}>
-                設定 (E1 / Tab)
+                詳しい設定
               </button>
               <button
                 className={`btn extra ${isTheaterActive ? 'btn-primary' : ''}`}
@@ -817,12 +899,18 @@ export default function App() {
       {view === 'home' ? (
         <HomeView
           initialTab={homeInitialTab}
+          back={homeBack}
           settings={settings}
           currentLevel={genConfig.level}
           savedCharts={savedCharts}
           runHistory={runHistory}
           onOpenRun={setSavedRun}
           onPlayBms={handlePlayBms}
+          onCourse={handleCourse}
+          onTestChart={(next, startMs) => {
+            testFromRef.current = startMs;
+            handlePlayBms(next, 'editor');
+          }}
           connectedGamepad={connectedGamepad}
           suddenMedia={suddenMedia}
           liftMedia={liftMedia}
@@ -931,7 +1019,7 @@ export default function App() {
           )}
           {settings.bestLaneEnabled && !fit.tall && startAt === null && <BestLane record={bestOfSong} settings={settings} nowMs={() => audioRef.current?.getCurrentTimeMs() ?? 0} />}
           {!fit.tall && <OpponentLane arena={arena} settings={settings} nowMs={() => audioRef.current?.getCurrentTimeMs() ?? 0} />}
-          <section className="control-section" ref={controlSectionRef}>
+          <section className="control-section">
             <MeasurePanel
               actualDensity={actualDensity}
               liveRate={liveRate}
@@ -952,16 +1040,15 @@ export default function App() {
                 <strong>{bmsChart.source.title}</strong>　{bmsChart.source.artist}
               </div>
             )}
-            {isPausing && <p className="panel-sub ready-hint"><strong>まもなく始まります。</strong><span className="kbd">E1</span> <span className="kbd">Tab</span> で設定を開くと、閉じるまで待ちます</p>}
+            {isPausing && <p className="panel-sub ready-hint"><strong>まもなく始まります。</strong><span className="kbd">START</span> を押している間は待ちます。押しながら、鍵盤でハイスピード、皿でカバーを変えられます</p>}
             {!isPlaying && !isPausing && (
               <p className="panel-sub ready-hint">
-                <span className="kbd">E1</span> <span className="kbd">Tab</span> 設定（短押しで固定、長押しは押している間だけ）　
-                <span className="kbd">白鍵</span> 始める{bmsChart && <>　<span className="kbd">黒鍵</span> 選び直す</>}
+                <span className="kbd">START</span> を押している間 オプション　<span className="kbd">白鍵</span> 始める　<span className="kbd">2鍵</span> 戻る　<span className="kbd">4鍵</span> 詳しい設定{!bmsChart && <>　<span className="kbd">6鍵</span> 別の譜面にする</>}
               </p>
             )}
           </section>
           {menuOpen && (
-          <aside className="settings-overlay" ref={menuRef} aria-label="設定">
+          <aside className="settings-overlay" aria-label="設定">
             <div className="overlay-head">
               <div className="panel-tabs" role="tablist" aria-label="設定のカテゴリ">
                 {menuTabs.map((t) => (
@@ -969,7 +1056,7 @@ export default function App() {
                 ))}
               </div>
               <div className="inline-row">
-                <span className="panel-sub"><span className="kbd">E1</span>（ボタン {mapping.e1}）か <span className="kbd">Tab</span>: 閉じる　<span className="kbd">E2</span>（ボタン {mapping.e2}）か <span className="kbd">BackSpace</span>: 次のカテゴリ　<span className="kbd">皿</span>: スクロール</span>
+                <span className="panel-sub"><span className="kbd">皿</span> 選ぶ　<span className="kbd">白鍵</span> 押す　<span className="kbd">4鍵</span> <span className="kbd">6鍵</span> 値を変える　<span className="kbd">2鍵</span> <span className="kbd">Esc</span> 閉じる</span>
                 <button className="btn btn-sm" onClick={() => setShowControllerModal(true)}>ボタンを確かめる・変える</button>
                 <button className="btn btn-sm" onClick={() => menu.set(false)}>閉じる</button>
               </div>
@@ -988,8 +1075,6 @@ export default function App() {
                 setBmsChart={setBmsChart}
               />
             )}
-
-            {shownTab === 'basic' && <QuickOptions items={quickItems} speed={<><span className="green">緑 <Live store={greenStore}>{(green) => green}</Live></span>　白 {effectiveWhite}　HS {liveHiSpeed.toFixed(2)}</>} />}
 
             {shownTab === 'generator' && !bmsChart && (
               <GeneratorPanel
@@ -1163,7 +1248,9 @@ export default function App() {
         )}</Live>
       )}
 
+      {option.page && option.panel !== 0 && <OptionMenu panel={option.panel} page={option.page} />}
       {stageShown && <div className="stage-failed" role="status">STAGE FAILED</div>}
+      {courseResultShown && view === 'home' && <CourseResultView result={courseResultShown} onClose={() => setCourseResult(null)} />}
       {!stageFailed && playResult && (
         <ResultView
           result={playResult}
@@ -1182,9 +1269,10 @@ export default function App() {
             rerollChart();
           }}
           onResetBreakTimer={() => setContinuousPlaySec(0)}
-          onClose={backToReady}
-          onChooseAgain={chooseAgain}
-          chooseLabel={bmsChart && !room && !attempt ? (pickedFrom === 'songs' ? '難しさを選び直す' : '譜面を選び直す') : '譜面の設定に戻る'}
+          onClose={courseRun ? nextStage : leaveResult}
+          course={courseRun && { name: courseRun.course.name, stage: courseRun.stages.length, stages: courseRun.charts.length }}
+          onChooseAgain={courseRun ? nextStage : chooseAgain}
+          chooseLabel={courseRun ? '次へ' : bmsChart && !room && !attempt ? (pickedFrom === 'songs' ? '選曲へ戻って、難しさを選び直す' : '選曲へ戻る') : '譜面の設定に戻る'}
         />
       )}
       {savedRun && (

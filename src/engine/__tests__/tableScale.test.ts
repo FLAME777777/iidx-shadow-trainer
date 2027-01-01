@@ -65,9 +65,9 @@ describe('難易度表リスト', () => {
 
   it('1日以上たった表だけを更新し、ファイルから入れた表は更新しない', () => {
     const day = 24 * 3_600_000;
-    expect(needsUpdate({ source: 'https://a', fetchedAt: 0 }, day - 1)).toBe(false);
-    expect(needsUpdate({ source: 'https://a', fetchedAt: 0 }, day)).toBe(true);
-    expect(needsUpdate({ source: 'file:a', fetchedAt: 0 }, day * 9)).toBe(false);
+    expect(needsUpdate({ source: 'https://a', fetchedAt: 0, courses: [] }, day - 1)).toBe(false);
+    expect(needsUpdate({ source: 'https://a', fetchedAt: 0, courses: [] }, day)).toBe(true);
+    expect(needsUpdate({ source: 'file:a', fetchedAt: 0, courses: [] }, day * 9)).toBe(false);
     expect(sameContents(star, { ...star, fetchedAt: 5 })).toBe(true);
     expect(sameContents(star, sl)).toBe(false);
   });

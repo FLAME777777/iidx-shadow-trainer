@@ -138,7 +138,7 @@ export function usePlayLoop({
       }
 
       input.setPlaying(viewRef.current === 'play' && Boolean(engine?.isPlaying()));
-      if (controller && engine) input.eachChange((atMs) => controller.poll(atMs ?? nowMs, padActions(pad, engine, controller, atMs ?? nowMs), atMs));
+      if (controller && engine) input.eachChange((atMs) => controller.poll(atMs ?? nowMs, padActions(pad, engine), atMs));
       if (controller) {
         const retry = quickRetry.tick(viewRef.current === 'play' && stageShownRef.current, { e1: controller.isHeld('e1'), e2: controller.isHeld('e2') });
         if (retry) actionsRef.current.quickRetry(retry);
@@ -200,7 +200,8 @@ export function usePlayLoop({
           const pause = startPauseRef.current;
           if (menu.visible && engine.isPlaying() && engine.getCountdownMs() > 0) actionsRef.current.holdCountdown();
           if (pause.active) {
-            const held = menu.visible || showCalibrationModalRef.current || showControllerModalRef.current || pendingChangesRef.current > 0 || bmsSoundPendingRef.current;
+            // START を押している間は始まらない（beatoraja と同じ）。ハイスピードとカバーを決める時間になる
+            const held = enterHeldRef.current || controller?.isHeld('e1') === true || menu.visible || showCalibrationModalRef.current || showControllerModalRef.current || pendingChangesRef.current > 0 || bmsSoundPendingRef.current;
             if (pause.tick(perfNow, held)) {
               actionsRef.current.endStartPause();
               nowPlayMs = getAudibleChartMs(performance.now());
@@ -208,7 +209,7 @@ export function usePlayLoop({
           }
           const countdownMs = engine.getCountdownMs();
           // E4 は、プレイ中だけ E1 と同じ
-          const startHeld = menu.held || enterHeldRef.current || controller?.isHeld('e1') === true || (engine.isPlaying() && controller?.isHeld('e4') === true);
+          const startHeld = enterHeldRef.current || controller?.isHeld('e1') === true || (engine.isPlaying() && controller?.isHeld('e4') === true);
           setStartHeld(startHeld);
           const guide = pause.active ? startGuide(currentChart, actionsRef.current.startPoint().startMs, perfNow) : null;
           if (settingsRef.current.judgeEnabled && engine.isPlaying() && countdownMs <= 0) {

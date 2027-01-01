@@ -222,7 +222,7 @@ type RateRules = Pick<TournamentRules, 'gaugeRates' | 'clearRates'>;
 
 /** 順位に使う点数の1000倍 */
 const scoreOf = ({ exScore, gauge, stage }: SongResult, { gaugeRates, clearRates }: RateRules): number =>
-  gaugeRates ? exScore * gaugeRates[gauge ?? 'normal'] * 10 : weigh(exScore, stage ?? 'failed', clearRates ?? null);
+  gaugeRates ? exScore * gaugeRates[gauge === undefined || gauge === 'class' ? 'normal' : gauge] * 10 : weigh(exScore, stage ?? 'failed', clearRates ?? null);
 
 /** 課題曲ごとの、自分のいちばん良い記録 */
 export function bestRuns(t: Tournament, runs: readonly RunRecord[], playerId: string): (RunRecord | null)[] {

@@ -1,3 +1,4 @@
+import type { CourseLink } from './course';
 import type { GaugeFloor, KeptShift } from './gaugeShift';
 import type { Stage } from './versus/clearRates';
 import type { JudgeWindows } from './judge';
@@ -101,6 +102,8 @@ export interface RunRecord {
   gaugeFloor?: GaugeFloor;
   /** 達成した段階（MATCH-002）。大会の自己ベスト選びに使う。受け取った側は、打鍵から求め直す */
   stage?: Stage;
+  /** 段位の1曲として遊んだもの。曲ごとの成績や自己ベストには数えない */
+  course?: CourseLink;
   /** 使った判定幅。選べるようになる前の記録にはなく、normal とみなす */
   judgeTiming?: { id: JudgeTiming; windows: JudgeWindows };
   initialRate: number;

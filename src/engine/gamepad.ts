@@ -2,6 +2,7 @@ import { storageKey } from './identity';
 import type { CaptureTarget, ControllerMapping, InputEdgeKind } from './types';
 import { storage } from '../platform/storage';
 import { input } from '../platform/input';
+import { Turntable } from './turntable';
 import type { PadState } from '../platform/input';
 
 const STORAGE_KEY = storageKey('controller-mapping-v1');
@@ -60,20 +61,24 @@ export function saveControllerMapping(mapping: ControllerMapping): void {
   }
 }
 
-/** 止まっているときの、設定の操作 */
+/** 出しているオプションの画面。0 はなし、1 は START（E1）、2 は SELECT（E2）、3 は両方を押している間 */
+export type OptionPanel = 0 | 1 | 2 | 3;
+
+/** 止まっている画面での操作（docs/specs/controls.md の NAV・OPT） */
 export interface MenuActions {
-  press: () => void;
-  release: () => void;
-  next: () => void;
-  /** 鍵盤を設定の変更に使ったら true */
-  key: (lane: number) => boolean;
-  /** E1 を押したまま皿を回した */
-  scratch: () => void;
+  /** 毎回呼ぶ。今押しているボタンで決まる、オプションの画面 */
+  hold: (panel: OptionPanel) => void;
+  /** オプションの画面を出している間の鍵盤 */
+  option: (lane: number, pressed: boolean) => void;
+  /** オプションの画面を出している間の皿。感度を掛けた回転量 */
+  turnOption: (amount: number) => void;
 }
 
 export interface ControllerActions {
-  /** 設定を開ける画面で止まっていれば、その操作。プレイ中や、ほかの画面では null */
+  /** 止まっている画面なら、その操作。プレイ中と、始まる前の空白では null（START はハイスピードとカバーに使う） */
   menu?: () => MenuActions | null;
+  /** 始まる前の空白か。プレイ中と同じく、E1＋E2 の長押しでやめられる */
+  isWaiting?: () => boolean;
   isPlaying: () => boolean;
   onTogglePlay: () => void;
   /** 最後のノーツが終わっているか */
@@ -114,13 +119,8 @@ export class ControllerManager {
   private captureBaselineButtons: boolean[] = [];
 
   private prevButtons = new Map<number, boolean>();
-  private prevScratchValue: number | null = null;
+  private readonly turntable = new Turntable();
   private scratchAccum = 0;
-  private scratchActiveUntil = 0;
-  private lastScratchMovePerfMs = 0;
-  private scratchWasActive = false;
-  private prevScratchSign = 0;
-  private lastScratchEmitMs = -1e9;
   private prevPollPerfMs: number | null = null;
 
   private lastModifierTapMs = 0;
@@ -150,7 +150,7 @@ export class ControllerManager {
 
   public setMapping(mapping: ControllerMapping): void {
     this.mapping = mapping;
-    this.prevScratchValue = null;
+    this.turntable.clear();
     this.scratchAccum = 0;
   }
 
@@ -218,10 +218,8 @@ export class ControllerManager {
     if (nextName !== this.connectedName) {
       if (this.connectedName !== null) this.releaseHeld(actions, pollPerfMs);
       this.connectedName = nextName;
-      this.prevScratchValue = null;
+      this.turntable.clear();
       this.scratchAccum = 0;
-      this.scratchWasActive = false;
-      this.prevScratchSign = 0;
       this.prevButtons.clear();
       actions.onConnectionChange(nextName);
     }
@@ -257,25 +255,13 @@ export class ControllerManager {
       }
     }
 
-    let scratchDelta = 0;
-    if (this.mapping.scratchAxis >= 0 && this.mapping.scratchAxis < gp.axes.length) {
-      const curAxis = gp.axes[this.mapping.scratchAxis];
-      if (this.prevScratchValue !== null) {
-        let diff = curAxis - this.prevScratchValue;
-        if (diff > 1.0) diff -= 2.0;
-        if (diff < -1.0) diff += 2.0;
-        if (Math.abs(diff) > 0.004) {
-          scratchDelta = this.mapping.scratchInvert ? -diff : diff;
-          this.scratchActiveUntil = nowMs + 95;
-          this.lastScratchMovePerfMs = pollPerfMs;
-        }
-      }
-      this.prevScratchValue = curAxis;
-    }
-    const scratchActive = nowMs < this.scratchActiveUntil;
-    if (scratchActive) {
-      this.activeLanes[0] = true;
-    }
+    const scratchRested = this.turntable.rest(pollPerfMs);
+    const turned =
+      this.mapping.scratchAxis >= 0 && this.mapping.scratchAxis < gp.axes.length
+        ? this.turntable.turn(gp.axes[this.mapping.scratchAxis], pollPerfMs)
+        : { delta: 0, pressed: false };
+    const scratchDelta = this.mapping.scratchInvert ? -turned.delta : turned.delta;
+    if (this.turntable.isTurning) this.activeLanes[0] = true;
 
     const playing = actions.isPlaying();
     const e1Down = this.isPressed(gp, this.mapping.e1);
@@ -290,46 +276,38 @@ export class ControllerManager {
     const menu = actions.menu?.() ?? null;
     const modifierRising = (!menu && rising(this.mapping.e1)) || (playing && rising(this.mapping.e4));
 
-    // 止まっているときの E1 は、設定を出す。E1 を離すまでに始まっても、離したことは伝える
-    if (menu && rising(this.mapping.e1)) menu.press();
-    if (falling(this.mapping.e1)) menu?.release();
-    if (menu && rising(this.mapping.e2) && !e4Down) menu.next();
-    /** 設定の変更に使った鍵盤 */
-    const taken = new Set<number>();
-    if (menu) for (let k = 0; k < 7; k++) if (rising(this.mapping.keys[k]) && menu.key(k + 1)) taken.add(k);
+    /** 止まっている画面では、START と SELECT を押している間だけ、オプションの画面を出す */
+    const panel: OptionPanel = menu ? (e1Down && e2Down ? 3 : e1Down ? 1 : e2Down ? 2 : 0) : 0;
+    menu?.hold(panel);
+    if (menu) {
+      for (let k = 0; k < 7; k++) {
+        const btn = this.mapping.keys[k];
+        // 離したことは、画面を閉じた後でも伝える。押し続けて変えるものを止めるため
+        if (falling(btn)) menu.option(k + 1, false);
+        else if (panel !== 0 && rising(btn)) menu.option(k + 1, true);
+      }
+      if (panel !== 0 && scratchDelta !== 0) menu.turnOption(scratchDelta * this.mapping.scratchSensitivity);
+    }
 
     // Phase 2 入力計測フック（修飾ボタン押下中の設定操作は打鍵イベントに含めない）
     if (!modifierDown && !e2Down) {
       for (let k = 0; k < 7; k++) {
         const btn = this.mapping.keys[k];
         if (rising(btn)) {
-          if (!taken.has(k)) actions.onLaneInput?.(k + 1, 'press', pollPerfMs, frameDeltaMs, gp.timestamp);
+          actions.onLaneInput?.(k + 1, 'press', pollPerfMs, frameDeltaMs, gp.timestamp);
         } else if (falling(btn)) {
           actions.onLaneInput?.(k + 1, 'release', pollPerfMs, frameDeltaMs, gp.timestamp);
         }
       }
 
-      // スクラッチ入力（新規回転開始 or 逆転切り返しで press、停止で release）
       if (playing) {
-        const curSign = scratchDelta > 0 ? 1 : scratchDelta < 0 ? -1 : 0;
-        const reversed = curSign !== 0 && this.prevScratchSign !== 0 && curSign !== this.prevScratchSign;
-        if (
-          (!this.scratchWasActive && scratchActive) ||
-          (reversed && pollPerfMs - this.lastScratchEmitMs >= 32)
-        ) {
-          this.lastScratchEmitMs = pollPerfMs;
-          actions.onLaneInput?.(0, 'press', pollPerfMs, frameDeltaMs, gp.timestamp);
-        } else if (this.scratchWasActive && !scratchActive) {
-          // 止まったと分かるのは 95ms 後なので、最後に動いた時刻で伝える（BSS の終点がずれないように）
-          actions.onLaneInput?.(0, 'release', this.lastScratchMovePerfMs, frameDeltaMs, gp.timestamp);
-        }
-        if (curSign !== 0) this.prevScratchSign = curSign;
-        if (!scratchActive) this.prevScratchSign = 0;
+        // 止まったと分かるのは後なので、最後に動いた時刻で伝える（BSS の終点がずれないように）
+        if (scratchRested) actions.onLaneInput?.(0, 'release', this.turntable.movedMs, frameDeltaMs, gp.timestamp);
+        if (turned.pressed) actions.onLaneInput?.(0, 'press', pollPerfMs, frameDeltaMs, gp.timestamp);
       }
     }
-    this.scratchWasActive = scratchActive;
 
-    const fhsChord = (!menu && e1Down && e2Down) || (e4Down && e2Down);
+    const fhsChord = !menu && ((e1Down && e2Down) || (e4Down && e2Down));
     if (fhsChord && !this.prevFhsChord && !skip) {
       actions.onToggleFhs();
       this.modifierComboUsed = true;
@@ -349,13 +327,12 @@ export class ControllerManager {
     }
 
     // 皿が止まっている間も、1目盛りに満たない分を残す。細かく読むほど、動く量が減らないように
-    if (modifierDown && !e2Down) {
+    if (modifierDown && !e2Down && !menu) {
       this.scratchAccum += scratchDelta * this.mapping.scratchSensitivity;
       const steps = Math.trunc(this.scratchAccum);
       if (steps !== 0) {
         this.scratchAccum -= steps;
         this.modifierComboUsed = true;
-        menu?.scratch();
         actions.onAdjustCoverByScratch(steps);
       }
     } else {
@@ -365,20 +342,19 @@ export class ControllerManager {
       }
     }
 
-    if (modifierDown && !e2Down) {
+    if (modifierDown && !e2Down && !menu) {
       for (let k = 0; k < 7; k++) {
-        if (rising(this.mapping.keys[k]) && !taken.has(k)) {
+        if (rising(this.mapping.keys[k])) {
           const laneNum = k + 1;
           const isBlackKey = laneNum % 2 === 0;
           this.modifierComboUsed = true;
-          menu?.scratch();
           actions.onAdjustHiSpeed(isBlackKey ? 1 : -1);
         }
       }
     }
 
     // 始めるのと、始まる前の空白を取りやめるのは E3。曲を終わらせるのは E1＋E2 の長押し（beatoraja と同じ）
-    if (!playing || skip || !e1Down || !e2Down) this.stopSinceMs = null;
+    if (!(playing || actions.isWaiting?.()) || skip || !e1Down || !e2Down) this.stopSinceMs = null;
     else {
       this.stopSinceMs ??= nowMs;
       if (nowMs - this.stopSinceMs > STOP_HOLD_MS) {
@@ -416,8 +392,7 @@ export class ControllerManager {
     this.mapping.keys.forEach((btn, k) => {
       if (this.prevButtons.get(btn)) actions.onLaneInput?.(k + 1, 'release', perfMs, 0, perfMs);
     });
-    if (this.scratchWasActive && actions.isPlaying()) actions.onLaneInput?.(0, 'release', this.lastScratchMovePerfMs, 0, perfMs);
-    this.scratchActiveUntil = 0;
+    if (this.turntable.isTurning && actions.isPlaying()) actions.onLaneInput?.(0, 'release', this.turntable.movedMs, 0, perfMs);
   }
 
   private handleCapture(gp: PadState, actions: ControllerActions): void {

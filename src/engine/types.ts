@@ -81,7 +81,8 @@ export type JudgeKind = 'PGREAT' | 'GREAT' | 'GOOD' | 'BAD' | 'POOR';
 /** 遊ぶ前に選べるゲージ */
 export type SelectGauge = 'normal' | 'hard' | 'ex-hard';
 /** easy と assist-easy は、上のゲージから下がったときだけ使う（AID-011） */
-export type GaugeType = 'assist-easy' | 'easy' | SelectGauge;
+/** class は段位のゲージ。設定では選べない */
+export type GaugeType = 'assist-easy' | 'easy' | SelectGauge | 'class';
 /** 判定幅の設定。normal は IIDX、easy は LR2 の EASY、hard は LR2 の HARD に合わせる */
 export type JudgeTiming = 'easy' | 'normal' | 'hard';
 export type NoteDesign = 'default' | 'simple' | 'pastel' | 'photon' | 'light';
@@ -358,7 +359,7 @@ export interface ChartData {
 }
 
 /** スコアグラフの目標 */
-export type ScoreTarget = 'AAA' | 'AA' | 'A';
+export type ScoreTarget = 'MAX' | 'MAX-' | 'AAA' | 'AA' | 'A';
 
 /**
  * HARD・EX-HARD のゲージが0になったときの扱い。beatoraja の Gauge Auto Shift と同じ5つ（docs/specs/play-aids.md の AID-009）

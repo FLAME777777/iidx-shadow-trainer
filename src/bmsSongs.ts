@@ -23,12 +23,20 @@ export const bmsSongs = new LiveStore<ReadonlyMap<string, BmsSong>>(new Map());
 let folderSongs: ReadonlyMap<string, BmsSong> = new Map();
 export function setFolderSongs(next: ReadonlyMap<string, BmsSong>): void {
   folderSongs = next;
-  bmsSongs.set(new Map([...linkedSongs(), ...next]));
+  bmsSongs.set(new Map([...linkedSongs(), ...next, ...extraSongs.map((s) => [s.md5, s] as const)]));
+}
+/** 譜面創作モードで作った譜面と、試しに遊んでいるもの */
+let extraSongs: readonly BmsSong[] = [];
+let draftSong: BmsSong | null = null;
+export function setExtraSongs(songs: readonly BmsSong[], draft: BmsSong | null): void {
+  extraSongs = songs;
+  draftSong = draft;
+  setFolderSongs(folderSongs);
 }
 storedSongs.subscribe(() => setFolderSongs(folderSongs));
 
 /** 手元の譜面。対戦相手から受け取った曲も探す */
-export const songOf = (md5: string): BmsSong | undefined => bmsSongs.get().get(md5) ?? receivedSong(md5);
+export const songOf = (md5: string): BmsSong | undefined => bmsSongs.get().get(md5) ?? receivedSong(md5) ?? (draftSong?.md5 === md5 ? draftSong : undefined);
 
 export const bmsScan = new LiveStore<string | null>(null);
 let runId = 0;

@@ -5,7 +5,7 @@ import { Live } from '../liveStore';
 import type { LiveStore } from '../liveStore';
 import { CHART_COLORS } from './chartColors';
 
-const TARGET_RATES: Record<ScoreTarget, number> = { AAA: 8 / 9, AA: 7 / 9, A: 6 / 9 };
+const TARGET_RATES: Record<ScoreTarget, number> = { MAX: 1, 'MAX-': 17 / 18, AAA: 8 / 9, AA: 7 / 9, A: 6 / 9 };
 const BORDERS = [['AAA', 8 / 9], ['AA', 7 / 9], ['A', 6 / 9], ['B', 5 / 9]] as const;
 
 interface ScorePaceProps {
