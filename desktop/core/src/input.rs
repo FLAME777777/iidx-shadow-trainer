@@ -161,11 +161,19 @@ fn open_window() -> windows::core::Result<()> {
     }
 }
 
+struct Axis {
+    number: u8,
+    min: i32,
+    max: i32,
+    bits: u16,
+    last: f32,
+}
+
 /// 1台のコントローラーの、読み方と今の状態
 struct Pad {
     /// HidP が読む表。u64 で持って、並びの境界をそろえる
     preparsed: Vec<u64>,
-    axes: Vec<(u8, i32, i32, f32)>,
+    axes: Vec<Axis>,
     buttons: u128,
     id: u32,
     name: String,
@@ -229,14 +237,14 @@ impl Pad {
                 let last = if v.IsRange { unsafe { v.Anonymous.Range.UsageMax } } else { first };
                 for axis in 0..8u8 {
                     if (first..=last).contains(&(USAGE_X + axis as u16)) {
-                        pad.axes.push((axis, v.LogicalMin, v.LogicalMax, f32::NAN));
+                        pad.axes.push(Axis { number: axis, min: v.LogicalMin, max: v.LogicalMax, bits: v.BitSize, last: f32::NAN });
                     }
                 }
             }
         }
         // 同じ軸が、読み方の違う2つの欄に出てくる機器がある
-        pad.axes.sort_by_key(|a| a.0);
-        pad.axes.dedup_by_key(|a| a.0);
+        pad.axes.sort_by_key(|a| a.number);
+        pad.axes.dedup_by_key(|a| a.number);
         let mut count = caps.NumberInputButtonCaps;
         let mut all = vec![HIDP_BUTTON_CAPS::default(); count as usize];
         if count > 0 && unsafe { HidP_GetButtonCaps(HidP_Input, all.as_mut_ptr(), &mut count, pad.data()) } == HIDP_STATUS_SUCCESS {
@@ -247,7 +255,7 @@ impl Pad {
     }
 
     fn on(&self) -> Change {
-        let axes = self.axes.last().map_or(0, |a| a.0 + 1);
+        let axes = self.axes.last().map_or(0, |a| a.number + 1);
         Change::PadOn { pad: self.id, name: self.name.clone(), buttons: self.button_count, axes }
     }
 
@@ -266,18 +274,27 @@ impl Pad {
                 on_event(InputEvent { change: Change::Button { pad: self.id, button: button as u16, down: now >> button & 1 == 1 }, at_sec });
             }
         }
-        for (axis, min, max, last) in &mut self.axes {
+        for axis in &mut self.axes {
             let mut raw = 0;
-            if unsafe { HidP_GetUsageValue(HidP_Input, PAGE_DESKTOP, None, USAGE_X + *axis as u16, &mut raw, data, report) } != HIDP_STATUS_SUCCESS {
+            if unsafe { HidP_GetUsageValue(HidP_Input, PAGE_DESKTOP, None, USAGE_X + axis.number as u16, &mut raw, data, report) } != HIDP_STATUS_SUCCESS {
                 continue;
             }
-            let value = to_unit(raw as i32, *min, *max);
-            if last.is_nan() || turned(*last, value).abs() > AXIS_STEP {
-                *last = value;
-                on_event(InputEvent { change: Change::Axis { pad: self.id, axis: *axis, value }, at_sec });
+            let value = to_unit(signed(raw, axis.bits, axis.min), axis.min, axis.max);
+            if axis.last.is_nan() || turned(axis.last, value).abs() > AXIS_STEP {
+                axis.last = value;
+                on_event(InputEvent { change: Change::Axis { pad: self.id, axis: axis.number, value }, at_sec });
             }
         }
     }
+}
+
+/// 負の値も届ける軸は、符号を広げる。Windows は、届いたビットを正の数のまま返す
+fn signed(raw: u32, bits: u16, min: i32) -> i32 {
+    if min >= 0 || !(1..32).contains(&bits) {
+        return raw as i32;
+    }
+    let shift = 32 - bits as u32;
+    ((raw << shift) as i32) >> shift
 }
 
 /// 機器の値を、ブラウザと同じ -1〜1 にする
@@ -357,13 +374,24 @@ fn listen(mut on_event: impl FnMut(InputEvent)) {
 
 #[cfg(test)]
 mod tests {
-    use super::{to_unit, turned};
+    use super::{signed, to_unit, turned};
 
     #[test]
     fn turning_past_the_end_counts_the_short_way() {
         assert!((turned(0.99, -0.97) - 0.04).abs() < 1e-6);
         assert!((turned(-0.97, 0.99) + 0.04).abs() < 1e-6);
         assert!((turned(0.1, 0.2) - 0.1).abs() < 1e-6);
+    }
+
+    /// -127〜127 と申告する皿を一周させて、どこで回しても同じだけ動いたと分かるか
+    #[test]
+    fn a_signed_turntable_reports_every_step_of_the_circle() {
+        let at = |raw: u32| to_unit(signed(raw & 0xff, 8, -127), -127, 127);
+        let steps: Vec<f32> = (0..256).map(|raw| turned(at(raw), at(raw + 1))).collect();
+        assert_eq!(steps.iter().filter(|s| (**s - 2.0 / 254.0).abs() < 1e-5).count(), 254);
+        assert!(steps.iter().all(|s| (0.0..0.008).contains(s)));
+        assert_eq!(signed(0xff, 8, 0), 255);
+        assert_eq!(signed(0xffff, 16, -32768), -1);
     }
 
     #[test]

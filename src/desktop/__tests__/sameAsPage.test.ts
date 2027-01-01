@@ -58,6 +58,7 @@ function makeCase(seed: number) {
   const steps: Step[] = [];
   let axis = 0;
   let turn = 0.05;
+  const sizes = [0.008, 0.008, 0.016, 0.05];
   let frame = 99_000;
   poll(frame);
   for (atMs = 100_010 + pick(50); steps.length < 160; atMs += 1 + random() * (random() < 0.1 ? 200 : 40)) {
@@ -69,7 +70,7 @@ function makeCase(seed: number) {
     let value = 0;
     if (kind === 'axis') {
       if (random() < 0.2) turn = -turn;
-      axis += turn;
+      axis += Math.sign(turn) * sizes[pick(4)];
       if (Math.abs(axis) > 1) axis -= 2 * Math.sign(axis);
       value = Math.fround(axis);
       pad = applyPad(pad, { kind, axis: 0, value, atSec: 0 }, atMs);

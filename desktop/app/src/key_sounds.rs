@@ -38,10 +38,45 @@ pub struct PlanClock {
     pub press_offset_ms: f64,
 }
 
-/// これだけ動かなければ、皿を離したとみなす。画面側の判定と同じ
-const SCRATCH_REST_SEC: f64 = 0.095;
-/// 切り返しと認める、いちばん短い間隔
-const SCRATCH_REVERSE_SEC: f64 = 0.032;
+/// 皿の見分け方。画面側の src/engine/turntable.ts と同じ値と規則
+const TURN_ON: f32 = 0.012;
+const TURN_REST_SEC: f64 = 0.1;
+
+#[derive(Default)]
+struct Turntable {
+    at: Option<f32>,
+    /// 止まっていれば 0
+    direction: f32,
+    /// 止まった所か、いちばん進んだ所からの差
+    offset: f32,
+    moved_sec: f64,
+}
+
+impl Turntable {
+    /// 新しく回り始めたか、向きを返したら true
+    fn turn(&mut self, value: f32, at_sec: f64) -> bool {
+        if at_sec - self.moved_sec >= TURN_REST_SEC {
+            (self.direction, self.offset) = (0.0, 0.0);
+        }
+        let delta = self.at.replace(value).map_or(0.0, |at| turned(at, value));
+        if delta == 0.0 {
+            return false;
+        }
+        self.offset += delta;
+        let onward = self.offset * self.direction > 0.0;
+        if onward || self.direction == 0.0 {
+            self.moved_sec = at_sec;
+        }
+        if onward {
+            self.offset = 0.0;
+        }
+        if self.offset.abs() < TURN_ON {
+            return false;
+        }
+        (self.direction, self.offset, self.moved_sec) = (self.offset.signum(), 0.0, at_sec);
+        true
+    }
+}
 
 /// 叩いたら、画面を通さずに鳴らす
 #[derive(Default)]
@@ -56,19 +91,12 @@ pub struct KeySounds {
 pub struct Presses {
     held: Vec<u16>,
     key_held: bool,
-    at: Option<f32>,
-    sign: f32,
-    moved_sec: f64,
-    pressed_sec: f64,
+    turntable: Turntable,
 }
 
 impl Presses {
     pub fn press(&mut self, lanes: &Lanes, change: &Change, at_sec: f64) -> Option<u8> {
         let find = |table: &[(u16, u8)], n: u16| table.iter().find(|(k, _)| *k == n).map(|(_, lane)| *lane);
-        // 鳴らせる間に皿が止まれば、向きを忘れる
-        if !self.muted(lanes) && at_sec - self.moved_sec >= SCRATCH_REST_SEC {
-            self.sign = 0.0;
-        }
         match *change {
             Change::Key { scan, down } => {
                 if Some(scan) == lanes.mute_key {
@@ -84,19 +112,8 @@ impl Presses {
                 find(&lanes.buttons, button).filter(|_| down && !self.muted(lanes))
             }
             Change::Axis { axis, value, .. } if Some(axis) == lanes.axis => {
-                let sign = turned(self.at.replace(value)?, value).signum();
-                let rested = at_sec - self.moved_sec >= SCRATCH_REST_SEC;
-                let reversed = self.sign != 0.0 && sign != self.sign && at_sec - self.pressed_sec >= SCRATCH_REVERSE_SEC;
-                self.moved_sec = at_sec;
-                if self.muted(lanes) {
-                    return None;
-                }
-                self.sign = sign;
-                if !(rested || reversed) {
-                    return None;
-                }
-                self.pressed_sec = at_sec;
-                Some(0)
+                let pressed = self.turntable.turn(value, at_sec);
+                (pressed && !self.muted(lanes)).then_some(0)
             }
             _ => None,
         }
@@ -155,9 +172,10 @@ mod tests {
     #[test]
     fn a_turn_is_one_press_until_it_reverses_or_rests() {
         let mut p = Presses::default();
-        let turns = [(0.0, 1.0), (0.02, 1.01), (0.04, 1.02), (0.02, 1.05), (0.03, 1.06), (0.0, 1.09), (-0.02, 1.3)];
+        // 2目盛りで入力、1目盛りの跳ね返りは無視、2目盛り返したら次の入力、止まればまた新しく
+        let turns = [(0.0, 1.0), (0.008, 1.01), (0.016, 1.02), (0.024, 1.03), (0.016, 1.04), (0.024, 1.05), (0.008, 1.06), (0.0, 1.07), (-0.008, 1.3), (-0.016, 1.31)];
         let got = turns.map(|(value, at)| p.press(&lanes(), &Change::Axis { pad: 1, axis: 0, value }, at).is_some());
-        assert_eq!(got, [false, true, false, true, false, true, true]);
+        assert_eq!(got, [false, false, true, false, false, false, true, false, false, true]);
     }
 
     /// 画面側（gamepad.ts・keyboard.ts・bmsMixer.ts）と同じ答えになるか。中身は sameAsPage.test.ts が作る

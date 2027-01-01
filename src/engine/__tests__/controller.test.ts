@@ -61,6 +61,13 @@ describe('コントローラーの読み取り（出入口を分ける前後で�
     expect(log).toEqual(['接続 IIDX', '0 press 20 10.00 19', '0 press 70 10.00 69', '0 release 80 10.00 179']);
   });
 
+  it('1目盛りの揺れや跳ね返りは皿の入力にせず、2目盛り返したら32ms以内でも次の入力にする（PAD-001・002）', () => {
+    const at = (ticks: number[]) => play(true, [{}, ...ticks.map((n) => ({ axis: (n * 2) / 254 }))]).log.filter((l) => l.startsWith('0 '));
+    expect(at([1, 0, 1, 0, 1, 0])).toEqual([]);
+    expect(at([1, 2, 3, 4, 3, 4, 5]).map((l) => l.split(' ').slice(0, 3).join(' '))).toEqual(['0 press 30']);
+    expect(at([2, 4, 3, 2]).map((l) => l.split(' ').slice(0, 3).join(' '))).toEqual(['0 press 20', '0 press 50']);
+  });
+
   it('皿の軸は、端で折り返しても向きが変わらない', () => {
     const { log } = play(false, [{ axis: 0.9 }, { axis: -0.95 }]);
     expect(log).toEqual(['接続 IIDX', '送り27.0']);
