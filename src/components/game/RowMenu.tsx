@@ -48,7 +48,7 @@ export function RowMenu({ name, rows, onBack }: { name: string; rows: readonly M
   });
   useEffect(() => takeMenu({ turn: (by) => turn(by), key: (lane) => key(lane) }), []);
   const boxRef = useRef<HTMLUListElement | null>(null);
-  useEffect(() => boxRef.current?.querySelector('.current')?.scrollIntoView({ block: 'nearest' }), [at]);
+  useEffect(() => void boxRef.current?.querySelector('.current')?.scrollIntoView({ block: 'nearest' }), [at]);
   const onWheel = useWheelStep((by) => pick(at + by));
   const now = rows[at];
   return (

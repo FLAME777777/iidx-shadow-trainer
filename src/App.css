@@ -1089,8 +1089,8 @@
   border-radius: 2px 2px 0 0;
 }
 .bin-pg { background: #e3eceb; }
-.bin-fast { background: #ffb224; }
-.bin-slow { background: #f87171; }
+.bin-fast { background: #38a3e0; }
+.bin-slow { background: #e0605a; }
 
 .timing-axis {
   display: flex;
@@ -1412,13 +1412,13 @@
 
 .radar-shape {
   fill: rgb(56 189 248 / 0.22);
-  stroke: #ffb224;
+  stroke: #38a3e0;
   stroke-width: 2;
   stroke-linejoin: round;
 }
 
 .radar-dot {
-  fill: #ffb224;
+  fill: #38a3e0;
 }
 
 .radar-name {
@@ -2527,7 +2527,7 @@
   width: 14px;
   height: 0;
   margin-right: 5px;
-  border-top: 2px solid #ffb224;
+  border-top: 2px solid #38a3e0;
   vertical-align: middle;
 }
 
@@ -2602,3 +2602,10 @@
   gap: 8px;
   align-items: center;
 }
+
+/* 名前を組み立てて使うもの（GaugeBox・HiSpeedList・GeneratorPanel） */
+.gauge-fill.normal-low { background: #38bdf8; }
+.gauge-fill.easy-low { background: #22c55e; }
+.gauge-fill.assist-easy-low { background: #c026d3; }
+.hs-list.on-right .hs-list-scale { flex-direction: row-reverse; }
+.level-btn-rich:is(.tier-low, .tier-mid, .tier-high).active { border-color: var(--pick); background: var(--pick); color: var(--on-pick); }

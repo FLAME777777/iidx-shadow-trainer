@@ -34,6 +34,7 @@ const host = {
       await new Promise((_, reject) => (hang = reject));
     }
     const got = site[url];
+    if (url.endsWith('/403')) throw new Error('配布元が HTTP 403 を返しました');
     if (got === undefined) throw new Error('配布元が HTTP 404 を返しました');
     onProgress(1, 1);
     return { url, type: '', bytes: text(typeof got === 'string' ? got : `Rar!${url}`) };
@@ -82,16 +83,57 @@ describe('難易度表の曲を、持っていなくても選べる', () => {
     expect(fetched()).toEqual([e.url, `${S}aria_dead.rar`, `${S}aria2.rar`]);
   });
 
-  it('どれか分からないページでは、当てずっぽうで落とさずに選んでもらう', async () => {
+  const many = (n: number, word = 'song') => '<html>' + Array.from({ length: n }, (_, i) => `<a href="${i + 1}.rar">${word}${i + 1}</a>`).join('');
+
+  it('どれか分からないページでは、並び順に6つまで自動で試し、番号の合うものを使う', async () => {
     const a = chart('Aria');
     const e = entryOf('Aria', a, `${S}page`);
-    site[e.url] = '<html>' + [1, 2, 3, 4].map((n) => `<a href="${n}.rar">song${n}</a>`).join('');
+    site[e.url] = many(8);
+    site[`${S}1.rar`] = { 'b.bms': chart('Other'), 'k.ogg': oto };
     site[`${S}3.rar`] = { 'a.bms': a, 'k.ogg': oto };
+    expect((await fetchEntry(e)).md5).toBe(e.md5);
+    expect(fetched()).toEqual([e.url, `${S}1.rar`, `${S}2.rar`, `${S}3.rar`]);
+    expect([...bmsSongs.get().values()].map((s) => s.title)).toEqual(['Aria']);
+  });
+
+  it('自動で試してだめなら、残りから選んでもらう。映像だけらしい書庫は、自動では落とさない', async () => {
+    const a = chart('Aria');
+    const e = entryOf('Aria', a, `${S}page`);
+    site[e.url] = `${many(8)}<a href="9.rar">BGA</a>`;
+    site[`${S}8.rar`] = { 'a.bms': a, 'k.ogg': oto };
     const job = fetchEntry(e);
     await until(() => tableFetches.get().get(keyOf(e))?.state === 'choose');
-    expect(fetched()).toEqual([e.url]);
-    answerFetch(keyOf(e), tableFetches.get().get(keyOf(e))!.links[2]);
+    expect(fetched()).toEqual([e.url, ...[1, 2, 3, 4, 5, 6].map((n) => `${S}${n}.rar`)]);
+    const { links } = tableFetches.get().get(keyOf(e))!;
+    expect(links.map((l) => l.url)).toEqual([`${S}7.rar`, `${S}8.rar`, `${S}9.rar`]);
+    answerFetch(keyOf(e), links[1]);
     expect((await job).md5).toBe(e.md5);
+  });
+
+  it('断られた・リンクのないページなら、同じ曲名のほかの行のリンクを試す。断られた所の控えは探さない', async () => {
+    const a = chart('Aria [A]');
+    const [refused, empty] = [entryOf('Aria [A]', a, `${S}403`), entryOf('Aria [A]', a, `${S}empty`)];
+    const other = entryOf('Aria [B]', chart('Aria [B]'), `${S}b.rar`);
+    site[`${S}empty`] = '<html>準備中';
+    site[`${S}b.rar`] = { 'a.bms': a, 'k.ogg': oto };
+    for (const e of [refused, empty]) {
+      tables = [table(e, other)];
+      expect((await fetchEntry(e)).md5).toBe(e.md5);
+      await removeSongs(storedSongs.get().map((s) => s.id));
+    }
+    expect(asked.some((u) => u.startsWith('https://web.archive.org/') && u.includes('403'))).toBe(false);
+  });
+
+  it('ボタンや、先頭の h を抜いた文字のリンクも拾い、別のサイトの「ダウンロード」のページへも1段だけ進む', async () => {
+    const html = `<button onclick="location.href='a.rar'">DL</button> ttp://x.example/b.zip <area href="c.lzh">`;
+    expect(pageLinks(html, S).map((l) => l.url).sort()).toEqual([`${S}a.rar`, `${S}c.lzh`, 'http://x.example/b.zip']);
+    const a = chart('Aria');
+    const e = entryOf('Aria', a, `${S}page`);
+    site[e.url] = '<html><a href="https://twitter.com/x">Aria</a><a href="http://z.example/aria">Download</a>';
+    site['http://z.example/aria'] = '<html><a href="a.rar">Aria</a>';
+    site['http://z.example/a.rar'] = { 'a.bms': a, 'k.ogg': oto };
+    expect((await fetchEntry(e)).md5).toBe(e.md5);
+    expect(fetched()).toEqual([e.url, 'http://z.example/aria', 'http://z.example/a.rar']);
   });
 
   it('差分は、元の曲と合わせる。同じ曲の2つ目の差分では、元の曲を取り直さない', async () => {
@@ -117,9 +159,9 @@ describe('難易度表の曲を、持っていなくても選べる', () => {
     const a = chart('Aria [A]');
     const bare = entryOf('Aria [A]', a);
     const other = entryOf('Aria [B]', chart('Aria [B]'), `${S}b.rar`, `${S}bd.rar`);
-    expect(sourcesOf(bare, [table(bare, other)])).toEqual({ base: [`${S}b.rar`], diff: [] });
+    expect(sourcesOf(bare, [table(bare, other)])).toEqual({ base: [`${S}b.rar`], diff: [], spare: [] });
     const same = { ...bare, url: `${S}a.rar`, urlDiff: `${S}ad.rar` };
-    expect(sourcesOf(bare, [table(bare, other), table(same)])).toEqual({ base: [`${S}a.rar`], diff: [`${S}ad.rar`] });
+    expect(sourcesOf(bare, [table(bare, other), table(same)])).toEqual({ base: [`${S}a.rar`], diff: [`${S}ad.rar`], spare: [`${S}b.rar`] });
   });
 
   it('失敗は理由と開く先を残し、やり直せる。違う版の譜面しかなければ、そう知らせる', async () => {

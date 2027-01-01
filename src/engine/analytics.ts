@@ -135,7 +135,7 @@ export const WEAKNESS_MENUS: WeaknessMenuItem[] = [
     title: '6. ソフラン・ギアチェン実戦',
     subtitle: '低速耐性・FHS皿チョン反射',
     recommendedText: '段階加速ソフラン × Lv.5 × 1.00x',
-    guide: 'FHS ON のまま低速地帯で「E1＋皿チョン」または「E1連打（SUD+付け外し）」を反射化します。',
+    guide: 'FHS ON のまま低速地帯で「START＋皿チョン」または「START 2回押し（SUD+付け外し）」を反射化します。',
     presetId: 'soflan-step',
     level: 5,
     playbackRate: 1.0,

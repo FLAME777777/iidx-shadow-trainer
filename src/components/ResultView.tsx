@@ -43,6 +43,8 @@ interface ResultViewProps {
   /** 遊んだ直後だけ。難しさや譜面を選ぶ画面へ戻る */
   onChooseAgain?: () => void;
   chooseLabel?: string;
+  /** どの鍵でも、同じ画面へ戻る */
+  oneWay?: boolean;
   /** 段位の途中。やり直しはできず、次の曲か、コースの結果へ進む */
   course?: { name: string; stage: number; stages: number } | null;
 }
@@ -92,6 +94,7 @@ export function ResultView({
   onChooseAgain,
   course,
   chooseLabel,
+  oneWay = false,
 }: ResultViewProps) {
   /** 遊んだ直後は、重ねた窓ではなく1つの画面として出す */
   const page = onChooseAgain !== undefined;
@@ -127,7 +130,7 @@ export function ResultView({
     : course
       ? [{ keys: '鍵盤', text: course.stage < course.stages && !snapshot.gaugeDead && !result.stopped ? '次の曲へ' : 'コースの結果へ' }]
       : [
-          ...(result.source && chooseLabel?.startsWith('選曲') ? [{ keys: '鍵盤', text: chooseLabel }] : [{ keys: '白鍵', text: '始める前の画面へ' }, { keys: '黒鍵', text: chooseLabel ?? '戻る' }]),
+          ...(oneWay ? [{ keys: '鍵盤', text: chooseLabel ?? '戻る' }] : [{ keys: '白鍵', text: '始める前の画面へ' }, { keys: '黒鍵', text: chooseLabel ?? '戻る' }]),
           { keys: '5鍵 長押し', text: '違う配置でもう一度' }, { keys: '7鍵 長押し', text: '同じ配置でもう一度' }, { keys: '皿', text: '下のボタンを選ぶ' },
         ];
   const vs = (label: string, diff: number, good: boolean) => <div className={diff === 0 ? '' : good ? 'good' : 'bad'}><dt>{label}</dt><dd>{diff > 0 ? '+' : diff < 0 ? '−' : '±'}{Math.abs(diff)}</dd></div>;
@@ -147,7 +150,7 @@ export function ResultView({
           {tab === 'analysis' ? <><PlayAnalysisView result={result} run={run} side={side} /><PlayTiming summary={summary} /></> : (
             <>
               <div className="result-main">
-                <div className="result-song"><span className="level">{result.source ? result.levelLabel : `Lv.${result.levelLabel}`}</span><h2>{title}</h2><p>{result.source?.artist}</p></div>
+                <div className="result-song">{result.source && <span className="level">{result.source.level}</span>}<h2>{title}</h2><p>{result.source?.artist}</p></div>
                 <div className={`result-lamp ${lampClass(summary.clearLamp)}`}>{summary.clearLamp}</div>
                 <div className="result-score">
                   <strong className="result-dj">{snapshot.djLevel}</strong>
@@ -205,8 +208,8 @@ export function ResultView({
                       <button className="btn btn-sm" onClick={onRetrySame}>同じ配置でもう一度</button>
                     </>
                   )}
-                  {page && !course && onChooseAgain && <button className="btn btn-sm" onClick={onChooseAgain}>{chooseLabel}</button>}
-                  {page && !(result.source && chooseLabel?.startsWith('選曲')) && <button className="btn btn-sm btn-primary" onClick={onClose}>{course ? '次へ' : '始める前の画面へ'}</button>}
+                  {page && !course && !oneWay && onChooseAgain && <button className="btn btn-sm" onClick={onChooseAgain}>{chooseLabel}</button>}
+                  {page && <button className="btn btn-sm btn-primary" onClick={onClose}>{course ? '次へ' : oneWay ? chooseLabel : '始める前の画面へ'}</button>}
                 </div>
               </div>
             </>

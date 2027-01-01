@@ -7,7 +7,7 @@ import { useWheelPosition } from './useGlide';
 /** 選んだ帯の上下に見せる数。画面の大きさにも、項目の数にもよらず、いつも19行（SCR-004） */
 const AROUND = 9;
 /** 1本の帯の高さと、選んでいない帯を右へ下げる幅（em） */
-const BAR = 1.9;
+const BAR = 2.25;
 const INDENT = 1.4;
 const PAGE = 10;
 

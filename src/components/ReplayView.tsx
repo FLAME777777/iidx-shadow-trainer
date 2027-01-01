@@ -191,7 +191,7 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
       aria-label="リプレイ"
       style={fit.tall ? { paddingTop: fit.canvas.top + fit.canvas.height } : { [`padding-${laneSide}`]: fit.canvas.left + fit.canvas.width, [`padding-${freeSide}`]: fit.side }}
     >
-      <main className={`workspace ${settings.side === '2P' ? 'side-2p' : ''}`} data-kind="replay">
+      <main className={`workspace ${settings.side === '2P' ? 'side-2p' : ''}`} data-kind="replay" data-state={playing ? 'playing' : 'ready'}>
         {fit.tall && <div className="play-top">{record.source?.title ?? 'リプレイ'}</div>}
         <section className="play-section">
           <PlayHud show={fit.show} bpmStore={bpmStore} liveRate={rate} settings={{ ...settings, numbersAlways: false, judgeEnabled: true }} activePlacementInfo={undefined} greenStore={bpmStore} speedGreens={null} effectiveWhite={0} liveHiSpeed={startHiSpeed(chart, rate, settings.greenNumber, computeEffectiveWhite(settings))} judgeStore={judgeStore} quiet={false} />

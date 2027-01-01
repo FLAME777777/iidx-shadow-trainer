@@ -22,8 +22,9 @@ import { RivalView } from './RivalView';
 import { SavedView } from './SavedView';
 import { SongListView } from './SongListView';
 import { FirstTableChoice } from './TableChooser';
+import { TournamentPlay } from './TournamentPlay';
+import type { TournamentAttempt } from './TournamentPlay';
 import { TournamentView } from './TournamentView';
-import type { TournamentAttempt } from './TournamentView';
 import { GameFrame } from './game/GameFrame';
 import { ModeSelect, TitleScreen } from './game/ModeSelect';
 
@@ -108,24 +109,27 @@ export function HomeView(props: HomeViewProps) {
   if (screen === 'training') return props.training();
   if (screen === 'arena') return <ArenaView arena={props.arena} current={props.arenaSpec} savedCharts={props.savedCharts} settings={settings} onBack={onBack} onLibrary={() => onGo('library', screen)} />;
 
+  if (screen === 'tournament') {
+    return (
+      <TournamentPlay
+        settings={settings}
+        runs={allRuns}
+        onPlayBms={(chart) => onPlayBms(chart, 'tournament')}
+        onUpdateSettings={onUpdateSettings}
+        onAttempt={props.onTournamentAttempt}
+        onBorrowSetup={props.onBorrowSetup}
+        onBack={onBack}
+      />
+    );
+  }
+
   const mode = modeOf(screen);
   return (
     <GameFrame title={mode?.en ?? ''} info={mode?.name} guide={screen === 'songs' ? MENU_GUIDE : TOOL_GUIDE} onBack={onBack} tool className={screen === 'songs' || screen === 'editor' ? 'wide' : ''}>
       {screen === 'editor' && <EditorView onTest={props.onTestChart} onClose={() => setEditing(false)} />}
       {screen === 'songs' && <SongListView runs={bmsRuns} practiceRuns={completeRuns} onPlay={(chart) => onPlayBms(chart, 'songs')} onLaunchSpec={(spec) => props.onLaunchSpec(spec, screen)} />}
       {screen === 'rival' && <RivalView runs={completeRuns} onLoadSavedChart={props.onLoadSavedChart} onUpdateSettings={onUpdateSettings} />}
-      {(screen === 'tournament' || screen === 'tournament-admin') && (
-        <TournamentView
-          key={screen}
-          part={screen === 'tournament' ? 'play' : 'host'}
-          settings={settings}
-          runs={allRuns}
-          onPlayBms={(chart) => onPlayBms(chart, 'tournament')}
-          onUpdateSettings={onUpdateSettings}
-          onAttempt={props.onTournamentAttempt}
-          onBorrowSetup={props.onBorrowSetup}
-        />
-      )}
+      {screen === 'tournament-admin' && <TournamentView settings={settings} runs={allRuns} />}
       {screen === 'recommend' && <RecommendView runs={completeRuns} onLaunchSpec={(spec) => props.onLaunchSpec(spec, screen)} onPlayBms={(chart) => onPlayBms(chart, screen)} />}
       {(screen === 'weak' || screen === 'analytics') && (
         <AnalyticsView part={screen === 'weak' ? 'weak' : 'records'} runHistory={runHistory} onOpenRun={onOpenRun} currentLevel={props.currentLevel} judgeTiming={settings.judgeTiming} onLaunchSpec={(spec) => props.onLaunchSpec(spec, screen)} />

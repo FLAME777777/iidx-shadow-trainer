@@ -4,7 +4,7 @@ import { headerUrlOf, loadTable } from './engine/bms/difficultyTable';
 import type { DifficultyTable, TableEntry } from './engine/bms/difficultyTable';
 import { findWork } from './engine/bms/bmsSearch';
 import { md5 as md5Of } from './engine/bms/md5';
-import { chartsIn, innerPages, isDrive, isOneSong, joinDiff, mustOpenByHand, nextPages, pageLinks, rankLinks, songTitle } from './engine/bms/songLink';
+import { chartsIn, innerPages, isDrive, isMovieOnly, isOneSong, joinDiff, mustOpenByHand, nextPages, pageLinks, rankLinks, songTitle } from './engine/bms/songLink';
 import type { PageLink } from './engine/bms/songLink';
 import { isSoundName } from './engine/bms/soundFiles';
 import { readStored } from './engine/bms/songStore';
@@ -76,25 +76,30 @@ export const findEntry = (tables: Tables, md5: string): TableEntry | undefined =
 };
 
 /** 元の曲がありそうな場所。同じ譜面・同じ曲名で、ほかの表に書かれたリンクも使う */
-export function sourcesOf(entry: TableEntry, tables: Tables): { base: string[]; diff: string[] } {
+export function sourcesOf(entry: TableEntry, tables: Tables): { base: string[]; diff: string[]; spare: string[] } {
   const all = tables.flatMap((t) => t.entries);
   const same = all.filter((e) => (entry.md5 !== '' && e.md5 === entry.md5) || (entry.sha256 !== '' && e.sha256 === entry.sha256));
   const title = songTitle(entry.title);
   const known = [entry, ...same];
-  const alike = known.some((e) => e.url) ? [] : all.filter((e) => e.url && title.length > 1 && songTitle(e.title) === title);
+  const alike = all.filter((e) => e.url && title.length > 1 && songTitle(e.title) === title);
+  const linked = known.some((e) => e.url);
   const unique = (list: string[]) => [...new Set(list.filter(Boolean))];
-  return { base: unique([...known, ...alike].map((e) => e.url)).slice(0, 3), diff: unique(known.map((e) => e.urlDiff)).slice(0, 2) };
+  const base = unique((linked ? known : alike).map((e) => e.url)).slice(0, 3);
+  // 本人のリンクがどれもだめだったときだけ使う、同じ曲名の行のリンク
+  const spare = unique(alike.map((e) => e.url)).filter((u) => !base.includes(u)).slice(0, 3);
+  return { base, diff: unique(known.map((e) => e.urlDiff)).slice(0, 2), spare };
 }
 
-/** 1ページから、確かめずに続けて落としてよい数。これで見つからなければ、利用者に選んでもらう */
+/** 1ページから、続けて落としてよい数。曲名などから確からしいものと、ほかの場所もだめだったときに試す残り（LINK-006） */
 const AUTO_TRIES = 3;
+const MORE_TRIES = 6;
 
 class NotThere extends Error {}
 
 /** entry の譜面を手に入れる。中身が表と同じかは、md5（なければ sha256）で確かめる */
 async function obtain(entry: TableEntry, tables: Tables, show: (next: Partial<TableFetch>) => void, stop: AbortSignal, wait: <T>(shown: Partial<TableFetch>) => Promise<T>): Promise<void> {
   checkRoom();
-  const { base, diff } = sourcesOf(entry, tables);
+  const { base, diff, spare } = sourcesOf(entry, tables);
   const byHand: PageLink[] = [];
   const problems: string[] = [];
   const isWanted = async (f: StoredFile) => isBmsFileName(f.path) && (entry.md5 ? md5Of(f.bytes) === entry.md5 : (await sha256Of(f.bytes)) === entry.sha256);
@@ -208,29 +213,40 @@ async function obtain(entry: TableEntry, tables: Tables, show: (next: Partial<Ta
       const got = await attempt(link);
       if (got) return got;
     }
-    // どれか分からないときは、当てずっぽうで落とさず、あとで利用者に選んでもらう
+    // どれか分からないものは、ほかの場所もだめだったときに、並び順に試す。中身は番号で確かめるので、別の曲を始めることはない
     const rest = ranked.map((r) => r.link).filter((l) => !tried.has(l.url));
-    if (rest.length > 0) later.push(async () => {
-      let left = rest;
-      while (left.length > 0) {
-        const picked = await wait<PageLink | null>({ state: 'choose', text: what, links: left });
-        if (!picked) return null;
-        label = what;
-        const got = await attempt(picked);
-        if (got) return got;
-        left = left.filter((l) => l.url !== picked.url);
-      }
-      return null;
+    if (rest.length > 0) later.push({
+      more: async () => {
+        for (const link of rest.filter((l) => !isMovieOnly(l)).slice(0, MORE_TRIES)) {
+          tried.add(link.url);
+          label = `${what}（候補を順に確かめています）`;
+          const got = await attempt(link, readLink);
+          if (got) return got;
+        }
+        return null;
+      },
+      ask: async () => {
+        let left = rest.filter((l) => !tried.has(l.url));
+        while (left.length > 0) {
+          const picked = await wait<PageLink | null>({ state: 'choose', text: what, links: left });
+          if (!picked) return null;
+          label = what;
+          const got = await attempt(picked);
+          if (got) return got;
+          left = left.filter((l) => l.url !== picked.url);
+        }
+        return null;
+      },
     });
     return null;
   };
-  /** 自動で決められなかった候補。ほかの場所もだめだったときだけ聞く */
-  let later: (() => Promise<unknown>)[] = [];
-  const askLater = async <T>(): Promise<T | null> => {
-    const questions = later;
+  /** 確からしい候補で見つからなかった所の、残り。まず全部の場所で自動で試し、それでもだめなときだけ聞く */
+  let later: { more: () => Promise<unknown>; ask: () => Promise<unknown> }[] = [];
+  const tryLater = async <T>(): Promise<T | null> => {
+    const rest = later;
     later = [];
-    for (const q of questions) {
-      const got = (await q()) as T | null;
+    for (const step of [...rest.map((r) => r.more), ...rest.map((r) => r.ask)]) {
+      const got = (await step()) as T | null;
       if (got) return got;
     }
     return null;
@@ -252,7 +268,7 @@ async function obtain(entry: TableEntry, tables: Tables, show: (next: Partial<Ta
       });
       if (diffFiles) break;
     }
-    diffFiles ??= await askLater<StoredFile[]>();
+    diffFiles ??= await tryLater<StoredFile[]>();
     later = before;
     return diffFiles;
   };
@@ -304,13 +320,14 @@ async function obtain(entry: TableEntry, tables: Tables, show: (next: Partial<Ta
     if (stop.aborted) throw new Error('読み込みをやめました');
     yield* work?.downloads.map((d) => d.url).filter((u) => !base.includes(u)).slice(0, 3) ?? [];
     yield* base.filter((u) => !isFile(u));
+    yield* spare;
   };
   for await (const url of places()) {
     const found = await search<Found>(url, '曲を取得しています', false, (got) => whole(got, url));
     if (found?.whole) return keep(found.files, url);
     if (nearly && diff.length > 0) break;
   }
-  const chosen = nearly ? null : await askLater<Found>();
+  const chosen = nearly ? null : await tryLater<Found>();
   if (chosen?.whole) return keep(chosen.files, base[0] ?? null);
   // 差分の書庫に、曲の音まで入っていることがある
   const only = await wantedDiff();

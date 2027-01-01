@@ -17,7 +17,7 @@ import { PlayTools } from './components/play/PlayTools';
 import { FrameReportNote } from './components/FrameReportNote';
 import { BestLane } from './components/BestLane';
 import { OpponentLane } from './components/OpponentLane';
-import type { TournamentAttempt } from './components/TournamentView';
+import type { TournamentAttempt } from './components/TournamentPlay';
 import { ReplayView } from './components/ReplayView';
 import { ResultView } from './components/ResultView';
 import { soundOf, useBmsSound } from './useBmsSound';
@@ -109,6 +109,7 @@ import { OptionMenu } from './components/OptionMenu';
 import type { OptionPanel } from './engine/gamepad';
 import { useArenaMatch } from './app/useArenaMatch';
 import { useBestRun } from './app/useBestRun';
+import { useRivalBest } from './app/useRivalBest';
 import { usePlayback } from './app/usePlayback';
 import { useOwnSetup } from './app/useOwnSetup';
 
@@ -418,6 +419,8 @@ export default function App() {
   const { startAt } = useArenaMatch({ matchRef, retireMatch, arenaClient, room, myId, pausePlayback, borrowSetup, setAttempt, setMatchNotice, setPlayResult, setShowCalibrationModal, setLoopStartMeasure, setLoopEndMeasure, setTargetTags, setSelectedPresetId, setGenConfig, setBmsChart, setSettings, setView, session, chart, startPlayback, finishMatchRef });
 
   const { bestRunRef, bestRun, bestOfSong } = useBestRun({ runHistory, settings, baseChart });
+
+  const rivalBest = useRivalBest(bmsChart?.source?.md5 ?? null);
 
   /** 配置を引き直したあと、新しい譜面ができたらすぐに始める */
   const quickStartRef = useRef(false);
@@ -1010,7 +1013,7 @@ export default function App() {
           panels={panels}
         />
       ) : (
-        <main className={`workspace ${settings.side === '2P' ? 'side-2p' : ''}`} data-kind={kind}>
+        <main className={`workspace ${settings.side === '2P' ? 'side-2p' : ''}`} data-kind={kind} data-state={isPausing ? 'pausing' : isPlaying ? 'playing' : 'ready'}>
           {fit.tall && <div className="play-top">{chart.source?.title ?? `自動生成 ${currentBand}`}</div>}
           <section className="play-section">
             <PlayHud
@@ -1052,7 +1055,7 @@ export default function App() {
             )}
             {settings.judgeEnabled && fit.tall && <div className="hud-box gauge-tall"><GaugeBox judgeStore={judgeStore} /></div>}
             {settings.judgeEnabled && settings.scoreGraphEnabled && !isTheaterActive && fit.show.graph && !chart.config.infinite && (
-              <ScorePace store={judgeStore} best={bestRun} target={settings.scoreTarget} nowMs={nowMs} />
+              <ScorePace store={judgeStore} best={bestRun} rival={rivalBest} target={settings.scoreTarget} nowMs={nowMs} />
             )}
 
             {!fit.tall && !isPlaying && (
@@ -1215,6 +1218,7 @@ export default function App() {
           onClose={courseRun ? nextStage : leaveResult}
           course={courseRun && { name: courseRun.course.name, stage: courseRun.stages.length, stages: courseRun.charts.length }}
           onChooseAgain={courseRun ? nextStage : chooseAgain}
+          oneWay={room !== null || (bmsChart !== null && attempt === null)}
           chooseLabel={courseRun ? '次へ' : room ? '部屋へ戻る' : bmsChart ? (pickedFrom === 'songs' ? '戻って、難しさを選び直す' : '選ぶ画面へ戻る') : '条件を選び直す'}
         />
       )}

@@ -19,7 +19,7 @@ export interface PageLink {
 const ARCHIVE = /\.(zip|rar|7z|lzh)$/i;
 const CHART = /\.(bms|bme|bml)$/i;
 /** ログイン・確認の画面・専用の仕組みが要る所。読みに行かず、ブラウザで開いてもらう */
-const BY_HAND = /(^|\.)(mega\.nz|mega\.co\.nz|mediafire\.com|onedrive\.live\.com|skydrive\.live\.com|1drv\.ms|axfc\.net|getuploader\.com|gigafile\.nu|firestorage\.jp)$/i;
+const BY_HAND = /(^|\.)(mega\.nz|mega\.co\.nz|mediafire\.com|onedrive\.live\.com|skydrive\.live\.com|1drv\.ms|axfc\.net|getuploader\.com|gigafile\.nu|firestorage\.jp|bowlroll\.net|box\.com|pcloud\.link|icloud\.com)$/i;
 const DRIVE = /(^|\.)(drive|docs)\.google\.com$/i;
 const DROPBOX = /(^|\.)dropbox\.com$/i;
 
@@ -70,10 +70,15 @@ export function pageLinks(html: string, pageUrl: string): PageLink[] {
     found.set(u.href, { url: u.href, text: text.slice(0, 80) || u.href, near: plain(html.slice(Math.max(0, at - NEAR), at).replace(/<\/a>/gi, ' | ')).slice(-300), tail: end === at ? '' : plain(html.slice(end, end + NEAR).split(/<a\b|<\/li|<\/tr|<br|<\/p|<\/div|<h\d/i)[0]).slice(0, 80), direct: !byHand });
   };
   for (const m of html.matchAll(/<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi)) add(m[1] ?? m[2] ?? m[3], plain(m[4]), m.index, m.index + m[0].length);
-  // リンクになっていない、文字だけの URL
+  // ボタンや地図の形のリンク
+  for (const m of html.matchAll(/<(?:area|button|form|input|div|span)\b[^>]*?\b(?:href|action|data-href|data-url|onclick)\s*=\s*("[^"]*"|'[^']*')[^>]*>/gi)) {
+    const raw = m[1].slice(1, -1);
+    add(/['"(]((?:https?:)?[^'"()\s]+)['")]/.exec(raw)?.[1] ?? raw, '', m.index);
+  }
+  // リンクになっていない、文字だけの URL。先頭の h を抜いた書き方（ttp://）もある
   // タグを同じ長さの空白にして、文に書かれたアドレスを位置ごと拾う
   const words = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]*>/gi, (t) => ' '.repeat(t.length));
-  for (const m of words.matchAll(/https?:\/\/[\w\-./?%&=~+:;,@!$'()*#]+/g)) add(m[0].replaceAll('&amp;', '&'), '', m.index);
+  for (const m of words.matchAll(/h?ttps?:\/\/[\w\-./?%&=~+:;,@!$'()*#]+/g)) add((m[0].startsWith('h') ? m[0] : `h${m[0]}`).replaceAll('&amp;', '&'), '', m.index);
   return [...found.values()].sort((a, b) => Number(b.direct) - Number(a.direct)).slice(0, 300);
 }
 
@@ -93,19 +98,22 @@ export function innerPages(html: string, pageUrl: string): string[] {
   }))].slice(0, 3);
 }
 
-/** 書庫のリンクがないページから、次に開くページ。曲名のリンクか、「ダウンロード」と書かれた、同じ配布元のもの */
+/** 配布ページの先として開かない、投稿や販売の場所 */
+const ELSEWHERE = /(^|\.)(twitter\.com|x\.com|youtube\.com|youtu\.be|nicovideo\.jp|nico\.ms|soundcloud\.com|facebook\.com|amazon\.co\.jp|bandcamp\.com|booth\.pm)$/i;
+
+/** 書庫のリンクがないページから、次に開くページ。曲名のリンクか、「ダウンロード」と書かれたもの。同じ配布元のものを先にする */
 export function nextPages(html: string, pageUrl: string, title: string): string[] {
   const want = songTitle(title);
   const { hostname } = new URL(pageUrl);
   const found: { url: string; score: number }[] = [];
   for (const m of html.matchAll(/<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi)) {
     const u = parse((m[1] ?? m[2] ?? m[3]).replaceAll('&amp;', '&').trim(), pageUrl);
-    if (!u || u.hostname !== hostname) continue;
+    if (!u || ELSEWHERE.test(u.hostname)) continue;
     u.hash = '';
     if (u.href === pageUrl.split('#')[0] || /\.(jpe?g|png|gif|mp3|wav|ogg|css|js|pdf|txt)$/i.test(u.pathname)) continue;
     const text = plain(m[4]);
     const named = want.length > 1 && squash(text).includes(want);
-    if (named || /^(download|dl|ダウンロード|bms)s?$/i.test(text)) found.push({ url: u.href, score: named ? 1 : 0 });
+    if (named || /^(download|dl|ダウンロード|bms)s?$/i.test(text)) found.push({ url: u.href, score: (named ? 1 : 0) + (u.hostname === hostname ? 2 : 0) });
   }
   return [...new Set(found.sort((a, b) => b.score - a.score).map((f) => f.url))].slice(0, 2);
 }
@@ -144,6 +152,9 @@ const readable = (url: string): string => {
     return url;
   }
 };
+/** 映像だけの書庫らしいもの。曲の音は入っていない */
+export const isMovieOnly = ({ url, text, tail }: PageLink): boolean => /bga|movie|video|mpe?g|wmv|mp4|動画|映像/i.test(`${text} ${readable(url)} ${tail}`);
+
 /** 候補から選んでもらうときの名前。「DL」だけでは見分けられないので、ファイル名と後ろの文を添える */
 export function linkLabel({ url, text, tail }: PageLink): string {
   const u = new URL(url);
