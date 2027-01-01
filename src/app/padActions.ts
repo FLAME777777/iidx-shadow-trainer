@@ -85,7 +85,8 @@ export function padActions(c: PadContext, engine: HandclapEngine): ControllerAct
     },
     onScratchScroll: (scaledDelta) => {
       if (c.showCalibrationModalRef.current) return;
-      const handler = c.viewRef.current === 'home' && !c.overlayRef.current && !c.showControllerModalRef.current ? menuHandler() : null;
+      const top = menuHandler();
+      const handler = top?.overlay || (c.viewRef.current === 'home' && !c.overlayRef.current && !c.showControllerModalRef.current) ? top : null;
       eachTurn(scaledDelta * outward(), handler ? handler.turn : turnFocus);
     },
     onAdjustHiSpeed: (direction) => {

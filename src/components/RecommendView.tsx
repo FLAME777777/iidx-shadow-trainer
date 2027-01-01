@@ -1,4 +1,4 @@
-import { useContext, useState } from 'react';
+import { createContext, useContext, useMemo, useState, useSyncExternalStore } from 'react';
 import type { RunRecord } from '../engine/runTypes';
 import type { ReactNode } from 'react';
 import { RULERS } from '../engine/ability/domains';
@@ -9,7 +9,11 @@ import { BMS_OPTION_LABELS } from '../engine/bms/bmsPlay';
 import type { BmsRadarAxis } from '../engine/bms/bmsRadar';
 import { storageKey } from '../engine/identity';
 import { randomSeed } from '../engine/prng';
-import type { CountermeasureLaunchSpec } from '../engine/types';
+import type { ChartData, CountermeasureLaunchSpec } from '../engine/types';
+import { bmsSongs } from '../bmsSongs';
+import { fetchEntry, fetchMark, keyOf, ownedEntry, tableFetches } from '../tableSongs';
+import { chartOfSong } from './BmsSelectView';
+import { useBmsTables } from './BmsTablePanel';
 import { DomainContext, useAbility } from '../useAbility';
 import { useLibraryStatus } from '../useBmsLibrary';
 import { AbilityPanel } from './AbilityPanel';
@@ -31,6 +35,36 @@ type FolderId = (typeof FOLDERS)[number]['id'];
 
 const percent = (p: number): string => `${Math.round(p * 100)}%`;
 
+const PlayContext = createContext<((chart: ChartData) => void) | null>(null);
+
+/** 選曲と同じように、そのまま遊ぶ。持っていなければ、難易度表のリンクから取得してから始まる */
+function PlayPick({ md5, sha256, title }: { md5: string; sha256: string; title: string }) {
+  const play = useContext(PlayContext);
+  const { tables } = useBmsTables();
+  const owned = useSyncExternalStore(bmsSongs.subscribe, bmsSongs.get);
+  const fetches = useSyncExternalStore(tableFetches.subscribe, tableFetches.get);
+  const [problem, setProblem] = useState<string | null>(null);
+  const entry = useMemo(() => tables.flatMap((t) => t.entries).find((e) => (md5 !== '' && e.md5 === md5) || (sha256 !== '' && e.sha256 === sha256)), [tables, md5, sha256]);
+  const song = owned.get(md5) ?? (entry && ownedEntry(entry, owned));
+  if (!play || (!song && !entry)) return null;
+  const start = async () => {
+    setProblem(null);
+    try {
+      play(await chartOfSong(song ?? (await fetchEntry(entry!))));
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const mark = entry && fetchMark(fetches.get(keyOf(entry)));
+  return (
+    <div className="folder-play">
+      <button className="btn btn-sm btn-primary" aria-label={`${title} を遊ぶ`} onClick={() => void start()}>{song ? '遊ぶ' : '取得して遊ぶ'}</button>
+      {!song && mark && <span className="panel-sub">{mark}</span>}
+      {problem && <span className="error-text">{problem}</span>}
+    </div>
+  );
+}
+
 function ItemRow({ item, extra }: { item: FolderItem; extra?: ReactNode }) {
   const { chart } = item;
   const domain = useContext(DomainContext);
@@ -45,6 +79,7 @@ function ItemRow({ item, extra }: { item: FolderItem; extra?: ReactNode }) {
         {item.traits.length > 0 && <span className="folder-why">{item.traits.map((t) => describeTrait(t, chart, domain)).join(' ／ ')}</span>}
         {extra}
       </div>
+      <PlayPick md5={chart.md5} sha256={chart.sha256} title={chart.title} />
       <div className="folder-chance">
         <span className="panel-sub">{chart.best === item.lamp ? `${item.lamp} 達成済み` : `${chart.best} → ${item.lamp}`}</span>
         <strong>{percent(item.chance)}</strong>
@@ -158,10 +193,11 @@ const DOMAIN_KEY = storageKey('recommend-domain');
 const DOMAINS: { id: Domain; label: string }[] = [{ id: 'bms', label: 'BMS' }, { id: 'iidx', label: 'IIDX（スコアデータ）' }];
 
 /** BMS と IIDX は、記録も難しさのものさしも別々に扱う */
-export function RecommendView({ runs, onLaunchSpec }: { runs: readonly RunRecord[]; onLaunchSpec: OnLaunchSpec }) {
+export function RecommendView({ runs, onLaunchSpec, onPlayBms }: { runs: readonly RunRecord[]; onLaunchSpec: OnLaunchSpec; onPlayBms: (chart: ChartData) => void }) {
   const [domain, setDomain] = useState<Domain>(() => (storage.getItem(DOMAIN_KEY) === 'iidx' ? 'iidx' : 'bms'));
   return (
     <DomainContext value={domain}>
+    <PlayContext value={domain === 'bms' ? onPlayBms : null}>
       <div className="mode-pills" role="group" aria-label="どちらの記録で見るか">
         {DOMAINS.map((d) => (
           <button
@@ -182,6 +218,7 @@ export function RecommendView({ runs, onLaunchSpec }: { runs: readonly RunRecord
         ))}
       </div>
       <Recommend key={domain} domain={domain} runs={runs} onLaunchSpec={onLaunchSpec} />
+    </PlayContext>
     </DomainContext>
   );
 }

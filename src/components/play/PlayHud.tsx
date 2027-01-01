@@ -1,10 +1,6 @@
-import type { ReactNode } from 'react';
-import type { ChartTraits } from '../../engine/chartTraits';
-import type { DifficultyLevelMeta } from '../../engine/levels';
-import type { ChartData, JudgeLiveSnapshot, PlaySettings } from '../../engine/types';
+import type { JudgeLiveSnapshot, PlaySettings } from '../../engine/types';
 import { Live } from '../../liveStore';
 import type { LiveStore } from '../../liveStore';
-import { TraitTagList } from '../ChartTraits';
 import type { PlayFit } from '../../frameFit';
 import type { PlacementChoice } from '../placementOptions';
 
@@ -19,14 +15,8 @@ interface PlayHudProps {
   effectiveWhite: number;
   liveHiSpeed: number;
   judgeStore: LiveStore<JudgeLiveSnapshot>;
-  chart: ChartData;
-  currentLevelMeta: DifficultyLevelMeta;
-  currentBand: string;
-  traits: ChartTraits;
-  measureText: ReactNode;
-  actualDensity: { avgDensity: number; peakDensity: number; };
-  loopStartMeasure: number | null;
-  loopEndMeasure: number | null;
+  /** 集中モード */
+  quiet: boolean;
 }
 
 /** レーンの横に出す、速さと判定の内訳 */
@@ -41,23 +31,16 @@ export function PlayHud({
   effectiveWhite,
   liveHiSpeed,
   judgeStore,
-  chart,
-  currentLevelMeta,
-  currentBand,
-  traits,
-  measureText,
-  actualDensity,
-  loopStartMeasure,
-  loopEndMeasure,
+  quiet,
 }: PlayHudProps) {
   return (
     <div className="hud-column">
       <div className="hud-box">
-        <div className="hud-label">BPM / RATE</div>
+        <div className="hud-label">BPM</div>
         <div className="hud-value bpm"><Live store={bpmStore}>{(bpm) => bpm}</Live></div>
         <div className="rate-badge">
-          {liveRate.toFixed(2)}x{' '}
-          {settings.placement !== 'regular' ? `[${activePlacementInfo?.label}]` : ''}
+          {liveRate !== 1 && `${liveRate.toFixed(2)}倍 `}
+          {settings.placement !== 'regular' && activePlacementInfo?.label}
         </div>
       </div>
       {settings.numbersAlways && (
@@ -71,19 +54,19 @@ export function PlayHud({
       )}
       <div className="hud-box">
         <div className="hud-label">{settings.numbersAlways ? 'WHITE / HS' : 'HI-SPEED'}</div>
-        <div className="hud-value white" style={{ fontSize: 19 }}>
+        <div className="hud-value white">
           {settings.numbersAlways ? (
             <>
               {effectiveWhite}{' '}
-              <span style={{ color: '#fbbf24', fontSize: 14 }}>({liveHiSpeed.toFixed(2)})</span>
+              <span className="hs">({liveHiSpeed.toFixed(2)})</span>
             </>
           ) : (
-            <span style={{ color: '#fbbf24' }}>{liveHiSpeed.toFixed(2)}</span>
+            <span className="hs">{liveHiSpeed.toFixed(2)}</span>
           )}
         </div>
       </div>
 
-      {settings.judgeEnabled && show.counts && (
+      {settings.judgeEnabled && show.counts && !quiet && (
         <Live store={judgeStore}>{(liveJudge) => (
           <div className="hud-box judge-mini-grid">
             <span style={{ color: '#e3eceb' }}>PG:{liveJudge.counts.PGREAT}</span>
@@ -96,33 +79,6 @@ export function PlayHud({
             <span className="fs-slow">S:{liveJudge.slowCount}</span>
           </div>
         )}</Live>
-      )}
-
-      {show.info && (
-      <div className="hud-box">
-        <div className="hud-label">
-          {chart.source ? `BMS ${chart.source.level}` : `${currentLevelMeta.shortLabel} (${currentBand})`}
-        </div>
-        {chart.source && <div className="hud-title">{chart.source.title}</div>}
-        <TraitTagList traits={traits} />
-        <div className="hud-label" style={{ marginTop: 6 }}>
-          MEASURE
-        </div>
-        <div className="hud-value small">
-          {measureText}
-        </div>
-        <div className="hud-label" style={{ marginTop: 6 }}>
-          AVG / PEAK
-        </div>
-        <div className="hud-value small">
-          {actualDensity.avgDensity} / {actualDensity.peakDensity}
-        </div>
-        {loopStartMeasure !== null && loopEndMeasure !== null && (
-          <div className="rate-badge" style={{ color: '#38bdf8', marginTop: 4 }}>
-            LOOP #{loopStartMeasure}–#{loopEndMeasure}
-          </div>
-        )}
-      </div>
       )}
     </div>
   );

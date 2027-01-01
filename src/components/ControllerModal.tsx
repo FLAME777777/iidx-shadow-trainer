@@ -1,3 +1,5 @@
+import { BUTTON_GUIDE, BUTTON_NAMES } from '../app/keyGuide';
+import type { Button } from '../app/keyGuide';
 import type { CaptureTarget, ControllerMapping } from '../engine/types';
 import type { GamepadDebugSnapshot } from '../engine/gamepad';
 import type { KeyboardMapping } from '../engine/keyboard';
@@ -28,16 +30,7 @@ const KEY_ITEMS: { target: Exclude<CaptureTarget, null>; label: string; idx: num
   { target: 'key7', label: '7鍵 (白)', idx: 6 },
 ];
 
-const E_ITEMS: {
-  target: 'e1' | 'e2' | 'e3' | 'e4';
-  label: string;
-  desc: string;
-}[] = [
-  { target: 'e1', label: 'E1 (START相当)', desc: '停止中: 押している間、オプション（E2 と同時で、もう1枚） / プレイ中 連打: SUD+・+皿: 高さ・+E2: FHS（長押しで曲を終わらせる） / 最後のノーツの後: リザルトへ / STAGE FAILED の間: 違う配置でもう一度' },
-  { target: 'e2', label: 'E2 (EFFECT相当)', desc: '停止中: 押している間、アシストのオプション / プレイ中: E1またはE4と同時押しで FHS 切替、E1と長押しで曲を終わらせる / 最後のノーツの後: リザルトへ / STAGE FAILED の間: 同じ配置でもう一度' },
-  { target: 'e3', label: 'E3 (VEFX相当)', desc: '停止中: 譜面のスタート / 始まる前の空白: 取りやめる' },
-  { target: 'e4', label: 'E4 (プレイ中E1)', desc: 'プレイ中: E1と同等 / 停止中: 新譜面生成' },
-];
+const BUTTONS: readonly Button[] = ['e1', 'e2', 'e3', 'e4'];
 
 export function ControllerModal({
   mapping,
@@ -97,7 +90,7 @@ export function ControllerModal({
             <span>
               {captureTarget === 'scratchAxis'
                 ? 'スクラッチ（ターンテーブル）を回してください...'
-                : `「${captureTarget.toUpperCase()}」に割り当てたいボタンを押してください...`}
+                : `「${captureTarget in BUTTON_NAMES ? BUTTON_NAMES[captureTarget as Button] : `${captureTarget.slice(3)}鍵`}」に割り当てたいボタンを押してください...`}
             </span>
             <button className="btn btn-sm" onClick={onCancelCapture}>
               キャンセル
@@ -142,21 +135,21 @@ export function ControllerModal({
 
           {/* E1〜E4 + 皿感度 */}
           <div>
-            <h3 className="config-subhead">E1〜E4（INFINITAS準拠操作）</h3>
+            <h3 className="config-subhead">START・SELECT とほかのボタン</h3>
             <div className="bind-list">
-              {E_ITEMS.map((item) => (
-                <div key={item.target} className="bind-row">
+              {BUTTONS.map((button) => (
+                <div key={button} className="bind-row">
                   <div>
-                    <div>{item.label}</div>
-                    <div className="bind-desc">{item.desc}</div>
+                    <div>{BUTTON_NAMES[button]}（{button.toUpperCase()}）</div>
+                    {BUTTON_GUIDE[button].map((g) => <div key={g.when} className="bind-desc"><b>{g.when}</b>　{g.text}</div>)}
                   </div>
                   <div className="inline-row">
-                    <span className="bind-code">Button {mapping[item.target]}</span>
+                    <span className="bind-code">Button {mapping[button]}</span>
                     <button
-                      className={`btn btn-sm ${captureTarget === item.target ? 'btn-primary' : ''}`}
-                      onClick={() => onStartCapture(item.target)}
+                      className={`btn btn-sm ${captureTarget === button ? 'btn-primary' : ''}`}
+                      onClick={() => onStartCapture(button)}
                     >
-                      {captureTarget === item.target ? '入力待ち' : '設定'}
+                      {captureTarget === button ? '入力待ち' : '設定'}
                     </button>
                   </div>
                 </div>

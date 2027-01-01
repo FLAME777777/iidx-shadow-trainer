@@ -63,7 +63,7 @@ export async function openApp(data, { port = 9480 + Math.floor(Math.random() * 4
   };
   const ready = async () => {
     for (let i = 0; i < 100; i++) {
-      if (await run(`return document.querySelector('button')!==null`)) return;
+      if (await run(`return document.querySelector('.game, .app-shell button')!==null`)) return;
       await sleep(50);
     }
     throw new Error('画面が出ない');

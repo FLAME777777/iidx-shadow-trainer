@@ -50,9 +50,9 @@ describe('書庫を開く', () => {
     expect(got).toEqual([{ path: '曲/a.ogg', bytes: text('oto'.repeat(500)) }, { path: '曲/b.wav', bytes: text('b') }]);
   });
   it('ほしいものだけを取り出し、フォルダの外を指すものは捨てる', async () => {
-    const files = await zip([{ name: '../x.wav', body: text('x') }, { name: 'C:/y.wav', body: text('y') }, { name: 'a/bg.png', body: text('p') }, { name: 'a\\k.wav', body: text('k') }, { name: 'a/', body: text('') }]);
+    const files = await zip([{ name: '../x.wav', body: text('x') }, { name: 'C:/y.wav', body: text('y') }, { name: 'a/bg.png', body: text('p') }, { name: 'a\\k.wav', body: text('k') }, { name: 'a/run.exe', body: text('z') }, { name: 'a/old.mpg', body: text('m') }, { name: 'a/', body: text('') }]);
     const got = await openArchive(files, 'x', null);
-    expect(got).toEqual({ kind: 'files', files: [file('a/k.wav', text('k'))] });
+    expect(got).toEqual({ kind: 'files', files: [file('a/bg.png', text('p')), file('a/k.wav', text('k'))] });
     expect(['../a', 'a/../b', 'a//b', 'c:a', ''].map(safePath)).toEqual([null, null, null, null, null]);
   });
   it('パスワード付き・壊れたもの・書いた大きさより膨らむもの・大きすぎるものを断る', async () => {

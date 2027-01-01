@@ -5,7 +5,7 @@ import { normalizeEventTimestamp } from '../engine/clock';
 import type { FrameLog } from '../engine/frameLog';
 import type { ControllerManager } from '../engine/gamepad';
 import type { SettingsMenu } from '../engine/settingsMenu';
-import { KeyboardInput, laneOfCode } from '../engine/keyboard';
+import { KeyboardInput, SELECT_KEYS, START_KEYS, laneOfCode } from '../engine/keyboard';
 import type { KeyboardActions, KeyboardMapping } from '../engine/keyboard';
 import type { PlaySession } from '../engine/playSession';
 import type { PlaySettings } from '../engine/types';
@@ -36,9 +36,10 @@ interface PlayKeysInput {
   setMatchNotice: Dispatch<SetStateAction<string | null>>;
   keyboardMappingRef: RefObject<KeyboardMapping>;
   menu: SettingsMenu;
-  /** Enter（E1 に当たる）を押している間 */
+  /** 始まる前の空白にいる間だけ、入っている */
+  cancelStartRef: RefObject<(() => void) | null>;
+  /** START を押している間 */
   enterHeldRef: RefObject<boolean>;
-  setSettings: Dispatch<SetStateAction<PlaySettings>>;
 }
 
 /** キーボードでの演奏と画面の操作。画面が裏へ回ったときの後始末もする */
@@ -60,14 +61,14 @@ export function usePlayKeys({
   setMatchNotice,
   keyboardMappingRef,
   menu,
+  cancelStartRef,
   enterHeldRef,
-  setSettings,
 }: PlayKeysInput) {
   useEffect(() => {
     const keyboard = new KeyboardInput();
-    /** 止まっている画面で、オプションの画面を出すキー。Tab・Q が START、W が SELECT（beatoraja の初めの設定と同じ） */
+    /** 止まっている画面で、オプションの画面を出すキー */
     const held = new Set<string>();
-    const PANEL_KEYS: Partial<Record<string, 1 | 2>> = { Tab: 1, KeyQ: 1, KeyW: 2 };
+    const PANEL_KEYS: Partial<Record<string, 1 | 2>> = Object.fromEntries([...START_KEYS.map((c) => [c, 1]), ...SELECT_KEYS.map((c) => [c, 2])]);
     const panel = (): OptionPanel => [...held].reduce<number>((p, code) => p | PANEL_KEYS[code]!, 0) as OptionPanel;
     const showPanel = () => actionsRef.current.holdOption('keys', panel());
     /** 叩いた時刻。イベントの時刻を使うので、処理が遅れても判定はずれない */
@@ -108,7 +109,7 @@ export function usePlayKeys({
       showPanel();
     };
     /** 止まっている画面で、オプションを出せるか */
-    const canOpenPanel = () => !overlayRef.current && !matchRef.current && !audioRef.current?.isPlaying();
+    const canOpenPanel = () => !overlayRef.current && !matchRef.current && !audioRef.current?.isPlaying() && cancelStartRef.current === null;
     const onVisibilityChange = () => {
       const match = matchRef.current;
       if (document.hidden) {
@@ -137,7 +138,13 @@ export function usePlayKeys({
         if (e.code === 'Escape' || e.code === 'Backspace') actionsRef.current.leaveOverlay();
         else if (e.repeat || typing || e.ctrlKey || e.metaKey) return;
         else if (e.code === 'Enter' && !onButton) actionsRef.current.pressResult(1);
-        else actionsRef.current.pressResult(laneOfCode(lanes, e.code) ?? 0);
+        else if (e.code === 'ArrowUp' || e.code === 'ArrowDown' || laneOfCode(lanes, e.code) === 0) {
+          const by = e.code === 'ArrowUp' || lanes.scratch[0] === e.code ? -1 : 1;
+          const top = menuHandler();
+          if (top?.overlay) top.turn(by);
+          else turnFocus(by);
+          e.preventDefault();
+        } else actionsRef.current.pressResult(laneOfCode(lanes, e.code) ?? 0);
         return;
       }
       if (typing) return;
@@ -173,8 +180,11 @@ export function usePlayKeys({
         return;
       }
       if (menu.visible && (e.code === 'Escape' || e.code === 'Backspace')) return menu.set(false);
-      if (e.code === 'Escape' && settingsRef.current.theaterMode) {
-        setSettings((s) => ({ ...s, theaterMode: false }));
+      // beatoraja と同じ。対戦は、途中でやめると棄権になるので、画面のボタンだけ
+      if (e.code === 'Escape' && (playingAny() || cancelStartRef.current)) {
+        if (e.repeat || matchRef.current) return;
+        if (cancelStartRef.current) actionsRef.current.leaveReady();
+        else actionsRef.current.stopSong();
         return;
       }
       if ((e.code === 'Escape' || e.code === 'Backspace') && !e.repeat && !keyboard.modified()) return actionsRef.current.pressReady(2);
@@ -214,5 +224,5 @@ export function usePlayKeys({
       window.removeEventListener('blur', releaseAllKeyboardLanes);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [menu, enterHeldRef]);
+  }, [menu, enterHeldRef, cancelStartRef]);
 }

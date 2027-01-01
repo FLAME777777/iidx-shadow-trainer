@@ -54,16 +54,7 @@ export function ArenaStandings({ arena: { client, state }, notice, onRetire, onR
   }, [client, phase]);
 
   if (!room) return null;
-  if (phase === 'lobby') {
-    return (
-      <aside className="arena-standings">
-        <div className="bms-tools">
-          <span>アリーナの部屋にいます</span>
-          <button className="btn btn-sm" onClick={onReturn}>部屋に戻る</button>
-        </div>
-      </aside>
-    );
-  }
+  if (phase === 'lobby') return null;
   const playing = room.players.find((p) => p.id === myId)?.state === 'playing';
   return (
     <aside className="arena-standings" aria-label="アリーナの順位">

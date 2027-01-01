@@ -83,26 +83,31 @@ export interface KeyboardActions {
   moveCover: (steps: number) => void;
 }
 
+/** START・SELECT に当たるキー。どの場面でも同じ（beatoraja の初めの設定と同じ並び）。鍵盤に割り当ててあれば、鍵盤が勝つ */
+export const START_KEYS: readonly string[] = ['Tab', 'KeyQ'];
+export const SELECT_KEYS: readonly string[] = ['KeyW'];
+
 const DOUBLE_TAP_MS = 320;
 const COVER_STEP = 5;
 
-/** 叩いているキーを覚え、レーンの入力と Enter（コントローラーの E1 に当たる）の操作に分ける */
+/** 叩いているキーを覚え、レーンの入力と START（Tab・Q。プレイ中は Enter も）の操作に分ける */
 export class KeyboardInput {
   private held = new Map<string, number>();
-  private enter = false;
+  private starts = new Set<string>();
   private enterUsed = false;
   private lastEnterMs = -1e9;
 
-  /** Enter を押したままか。押している間の Backspace は、戻る操作ではなく FHS */
+  /** START を押したままか。押している間の Backspace は、戻る操作ではなく FHS */
   modified(): boolean {
-    return this.enter;
+    return this.starts.size > 0;
   }
 
   /** 使ったら true。呼んだ側は、ブラウザの既定の動きを止める */
   down(code: string, repeat: boolean, nowMs: number, side: SideKeys, actions: KeyboardActions): boolean {
-    if (code === 'Enter') {
+    const free = laneOfCode(side, code) === null;
+    if (code === 'Enter' || (free && START_KEYS.includes(code))) {
       if (repeat) return true;
-      this.enter = true;
+      this.starts.add(code);
       if (nowMs - this.lastEnterMs <= DOUBLE_TAP_MS && !this.enterUsed) {
         actions.toggleSudden();
         this.lastEnterMs = -1e9;
@@ -110,13 +115,13 @@ export class KeyboardInput {
       this.enterUsed = false;
       return true;
     }
-    if (this.enter) {
+    if (this.modified()) {
       if (code === 'ArrowUp' || code === 'ArrowDown') {
         this.enterUsed = true;
         actions.moveCover(code === 'ArrowDown' ? COVER_STEP : -COVER_STEP);
         return true;
       }
-      if (code === 'Backspace') {
+      if (code === 'Backspace' || (free && SELECT_KEYS.includes(code))) {
         this.enterUsed = true;
         if (!repeat) actions.toggleFhs();
         return true;
@@ -125,7 +130,7 @@ export class KeyboardInput {
     const lane = laneOfCode(side, code);
     if (lane === null) return false;
     if (repeat || this.held.has(code)) return true;
-    if (this.enter && lane > 0) {
+    if (this.modified() && lane > 0) {
       this.enterUsed = true;
       actions.adjustHiSpeed(lane % 2 === 0 ? 1 : -1);
       return true;
@@ -137,7 +142,7 @@ export class KeyboardInput {
 
   /** 皿の2つのキーを押し替えている間は、離したことにしない */
   up(code: string, actions: Pick<KeyboardActions, 'lane'>): void {
-    if (code === 'Enter') this.enter = false;
+    this.starts.delete(code);
     const lane = this.held.get(code);
     if (lane === undefined) return;
     this.held.delete(code);
@@ -145,7 +150,7 @@ export class KeyboardInput {
   }
 
   releaseAll(actions: Pick<KeyboardActions, 'lane'>): void {
-    this.enter = false;
+    this.starts.clear();
     for (const code of [...this.held.keys()]) this.up(code, actions);
   }
 }

@@ -1,13 +1,10 @@
 import { ArenaRoom } from './room';
 import type { ClientMessage, ServerMessage } from './protocol';
-import { versionsText } from './protocol';
+import { ROOM_CODE_CHARS, ROOM_CODE_LENGTH, versionsText } from './protocol';
 import { PARTS_PER_SEC } from './songParts';
 import { SongBudget } from './songRelay';
 
 export const MAX_ROOMS = 200;
-/** 読み間違えやすい文字（0/O、1/I/L）は使わない */
-const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const CODE_LENGTH = 6;
 /** 1人が1秒に送れる回数。途中経過は毎秒2回なので、普通に遊ぶ分には届かない */
 const MESSAGES_PER_SEC = 30;
 
@@ -32,7 +29,7 @@ export class ArenaLobby {
 
   private newCode(): string {
     for (;;) {
-      const code = Array.from(crypto.getRandomValues(new Uint8Array(CODE_LENGTH)), (b) => LETTERS[b % LETTERS.length]).join('');
+      const code = Array.from(crypto.getRandomValues(new Uint8Array(ROOM_CODE_LENGTH)), (b) => ROOM_CODE_CHARS[b % ROOM_CODE_CHARS.length]).join('');
       if (!this.rooms.has(code)) return code;
     }
   }

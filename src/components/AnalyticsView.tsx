@@ -16,6 +16,8 @@ import { RefitStatsPanel } from './RefitStatsPanel';
 import { WeaknessPanel } from './WeaknessPanel';
 
 interface AnalyticsViewProps {
+  /** weak は傾向ごとの成績と対策、records は履歴と控え */
+  part: 'weak' | 'records';
   runHistory: RunHistory;
   currentLevel: DifficultyLevel;
   judgeTiming: JudgeTiming;
@@ -38,6 +40,7 @@ function formatShortDate(iso: string): string {
 }
 
 export function AnalyticsView({
+  part,
   runHistory,
   currentLevel,
   judgeTiming,
@@ -59,7 +62,7 @@ export function AnalyticsView({
     }
   };
 
-  return (
+  if (part === 'weak') return (
     <div className="home-stack">
       <WeaknessPanel runs={runHistory.completeRuns} timing={judgeTiming} />
 
@@ -78,11 +81,6 @@ export function AnalyticsView({
               </strong>
             </div>
           </div>
-          {history.length > 0 && (
-            <button className="btn btn-sm btn-danger" onClick={handleClearConfirm}>
-              履歴をすべて消去
-            </button>
-          )}
         </div>
 
         {profile.totalPlays === 0 && (
@@ -211,7 +209,10 @@ export function AnalyticsView({
           ))}
         </div>
       </div>
-
+    </div>
+  );
+  return (
+    <div className="home-stack">
       <BackupPanel runHistory={runHistory} />
       <RefitStatsPanel />
 
@@ -220,6 +221,11 @@ export function AnalyticsView({
         <div className="panel-header">
           <h2 className="panel-title">最近のプレイ履歴（直近 20 件）</h2>
           <span className="panel-sub">件数の上限なし・この端末内に保存</span>
+          {history.length > 0 && (
+            <button className="btn btn-sm btn-danger" onClick={handleClearConfirm}>
+              履歴をすべて消去
+            </button>
+          )}
         </div>
         {history.length === 0 ? (
           <p className="panel-sub">履歴はまだありません。</p>

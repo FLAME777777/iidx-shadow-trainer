@@ -13,8 +13,10 @@ use crate::Done;
 const MAX_UNPACKED: usize = 1024 * 1024 * 1024;
 const MAX_ENTRIES: usize = 20_000;
 const LIMIT: Duration = Duration::from_secs(120);
-/// 取り出すファイル。画像・動画・プログラムは画面へ渡さない
-const WANTED: [&str; 9] = ["bms", "bme", "bml", "wav", "ogg", "mp3", "flac", "opus", "m4a"];
+/// 取り出すファイル。画面で再生できない映像と、プログラムは渡さない。並びは `soundFiles.ts` と同じ
+const WANTED: [&str; 19] = [
+    "bms", "bme", "bml", "wav", "ogg", "mp3", "flac", "opus", "m4a", "bmp", "png", "jpg", "jpeg", "gif", "webp", "mp4", "webm", "m4v", "ogv",
+];
 
 const EOF: c_int = 1;
 const WARN: c_int = -20;

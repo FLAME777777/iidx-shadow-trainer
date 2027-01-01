@@ -14,7 +14,12 @@ const colorOf = (id: string): string => {
 };
 
 /** 一覧の内訳。帯を押すと、その譜面だけに絞る */
-export function LampBar({ shares, active, onPick }: { shares: readonly Share[]; active: string; onPick: (id: string) => void }) {
+export function LampBar({ shares, active, onPick }: {
+  shares: readonly Share[];
+  active: string;
+  /** なければ、見るだけ */
+  onPick?: (id: string) => void;
+}) {
   const total = shares.reduce((s, x) => s + x.count, 0);
   if (total === 0) return null;
   const shown = shares.filter((s) => s.count > 0);
@@ -28,8 +33,9 @@ export function LampBar({ shares, active, onPick }: { shares: readonly Share[]; 
             title={`${s.label} ${s.count}（${((s.count / total) * 100).toFixed(1)}%）`}
             aria-label={`${s.label} ${s.count} 譜面に絞る`}
             aria-pressed={active === s.id}
-            disabled={s.id === 'dj:'}
-            onClick={() => onPick(active === s.id ? 'all' : s.id)}
+            disabled={s.id === 'dj:' || !onPick}
+            tabIndex={-1}
+            onClick={() => onPick?.(active === s.id ? 'all' : s.id)}
           />
         ))}
       </div>

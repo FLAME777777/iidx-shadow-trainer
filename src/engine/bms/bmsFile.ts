@@ -33,11 +33,14 @@ export async function readBmsSong(file: SongFile): Promise<BmsSong> {
 
 export interface BmsDetail extends BmsAnalysis {
   noteCount: number;
+  bpm: { min: number; max: number };
+  genre: string;
   warnings: string[];
 }
 
 export async function analyzeBmsSong(song: BmsSong): Promise<BmsDetail> {
-  const { notes, speeds, warnings } = parseBms(decodeBms(new Uint8Array(await song.file.arrayBuffer())));
+  const { headers, notes, speeds, timeline, warnings } = parseBms(decodeBms(new Uint8Array(await song.file.arrayBuffer())));
   if (notes.length === 0) throw new Error('ノーツがありません');
-  return { ...analyzeBms(notes, speeds), noteCount: notes.length, warnings };
+  const bpms = timeline.filter((s) => !s.stop).map((s) => s.bpm);
+  return { ...analyzeBms(notes, speeds), noteCount: notes.length, bpm: { min: Math.min(...bpms), max: Math.max(...bpms) }, genre: headers.GENRE ?? '', warnings };
 }

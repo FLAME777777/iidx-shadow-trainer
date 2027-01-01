@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
+import './game.css';
 import { CalibrationModal } from './components/CalibrationModal';
 import type { CalibrationTapHandler } from './components/CalibrationModal';
 import { ControllerModal } from './components/ControllerModal';
 import { PLACEMENT_OPTIONS } from './components/placementOptions';
 import { HomeView } from './components/HomeView';
-import type { HomeTab } from './components/HomeView';
+import { isMenu, parentScreen, rememberPath } from './app/modes';
+import type { Mode, Screen } from './app/modes';
+import { PLAY_PARTS, playKindOf } from './app/playScreen';
+import { TrainingSetup } from './components/game/TrainingSetup';
+import { menuHandler } from './menuInput';
+import { PlayMedia } from './components/play/PlayMedia';
+import { PlaySide } from './components/play/PlaySide';
+import { PlayTools } from './components/play/PlayTools';
+import { FrameReportNote } from './components/FrameReportNote';
 import { BestLane } from './components/BestLane';
 import { OpponentLane } from './components/OpponentLane';
 import type { TournamentAttempt } from './components/TournamentView';
@@ -30,7 +39,6 @@ import { loadKeyboard, saveKeyboard } from './engine/keyboard';
 import type { KeyboardMapping } from './engine/keyboard';
 import { loadFrameReports, saveFrameReport } from './engine/frameReports';
 import { buildPlayChart } from './engine/playChart';
-import { APP_NAME } from './engine/identity';
 import { startSeedingTables } from './engine/bms/tableLoader';
 import { loadStoredSongs } from './storedSongs';
 import { loadEdits } from './editedSongs';
@@ -65,8 +73,6 @@ import type {
 import { RANDOM_PLACEMENTS } from './components/settings/choices';
 import type { ControlTab } from './components/settings/choices';
 import { JudgePanel } from './components/settings/JudgePanel';
-import { LanePanel } from './components/settings/LanePanel';
-import { NoteLookPanel } from './components/settings/NoteLookPanel';
 import { HiSpeedList } from './components/play/HiSpeedList';
 import { SpeedPanel } from './components/settings/SpeedPanel';
 import { BalancePanel } from './components/settings/BalancePanel';
@@ -78,8 +84,6 @@ import { GeneratorPanel } from './components/settings/GeneratorPanel';
 import { GaugeBox } from './components/play/GaugeBox';
 import { PlayHud } from './components/play/PlayHud';
 import { MeasurePanel } from './components/play/MeasurePanel';
-import { TheaterStrip } from './components/play/TheaterStrip';
-import { ControllerBar } from './components/play/ControllerBar';
 import { BmsNow } from './components/settings/BmsNow';
 import { useSkins } from './app/useSkins';
 import { useSoundSettings } from './app/useSoundSettings';
@@ -111,7 +115,7 @@ import { useOwnSetup } from './app/useOwnSetup';
 /** 1080p の画面での、ハイスピードの目盛りの幅と、判定ラインから上端までの高さ */
 const HS_LIST_W = 146;
 const HS_LIST_UP = 423;
-const TAB_NAMES: Record<ControlTab, string> = { generator: '譜面・16段階Lv', display: '判定・表示・詳細', sound: 'サウンド・校正', share: '保存・共有コード' };
+const TAB_NAMES: Record<ControlTab, string> = { display: '判定・表示', sound: '音と校正' };
 
 /** 挑戦中の段位。own は、始める前に選んでいた配置 */
 interface CourseRun {
@@ -127,11 +131,11 @@ const RESULT_GUARD_MS = 1000;
 
 export default function App() {
   const [view, setView] = useState<'home' | 'play'>('home');
-  const [homeInitialTab, setHomeInitialTab] = useState<HomeTab>('hub');
+  const [screen, setScreen] = useState<Screen>('title');
+  /** 階層と違う道で開いた画面の、戻り先 */
+  const [cameFrom, setCameFrom] = useState<Screen | null>(null);
   const [activeTab, setActiveTab] = useState<ControlTab>('display');
   const [menuOpen, setMenuOpen] = useState(false);
-  /** コントローラーで、ホームの中の画面を1つ戻った回数 */
-  const [homeBack, setHomeBack] = useState(0);
   const [menu] = useState(() => new SettingsMenu(setMenuOpen));
   /** E1（START）を押している間 */
   const startHeldStore = useLiveStore(() => false);
@@ -145,7 +149,9 @@ export default function App() {
   const [bmsChart, setBmsChart] = useState<ChartData | null>(null);
   const { genConfig, changeKeySettings, targetTags, selectedPresetId, setGenConfig, setTargetTags, setSelectedPresetId, pendingChangesRef, rerollChart, isGenerating, wantSlope, changeRensaraStyles, toggleTargetTag, changeSlope, handleSelectCnRange, handleSelectLevel, handleSelectPreset, toggleMixMode } = useGeneratorSettings({ setBmsChart, bmsChart });
   /** 選曲した画面。「選曲に戻る」で開く */
-  const [pickedFrom, setPickedFrom] = useState<HomeTab>('bms');
+  const [pickedFrom, setPickedFrom] = useState<Screen>('bms');
+  /** 選曲から「この曲を練習で開く」を選んだ。区間の繰り返しを使える */
+  const [practice, setPractice] = useState(false);
   const [attempt, setAttempt] = useState<TournamentAttempt | null>(null);
   const [matchNotice, setMatchNotice] = useState<string | null>(null);
   const [settings, setSettings] = useState<PlaySettings>(() => loadPlaySettings());
@@ -490,12 +496,10 @@ export default function App() {
     if (playResult && !stageFailed) resultShownAtRef.current = performance.now();
     return () => resultRetry.cancel();
   }, [playResult, stageFailed, replayBundle, resultRetry]);
-  /** リザルトから、難しさや譜面を選ぶ画面へ戻る。生成した譜面なら、設定を開いたプレイ画面 */
+  /** リザルトから、譜面を選ぶ画面へ戻る。生成した譜面なら、条件を選ぶ画面 */
   const chooseAgain = () => {
-    if (bmsChart && !room && !attempt) return handleLeaveToHome(pickedFrom);
-    closeResult();
-    setActiveTab('generator');
-    menu.set(true);
+    if (room) return handleLeaveToHome('arena');
+    handleLeaveToHome(bmsChart ? pickedFrom : 'training');
   };
   /** リザルトを閉じて、始める前の画面に戻る */
   const backToReady = () => {
@@ -503,11 +507,17 @@ export default function App() {
     handleReset();
   };
   /** BMS は選曲の同じ位置へ、生成した譜面は始める前の画面へ */
-  const leaveResult = () => (bmsChart && !room && !attempt ? handleLeaveToHome(pickedFrom) : backToReady());
+  const leaveResult = () => {
+    if (room) handleLeaveToHome('arena');
+    else if (bmsChart && !attempt) handleLeaveToHome(pickedFrom);
+    else backToReady();
+  };
   /** リザルトで鍵盤が押されたとき。皿で選んだボタンがあれば、それを押す。5鍵と7鍵は、押し続けるとやり直し。打ち終わりの連打では動かさない */
   const pressResult = (lane: number) => {
     if (lane === 0 || stageFailed) return;
-    if (replayBundle || savedRun) return pressFocus(lane, leaveOverlay);
+    const top = menuHandler();
+    if (top?.overlay) return top.key(lane);
+    if (savedRun) return pressFocus(lane, leaveOverlay);
     if (courseResultShown) return setCourseResult(null);
     if (!playResult || performance.now() - resultShownAtRef.current < RESULT_GUARD_MS) return;
     if (courseRun) nextStage();
@@ -527,7 +537,7 @@ export default function App() {
     if (lane % 2 === 1) togglePlay();
     else if (lane === 4) menu.set(true);
     else if (lane === 6 && !bmsChart) rerollChart();
-    else if (lane === 2 && !room && !attempt) handleLeaveToHome(bmsChart ? pickedFrom : 'hub');
+    else if (lane === 2 && !room && !attempt) handleLeaveToHome(pickedFrom);
   };
 
   /** 大会は続けて挑戦するので、戻すのは画面を離れるとき */
@@ -544,8 +554,6 @@ export default function App() {
     pressResult(2);
   };
 
-  const menuTabs = (Object.keys(TAB_NAMES) as ControlTab[]).filter((t) => !bmsChart || (t !== 'generator' && t !== 'share'));
-  const shownTab = menuTabs.includes(activeTab) ? activeTab : menuTabs[0];
   const inArenaMatch = arena.state.room?.phase === 'playing';
   const placementLocked = drawPlacement !== null || inArenaMatch;
   const option = useOptionMenu({
@@ -555,8 +563,19 @@ export default function App() {
   });
   /** コントローラーとキーボードの、どちらかが出していれば出す */
   const heldPanels = useRef({ pad: 0, keys: 0 });
+  const leftTitle = useRef(false);
   const holdOption = (from: 'pad' | 'keys', panel: OptionPanel) => {
     heldPanels.current[from] = panel;
+    const held = heldPanels.current.pad | heldPanels.current.keys;
+    // タイトルの START は、次の画面へ進むだけ。離すまでは、オプションを出さない
+    if (view === 'home' && screen === 'title' && held !== 0) {
+      leftTitle.current = true;
+      return goScreen('mode');
+    }
+    if (leftTitle.current) {
+      leftTitle.current = held !== 0;
+      return;
+    }
     option.hold((heldPanels.current.pad | heldPanels.current.keys) as OptionPanel);
   };
   /** 今の画面を1つ戻る */
@@ -564,8 +583,8 @@ export default function App() {
     if (showControllerModal) return setShowControllerModal(false);
     if (overlayRef.current) return leaveOverlay();
     if (menu.visible) return menu.set(false);
-    if (view === 'play') return handleLeaveToHome(bmsChart ? pickedFrom : 'hub');
-    setHomeBack((n) => n + 1);
+    if (view === 'play') return handleLeaveToHome(pickedFrom);
+    leaveScreen();
   };
 
   const fixedSpeed = courseRun?.course.constraints.includes('no_speed') ?? false;
@@ -590,7 +609,7 @@ export default function App() {
     holdOption,
     pressOption: option.press,
     turnOption: option.turn,
-    leaveReady: () => handleLeaveToHome(bmsChart ? pickedFrom : 'hub'),
+    leaveReady: () => handleLeaveToHome(pickedFrom),
     back,
     resetHiSpeed,
     holdCountdown,
@@ -607,7 +626,7 @@ export default function App() {
   const pad: PadContext = { viewRef, overlayRef, showCalibrationModalRef, showControllerModalRef, settingsRef, actionsRef, menu, session, toJudgeMs, getAudibleChartMs, calibrationTapRef, setConnectedGamepad, matchRef, cancelStartRef };
   usePlayLoop({ pad, audioRef, controllerRef, frameMonitorRef, clockMapRef, diagnosticsStore, canvasRef, chartRef, loopRangeRef, liveRateRef, frameLog, setLiveJudge, setIsPlaying, startPauseRef, pendingChangesRef, bmsSoundPendingRef, liveHiSpeedRef, suddenMediaRef, liftMediaRef, judgeSkinsRef, liveBpmRef, playedGreenRef, processorRef, setInfiniteTick, lastStepUpBlockRef, setLiveRate, setCurrentMeasure, setLiveBpm, setLiveGreen, enterHeldRef, setStartHeld: startHeldStore.set, stageShownRef });
 
-  usePlayKeys({ audioRef, controllerRef, showCalibrationModalRef, showControllerModalRef, overlayRef, actionsRef, viewRef, session, toJudgeMs, getAudibleChartMs, settingsRef, matchRef, frameLog, titleRef, setMatchNotice, keyboardMappingRef, menu, enterHeldRef, setSettings });
+  usePlayKeys({ audioRef, controllerRef, showCalibrationModalRef, showControllerModalRef, overlayRef, actionsRef, viewRef, session, toJudgeMs, getAudibleChartMs, settingsRef, matchRef, frameLog, titleRef, setMatchNotice, keyboardMappingRef, menu, enterHeldRef, cancelStartRef });
 
   const handleReset = () => {
     retireMatch();
@@ -630,25 +649,34 @@ export default function App() {
     resetHiSpeed();
   };
 
-  const handleLeaveToHome = (targetTab: HomeTab = 'hub') => {
+  /** プレイから、選ぶ画面へ戻る */
+  const handleLeaveToHome = (to: Screen = pickedFrom) => {
     pausePlayback();
     endCourse();
     giveBackSetup();
     setPlayResult(null);
     menu.set(false);
-    setHomeInitialTab(targetTab);
+    goScreen(to);
     setView('home');
   };
 
-  /** ホームからプレイ画面へ。譜面を選んでいなければ、まず譜面の設定を出す */
-  const openTraining = () => {
+  const goScreen = (to: Screen, from: Screen | null = null) => {
+    setCameFrom(from);
+    if (!isMenu(to)) rememberPath(to);
+    // 条件を選ぶ画面では、生成した譜面を見せる
+    if (to === 'training') setBmsChart(null);
+    setScreen(to);
+  };
+  const leaveScreen = () => goScreen(cameFrom ?? parentScreen(screen));
+  const openMode = ({ to }: Mode) => (to === 'controller' ? setShowControllerModal(true) : goScreen(to));
+
+  /** 自動生成の譜面で、始める前のプレイ画面へ */
+  const openPlay = (from: Screen) => {
+    setPickedFrom(from);
     setView('play');
-    if (bmsChart) return;
-    setActiveTab('generator');
-    menu.set(true);
   };
 
-  const handleLaunchSpec = (spec: CountermeasureLaunchSpec) => {
+  const handleLaunchSpec = (spec: CountermeasureLaunchSpec, from: Screen) => {
     setSelectedPresetId(spec.presetId ?? '');
     setTargetTags(spec.targetTags ?? []);
     setGenConfig(spec.targetTags ? spec.config : { ...spec.config, seed: randomSeed() });
@@ -660,15 +688,16 @@ export default function App() {
         : s.placementSeed,
       playbackRate: spec.playbackRate,
     }));
-    setView('play');
+    openPlay(from);
   };
 
-  const handlePlayBms = (next: ChartData, from: HomeTab = 'bms') => {
+  const handlePlayBms = (next: ChartData, from: Screen, forPractice = false) => {
     setPickedFrom(from);
+    setPractice(forPractice);
     pausePlayback();
     setPlayResult(null);
-    // 選んだら、そのまま始まる。大会は、ルールを確かめてから始める
-    quickStartRef.current = from !== 'tournament';
+    // 選んだら、そのまま始まる。大会はルールを、練習は区間を、確かめてから始める
+    quickStartRef.current = from !== 'tournament' && !forPractice;
     setBmsChart(next);
     setView('play');
   };
@@ -676,6 +705,7 @@ export default function App() {
   /** 段位を始める。1曲目の譜面ができたら、そのまま始まる */
   const startStage = (next: CourseRun, gauge: number, combo: number) => {
     setCourseRun(next);
+    setPractice(false);
     session.setCourse({ name: next.course.name, stage: next.at, stages: next.charts.length, gauge, combo, constraints: next.course.constraints });
     setSettings((s) => {
       const placement = allowedPlacement(next.course, s.placement);
@@ -687,7 +717,7 @@ export default function App() {
     setBmsChart({ ...next.charts[next.at] });
     setView('play');
   };
-  const handleCourse = (course: Course, charts: ChartData[], from: HomeTab) => {
+  const handleCourse = (course: Course, charts: ChartData[], from: Screen) => {
     setPickedFrom(from);
     pausePlayback();
     setCourseResult(null);
@@ -733,7 +763,7 @@ export default function App() {
         playbackRate: item.playbackRate ?? s.playbackRate,
       }));
     }
-    setView('play');
+    openPlay(screen);
   };
 
   const handleLoadSharedChart = (decoded: DecodedShareResult) => {
@@ -755,7 +785,7 @@ export default function App() {
         playbackRate: decoded.playbackRate ?? s.playbackRate,
       }));
     }
-    setView('play');
+    openPlay(screen);
   };
 
   const handleBarClick = (measureNumberOneBased: number) => {
@@ -815,97 +845,142 @@ export default function App() {
   const isTheaterActive = settings.theaterMode || (settings.theaterAutoOnPlay && isPlaying);
   const activePlacementInfo = PLACEMENT_OPTIONS.find((p) => p.id === settings.placement);
 
-  const measureText = (
-    <Live store={measureStore}>
-      {(measure) => `${measure} / ${chart.config.infinite ? '∞' : chart.totalMeasures}`}
-    </Live>
+  const kind = playKindOf({ arena: room !== null && room.phase !== 'lobby', course: courseRun !== null, tournament: attempt !== null || pickedFrom === 'tournament', bms: bmsChart !== null, practice: practice || bmsChart?.source?.practiceOf !== undefined });
+  const parts = PLAY_PARTS[kind];
+  const nowMs = () => audioRef.current?.getCurrentTimeMs() ?? 0;
+  const isSounding = () => ({ playing: (audioRef.current?.isPlaying() ?? false) && audioRef.current!.getCountdownMs() <= 0, rate: audioRef.current?.getPlaybackRate() ?? 1 });
+  const shownLanes = (
+    <>
+      {parts.best && settings.bestLaneEnabled && startAt === null && <BestLane record={bestOfSong} settings={settings} nowMs={nowMs} />}
+      {parts.standings && <OpponentLane arena={arena} settings={settings} nowMs={nowMs} />}
+    </>
   );
+
+  const panels = (tab: ControlTab) => tab === 'display' ? (
+    <div className="home-stack">
+      <JudgePanel
+        gaugeLocked={inArenaMatch}
+        inMatch={borrowed && isMatchShift(settings.gaugeShift)}
+        settings={settings}
+        setSettings={setSettings}
+        dailyStore={dailyStore}
+        continuousStore={continuousStore}
+        setContinuousPlaySec={setContinuousPlaySec}
+      />
+      <SpeedPanel
+        greenStore={greenStore}
+        settings={settings}
+        setFhsMode={setFhsMode}
+        setSettings={setSettings}
+        handleTargetGreenChange={handleTargetGreenChange}
+        updateWhiteCover={updateWhiteCover}
+      />
+    </div>
+  ) : (
+    <div className="home-stack">
+      <SoundPanel
+        settings={settings}
+        setSettings={setSettings}
+        customKeyFileName={customKeyFileName}
+        handleImportAudio={handleImportAudio}
+        audioRef={audioRef}
+        handleDeleteCustomAudio={handleDeleteCustomAudio}
+        customScratchFileName={customScratchFileName}
+        audioError={audioError}
+      />
+      <GuidePanel settings={settings} setSettings={setSettings} />
+      <SyncPanel
+        handleOpenCalibration={handleOpenCalibration}
+        settings={settings}
+        setSettings={setSettings}
+        diagnosticsStore={diagnosticsStore}
+      />
+      {frameReports.length > 0 && <div className="panel"><div className="panel-header"><h2 className="panel-title">プレイ中のコマ落ち</h2></div><div className="panel-sub"><FrameReportNote reports={frameReports} /></div></div>}
+    </div>
+  );
+
+  const training = () => (
+    <TrainingSetup
+      genConfig={genConfig}
+      setGenConfig={setGenConfig}
+      targetTags={targetTags}
+      toggleTargetTag={toggleTargetTag}
+      handleSelectLevel={handleSelectLevel}
+      rerollChart={rerollChart}
+      chart={chart}
+      traits={traits}
+      density={actualDensity}
+      onStart={() => openPlay('training')}
+      onBack={leaveScreen}
+      details={() => (
+        <>
+          <GeneratorPanel
+            genConfig={genConfig}
+            setGenConfig={setGenConfig}
+            rerollChart={rerollChart}
+            targetTags={targetTags}
+            wantSlope={wantSlope}
+            traits={traits}
+            settings={settings}
+            scratchStats={scratchStats}
+            changeKeySettings={changeKeySettings}
+            changeRensaraStyles={changeRensaraStyles}
+            toggleTargetTag={toggleTargetTag}
+            changeSlope={changeSlope}
+            chart={chart}
+            handleSelectCnRange={handleSelectCnRange}
+            handleSelectLevel={handleSelectLevel}
+            setSettings={setSettings}
+            drawPlacement={drawPlacement}
+            liveRate={liveRate}
+            loopStartMeasure={loopStartMeasure}
+            loopEndMeasure={loopEndMeasure}
+            setLoopStartMeasure={setLoopStartMeasure}
+            setLoopEndMeasure={setLoopEndMeasure}
+            selectedPresetId={selectedPresetId}
+            handleSelectPreset={handleSelectPreset}
+            setSelectedPresetId={setSelectedPresetId}
+            setTargetTags={setTargetTags}
+            toggleMixMode={toggleMixMode}
+          />
+          <BalancePanel genConfig={genConfig} setGenConfig={setGenConfig} />
+          <SharePanel
+            genConfig={genConfig}
+            settings={settings}
+            saveTitle={saveTitle}
+            setSaveTitle={setSaveTitle}
+            saveComment={saveComment}
+            setSaveComment={setSaveComment}
+            handleSaveCurrentChart={handleSaveCurrentChart}
+            handleCopyShareCode={handleCopyShareCode}
+            shareFeedback={shareFeedback}
+            generatedShareCode={generatedShareCode}
+          />
+        </>
+      )}
+    />
+  );
+
   return (
     <div
-      className={`app-shell ${isResizing ? 'resizing' : ''} ${view === 'play' ? `playing ${fit.tall ? 'tall' : ''} ${fit.show.info ? '' : 'narrow'} ${fit.show.graph || fit.tall ? '' : 'short'} ${settings.side === '2P' ? 'side-2p' : ''}` : ''}`}
+      className={`app-shell ${isResizing ? 'resizing' : ''} ${view === 'play' ? `playing ${fit.tall ? 'tall' : ''} ${fit.show.info ? '' : 'narrow'} ${settings.side === '2P' ? 'side-2p' : ''}` : ''}`}
       style={view === 'play' ? (fit.tall
         ? { paddingTop: fit.canvas.top + fit.canvas.height }
         : { [`padding-${laneSide}`]: fit.canvas.left + fit.canvas.width, [`padding-${freeSide}`]: fit.side }) : undefined}
     >
-      <header className="topbar">
-        <div className="topbar-title">
-          {view === 'play' && (
-            <button className="btn btn-sm" onClick={() => handleLeaveToHome('hub')}>
-              ← ホーム
-            </button>
-          )}
-          <span>{view === 'play' && fit.tall ? (chart.source?.title ?? currentLevelMeta.shortLabel) : APP_NAME}</span>
-        </div>
-        <div className="topbar-actions">
-          {view === 'play' ? (
-            <>
-              <button
-                className="btn extra"
-                onClick={() => handleLeaveToHome('analytics')}
-              >
-                系統別分析
-              </button>
-              <button className={`btn ${menuOpen ? 'btn-primary' : ''}`} aria-expanded={menuOpen} onClick={() => menu.set(!menuOpen)}>
-                詳しい設定
-              </button>
-              <button
-                className={`btn extra ${isTheaterActive ? 'btn-primary' : ''}`}
-                onClick={() => setSettings((s) => ({ ...s, theaterMode: !s.theaterMode }))}
-              >
-                {isTheaterActive ? '集中モード解除' : '集中モード'}
-              </button>
-              <button
-                className="btn extra"
-                onClick={switchSide}
-              >
-                サイド: {settings.side}
-              </button>
-              <button className="btn extra" disabled={noPause} onClick={handleOpenCalibration}>
-                オフセット校正
-              </button>
-              <button className="btn extra" onClick={() => setShowControllerModal(true)}>
-                フェニワン設定
-              </button>
-              {settings.judgeEnabled && !noPause && (
-                <Live store={judgeStore} pick={(j) => j.judgedCount > 0}>
-                  {(hasResult) => hasResult && (
-                <button
-                  className="btn"
-                  onClick={() => {
-                    pausePlayback();
-                    openResultModal('interrupted');
-                  }}
-                >
-                  リザルト表示
-                </button>
-                  )}
-                </Live>
-              )}
-              <button className="btn btn-primary" disabled={noPause && matchRef.current !== null} onClick={noPause ? stopSong : togglePlay}>
-                {noPause ? (matchRef.current ? '対戦中' : '曲を終わらせる (E1+E2 長押し)') : isPreparing ? '準備中…' : isPausing ? '開始を取りやめる (E3 / Space)' : isPlaying ? '一時停止 (Space)' : '再生スタート (E3 / Space)'}
-              </button>
-              <button className="btn btn-danger" onClick={handleReset}>
-                先頭へ戻す
-              </button>
-            </>
-          ) : (
-            <button className="btn btn-primary" onClick={openTraining}>
-              トレーニング画面へ →
-            </button>
-          )}
-        </div>
-      </header>
-
       {view === 'home' ? (
         <HomeView
-          initialTab={homeInitialTab}
-          back={homeBack}
+          screen={screen}
+          onOpen={openMode}
+          onGo={goScreen}
+          onBack={leaveScreen}
           settings={settings}
           currentLevel={genConfig.level}
           savedCharts={savedCharts}
           runHistory={runHistory}
           onOpenRun={setSavedRun}
           onPlayBms={handlePlayBms}
+          onPractice={(next, from) => handlePlayBms(next, from, true)}
           onCourse={handleCourse}
           onTestChart={(next, startMs) => {
             testFromRef.current = startMs;
@@ -918,29 +993,25 @@ export default function App() {
           mediaError={mediaError}
           arena={arena}
           arenaSpec={{ source: { kind: 'generated', config: genConfig }, judgeTiming: settings.judgeTiming }}
-          onStartTraining={openTraining}
           onLaunchSpec={handleLaunchSpec}
           onLoadSavedChart={handleLoadSavedChart}
           onLoadSharedChart={handleLoadSharedChart}
           onDeleteSavedChart={(id) =>
             setSavedCharts((prev) => prev.filter((item) => item.id !== id))
           }
-          onUpdateSettings={(updater) => setSettings(updater)}
+          onUpdateSettings={setSettings}
           onTournamentAttempt={setAttempt}
           onBorrowSetup={borrowSetup}
-          onOpenControllerModal={() => setShowControllerModal(true)}
           onUploadCoverMedia={(slot, file) => void handleUploadCoverMedia(slot, file)}
           onClearCoverMedia={(slot) => void handleClearCoverMedia(slot)}
           onUploadJudgeSkin={(kind, file) => void handleUploadJudgeSkin(kind, file)}
           onClearJudgeSkin={(kind) => void handleClearJudgeSkin(kind)}
+          training={training}
+          panels={panels}
         />
       ) : (
-        <main
-          className={`workspace ${settings.side === '2P' ? 'side-2p' : ''} ${
-            isTheaterActive ? 'theater' : ''
-          }`}
-        >
-          <ArenaStandings arena={arena} notice={matchNotice} onRetire={pausePlayback} onReturn={() => handleLeaveToHome('arena')} />
+        <main className={`workspace ${settings.side === '2P' ? 'side-2p' : ''}`} data-kind={kind}>
+          {fit.tall && <div className="play-top">{chart.source?.title ?? `自動生成 ${currentBand}`}</div>}
           <section className="play-section">
             <PlayHud
               show={fit.show}
@@ -953,14 +1024,7 @@ export default function App() {
               effectiveWhite={effectiveWhite}
               liveHiSpeed={liveHiSpeed}
               judgeStore={judgeStore}
-              chart={chart}
-              currentLevelMeta={currentLevelMeta}
-              currentBand={currentBand}
-              traits={traits}
-              measureText={measureText}
-              actualDensity={actualDensity}
-              loopStartMeasure={loopStartMeasure}
-              loopEndMeasure={loopEndMeasure}
+              quiet={isTheaterActive}
             />
 
             <div className="canvas-frame" style={{ [laneSide]: fit.canvas.left, top: fit.canvas.top, width: fit.canvas.width, height: fit.canvas.height }}>
@@ -987,8 +1051,8 @@ export default function App() {
               </div>
             )}
             {settings.judgeEnabled && fit.tall && <div className="hud-box gauge-tall"><GaugeBox judgeStore={judgeStore} /></div>}
-            {settings.judgeEnabled && settings.scoreGraphEnabled && fit.show.graph && !chart.config.infinite && (
-              <ScorePace store={judgeStore} best={bestRun} target={settings.scoreTarget} nowMs={() => audioRef.current?.getCurrentTimeMs() ?? 0} />
+            {settings.judgeEnabled && settings.scoreGraphEnabled && !isTheaterActive && fit.show.graph && !chart.config.infinite && (
+              <ScorePace store={judgeStore} best={bestRun} target={settings.scoreTarget} nowMs={nowMs} />
             )}
 
             {!fit.tall && !isPlaying && (
@@ -1002,62 +1066,61 @@ export default function App() {
             )}
           </section>
 
-          {/* 右パネルと同じ場所に出す。レーンの上に挿入するとレーンが動いてしまう */}
-          {isTheaterActive && (
-            <TheaterStrip
+          {fit.show.info && !fit.tall ? (
+            <PlaySide
+              parts={parts}
               chart={chart}
-              currentLevelMeta={currentLevelMeta}
-              currentBand={currentBand}
+              band={`${currentLevelMeta.shortLabel}（${currentBand}）`}
               traits={traits}
-              measureText={measureText}
-              loopStartMeasure={loopStartMeasure}
-              loopEndMeasure={loopEndMeasure}
-              settings={settings}
-              judgeStore={judgeStore}
+              density={actualDensity}
               measureStore={measureStore}
+              course={courseRun && { name: courseRun.course.name, titles: courseRun.charts.map((c) => c.source?.title ?? ''), at: courseRun.at, stages: courseRun.stages }}
+              quiet={isTheaterActive}
+              state={isPausing ? 'pausing' : isPlaying ? 'playing' : 'ready'}
+              media={<PlayMedia key={chart.source?.md5} md5={chart.source?.md5 ?? null} bga={settings.bga} nowMs={nowMs} isPlaying={isSounding} />}
+              lanes={shownLanes}
+              standings={<ArenaStandings arena={arena} notice={matchNotice} onRetire={pausePlayback} onReturn={() => handleLeaveToHome('arena')} />}
+              measures={(parts.measures === 'always' || (parts.measures === 'setting' && settings.densityGraph)) && (
+                <MeasurePanel
+                  loop={parts.loop}
+                  liveRate={liveRate}
+                  displayedStats={displayedStats}
+                  bpm={genConfig.bpm}
+                  loopStartMeasure={loopStartMeasure}
+                  loopEndMeasure={loopEndMeasure}
+                  measureStore={measureStore}
+                  handleBarClick={handleBarClick}
+                  loopSelectMode={loopSelectMode}
+                  setLoopSelectMode={setLoopSelectMode}
+                  setLoopStartMeasure={setLoopStartMeasure}
+                  setLoopEndMeasure={setLoopEndMeasure}
+                />
+              )}
             />
-          )}
-          {settings.bestLaneEnabled && !fit.tall && startAt === null && <BestLane record={bestOfSong} settings={settings} nowMs={() => audioRef.current?.getCurrentTimeMs() ?? 0} />}
-          {!fit.tall && <OpponentLane arena={arena} settings={settings} nowMs={() => audioRef.current?.getCurrentTimeMs() ?? 0} />}
-          <section className="control-section">
-            <MeasurePanel
-              actualDensity={actualDensity}
-              liveRate={liveRate}
-              displayedStats={displayedStats}
-              bpm={genConfig.bpm}
-              loopStartMeasure={loopStartMeasure}
-              loopEndMeasure={loopEndMeasure}
-              measureStore={measureStore}
-              handleBarClick={handleBarClick}
-              loopSelectMode={loopSelectMode}
-              setLoopSelectMode={setLoopSelectMode}
-              setLoopStartMeasure={setLoopStartMeasure}
-              setLoopEndMeasure={setLoopEndMeasure}
-            />
+          ) : parts.standings && <ArenaStandings arena={arena} notice={matchNotice} onRetire={pausePlayback} onReturn={() => handleLeaveToHome('arena')} />}
 
-            {bmsChart?.source && (
-              <div className="panel-sub">
-                <strong>{bmsChart.source.title}</strong>　{bmsChart.source.artist}
-              </div>
+          <PlayTools>
+            {kind !== 'arena' && <button className="btn" onClick={() => handleLeaveToHome()}>選ぶ画面へ戻る</button>}
+            {kind !== 'arena' && !courseRun && <button className="btn" onClick={handleReset}>先頭へ戻す</button>}
+            {!isPlaying && <button className="btn" onClick={() => menu.set(!menuOpen)}>詳しい設定</button>}
+            {settings.judgeEnabled && !noPause && !isPlaying && (
+              <Live store={judgeStore} pick={(j) => j.judgedCount > 0}>
+                {(hasResult) => hasResult && <button className="btn" onClick={() => openResultModal('interrupted')}>ここまでのリザルト</button>}
+              </Live>
             )}
-            {isPausing && <p className="panel-sub ready-hint"><strong>まもなく始まります。</strong><span className="kbd">START</span> を押している間は待ちます。押しながら、鍵盤でハイスピード、皿でカバーを変えられます</p>}
-            {!isPlaying && !isPausing && (
-              <p className="panel-sub ready-hint">
-                <span className="kbd">START</span> を押している間 オプション　<span className="kbd">白鍵</span> 始める　<span className="kbd">2鍵</span> 戻る　<span className="kbd">4鍵</span> 詳しい設定{!bmsChart && <>　<span className="kbd">6鍵</span> 別の譜面にする</>}
-              </p>
-            )}
-          </section>
+            {kind !== 'arena' && <button className="btn btn-primary" onClick={noPause ? stopSong : togglePlay}>{noPause ? '曲を終わらせる' : isPausing ? '開始を取りやめる' : isPlaying ? '一時停止' : '始める'}</button>}
+          </PlayTools>
+
           {menuOpen && (
           <aside className="settings-overlay" aria-label="設定">
             <div className="overlay-head">
               <div className="panel-tabs" role="tablist" aria-label="設定のカテゴリ">
-                {menuTabs.map((t) => (
-                  <button key={t} role="tab" aria-selected={shownTab === t} className={`panel-tab ${shownTab === t ? 'active' : ''}`} onClick={() => setActiveTab(t)}>{TAB_NAMES[t]}</button>
+                {(Object.keys(TAB_NAMES) as ControlTab[]).map((t) => (
+                  <button key={t} role="tab" aria-selected={activeTab === t} className={`panel-tab ${activeTab === t ? 'active' : ''}`} onClick={() => setActiveTab(t)}>{TAB_NAMES[t]}</button>
                 ))}
               </div>
               <div className="inline-row">
                 <span className="panel-sub"><span className="kbd">皿</span> 選ぶ　<span className="kbd">白鍵</span> 押す　<span className="kbd">4鍵</span> <span className="kbd">6鍵</span> 値を変える　<span className="kbd">2鍵</span> <span className="kbd">Esc</span> 閉じる</span>
-                <button className="btn btn-sm" onClick={() => setShowControllerModal(true)}>ボタンを確かめる・変える</button>
                 <button className="btn btn-sm" onClick={() => menu.set(false)}>閉じる</button>
               </div>
             </div>
@@ -1070,134 +1133,13 @@ export default function App() {
                 arena={arena}
                 drawPlacement={drawPlacement}
                 chart={chart}
-                handleLeaveToHome={handleLeaveToHome}
-                pickedFrom={pickedFrom}
-                setBmsChart={setBmsChart}
               />
             )}
-
-            {shownTab === 'generator' && !bmsChart && (
-              <GeneratorPanel
-                genConfig={genConfig}
-                setGenConfig={setGenConfig}
-                rerollChart={rerollChart}
-                targetTags={targetTags}
-                wantSlope={wantSlope}
-                traits={traits}
-                settings={settings}
-                scratchStats={scratchStats}
-                changeKeySettings={changeKeySettings}
-                changeRensaraStyles={changeRensaraStyles}
-                toggleTargetTag={toggleTargetTag}
-                changeSlope={changeSlope}
-                chart={chart}
-                handleSelectCnRange={handleSelectCnRange}
-                handleSelectLevel={handleSelectLevel}
-                setSettings={setSettings}
-                drawPlacement={drawPlacement}
-                liveRate={liveRate}
-                loopStartMeasure={loopStartMeasure}
-                loopEndMeasure={loopEndMeasure}
-                setLoopStartMeasure={setLoopStartMeasure}
-                setLoopEndMeasure={setLoopEndMeasure}
-                selectedPresetId={selectedPresetId}
-                handleSelectPreset={handleSelectPreset}
-                setSelectedPresetId={setSelectedPresetId}
-                setTargetTags={setTargetTags}
-                toggleMixMode={toggleMixMode}
-              />
-            )}
-
-            {shownTab === 'display' && (
-              <div className="home-stack">
-                <JudgePanel
-                  gaugeLocked={inArenaMatch}
-                  inMatch={borrowed && isMatchShift(settings.gaugeShift)}
-                  settings={settings}
-                  setSettings={setSettings}
-                  dailyStore={dailyStore}
-                  continuousStore={continuousStore}
-                  setContinuousPlaySec={setContinuousPlaySec}
-                />
-
-                <LanePanel settings={settings} setSettings={setSettings} locked={isPlaying} />
-
-                <NoteLookPanel
-                  settings={settings}
-                  setSettings={setSettings}
-                />
-
-                <SpeedPanel
-                  greenStore={greenStore}
-                  settings={settings}
-                  setFhsMode={setFhsMode}
-                  setSettings={setSettings}
-                  handleTargetGreenChange={handleTargetGreenChange}
-                  updateWhiteCover={updateWhiteCover}
-                />
-
-                <BalancePanel
-                  genConfig={genConfig}
-                  setGenConfig={setGenConfig}
-                />
-              </div>
-            )}
-
-            {shownTab === 'sound' && (
-              <div className="home-stack">
-                <SoundPanel
-                  settings={settings}
-                  setSettings={setSettings}
-                  customKeyFileName={customKeyFileName}
-                  handleImportAudio={handleImportAudio}
-                  audioRef={audioRef}
-                  handleDeleteCustomAudio={handleDeleteCustomAudio}
-                  customScratchFileName={customScratchFileName}
-                  audioError={audioError}
-                />
-
-                <GuidePanel
-                  settings={settings}
-                  setSettings={setSettings}
-                />
-
-                <SyncPanel
-                  handleOpenCalibration={handleOpenCalibration}
-                  settings={settings}
-                  setSettings={setSettings}
-                  diagnosticsStore={diagnosticsStore}
-                />
-              </div>
-            )}
-
-            {shownTab === 'share' && !bmsChart && (
-              <SharePanel
-                genConfig={genConfig}
-                settings={settings}
-                saveTitle={saveTitle}
-                setSaveTitle={setSaveTitle}
-                saveComment={saveComment}
-                setSaveComment={setSaveComment}
-                handleSaveCurrentChart={handleSaveCurrentChart}
-                handleCopyShareCode={handleCopyShareCode}
-                shareFeedback={shareFeedback}
-                generatedShareCode={generatedShareCode}
-              />
-            )}
+            {panels(activeTab)}
           </aside>
           )}
         </main>
       )}
-
-      <ControllerBar
-        connectedGamepad={connectedGamepad}
-        setShowControllerModal={setShowControllerModal}
-        diagnosticsStore={diagnosticsStore}
-        settings={settings}
-        frameReports={frameReports}
-        isPlaying={isPlaying}
-        keyboardMapping={keyboardMapping}
-      />
 
       {showControllerModal && (
         <ControllerModal
@@ -1248,7 +1190,7 @@ export default function App() {
         )}</Live>
       )}
 
-      {option.page && option.panel !== 0 && <OptionMenu panel={option.panel} page={option.page} />}
+      {option.page && option.panel !== 0 && <OptionMenu panel={option.panel} page={option.page} side={settings.side} />}
       {stageShown && <div className="stage-failed" role="status">STAGE FAILED</div>}
       {courseResultShown && view === 'home' && <CourseResultView result={courseResultShown} onClose={() => setCourseResult(null)} />}
       {!stageFailed && playResult && (
@@ -1260,6 +1202,7 @@ export default function App() {
           breakReminderMinutes={settings.breakReminderMinutes}
           onOpenAnalytics={() => handleLeaveToHome('analytics')}
           side={settings.side}
+          target={settings.scoreTarget}
           onRetrySame={retrySame}
           onRetryShuffled={RANDOM_PLACEMENTS.includes(settings.placement) ? retryShuffled : null}
           run={resultRun}
@@ -1272,7 +1215,7 @@ export default function App() {
           onClose={courseRun ? nextStage : leaveResult}
           course={courseRun && { name: courseRun.course.name, stage: courseRun.stages.length, stages: courseRun.charts.length }}
           onChooseAgain={courseRun ? nextStage : chooseAgain}
-          chooseLabel={courseRun ? '次へ' : bmsChart && !room && !attempt ? (pickedFrom === 'songs' ? '選曲へ戻って、難しさを選び直す' : '選曲へ戻る') : '譜面の設定に戻る'}
+          chooseLabel={courseRun ? '次へ' : room ? '部屋へ戻る' : bmsChart ? (pickedFrom === 'songs' ? '戻って、難しさを選び直す' : '選ぶ画面へ戻る') : '条件を選び直す'}
         />
       )}
       {savedRun && (

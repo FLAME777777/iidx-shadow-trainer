@@ -14,17 +14,12 @@ import { TraitTagList } from './ChartTraits';
 import { SongPractice } from './SongPractice';
 import { TableSongFetch } from './TableSongFetch';
 
-/** 持っていない譜面。取得して、そのまま遊ぶ */
-export function MissingPanel({ entry, history, onFetch }: { entry: TableEntry; history?: ChartHistory; onFetch: () => void }) {
+/** 持っていない譜面の、取得のようす */
+export function MissingPanel({ entry, onFetch }: { entry: TableEntry; onFetch: () => void }) {
   return (
-    <div className="bms-detail">
-      <h2 className="bms-title">{entry.title}</h2>
-      <span className="panel-sub">{entry.artist}</span>
-      {history && <PlayRecord history={history} />}
-      <span className="panel-sub">{entry.url || entry.urlDiff ? 'この譜面は手元にありません。難易度表のリンクから取得して、そのまま遊べます。' : 'この譜面は手元になく、表に入手先も書かれていません。同じ曲がほかの表にあれば、そのリンクから探します。'}</span>
-      <TableSongFetch key={keyOf(entry)} entry={entry} label="取得して遊ぶ（1鍵）" onStart={onFetch} />
-      {entry.url && <a href={entry.url} target="_blank" rel="noreferrer noopener">曲の配布ページを開く（5鍵）</a>}
-      {entry.urlDiff && <a href={entry.urlDiff} target="_blank" rel="noreferrer noopener">差分の配布ページを開く（7鍵）</a>}
+    <div className="song-missing">
+      <p>{entry.url || entry.urlDiff ? 'この譜面は手元にありません。1鍵で、難易度表のリンクから取得して始めます。' : 'この譜面は手元になく、表に入手先も書かれていません。1鍵で、ほかの表や BMS SEARCH から探します。'}</p>
+      <TableSongFetch key={keyOf(entry)} entry={entry} label="取得して遊ぶ" onStart={onFetch} />
     </div>
   );
 }
@@ -72,16 +67,14 @@ interface BmsDetailProps {
   /** このアプリで通しで遊んだ記録 */
   runs: readonly RunRecord[];
   onPlay: (chart: ChartData) => void;
+  onPractice: (chart: ChartData) => void;
   onOpenRun: (record: RunRecord) => void;
-  /** 難所の練習を開いているか */
-  practice: boolean;
-  onPractice: (open: boolean) => void;
-  playLabel?: string;
   song: BmsSong;
   history?: ChartHistory;
 }
 
-export function BmsDetailPanel({ song, history, runs, onPlay, onOpenRun, practice, onPractice, playLabel = 'この譜面で遊ぶ（1鍵）' }: BmsDetailProps) {
+/** 選曲の 3鍵で開く、くわしいページ。特徴と記録、練習 */
+export function BmsDetailPanel({ song, history, runs, onPlay, onPractice, onOpenRun }: BmsDetailProps) {
   const [playError, setPlayError] = useState<string | null>(null);
   const [practiceData, setPracticeData] = useState<BmsChartData | null>(null);
   const source = useMemo((): ChartSource => ({ kind: 'bms', md5: song.md5, title: song.title, artist: song.artist, level: song.level }), [song]);
@@ -94,9 +87,7 @@ export function BmsDetailPanel({ song, history, runs, onPlay, onOpenRun, practic
     }
   };
   const readPractice = useEffectEvent(() => void withData(setPracticeData));
-  useEffect(() => {
-    if (practice) readPractice();
-  }, [practice, song]);
+  useEffect(() => readPractice(), [song]);
   const [detail, setDetail] = useState<Detail | null>(null);
   useEffect(() => {
     let alive = true;
@@ -109,7 +100,7 @@ export function BmsDetailPanel({ song, history, runs, onPlay, onOpenRun, practic
   }, [song]);
   const shown = detail?.md5 === song.md5 ? detail : null;
   return (
-    <div className="bms-detail">
+    <div className="panel bms-detail page">
       <h2 className="bms-title">{song.title}</h2>
       <span className="panel-sub">{song.artist}</span>
       {history && <PlayRecord history={history} />}
@@ -117,13 +108,10 @@ export function BmsDetailPanel({ song, history, runs, onPlay, onOpenRun, practic
       {shown?.error && <div className="error-text">この譜面は読めません: {shown.error}</div>}
       {shown?.result && (
         <>
-          <button className="btn btn-primary" onClick={() => void withData((data) => onPlay(bmsToChart(data, source)))}>{playLabel}</button>
-          {practice ? (
-            <div data-pad-scope>
-              <button className="btn btn-sm" onClick={() => onPractice(false)}>← 選曲へ戻る（2鍵）</button>
-              {practiceData && <SongPractice data={practiceData} source={source} onPlay={onPlay} />}
-            </div>
-          ) : <button className="btn" onClick={() => onPractice(true)}>難所を調べて、専用の練習譜面を作る（3鍵）</button>}
+          <div className="inline-row">
+            <button className="btn btn-primary" onClick={() => void withData((data) => onPlay(bmsToChart(data, source)))}>この譜面で遊ぶ</button>
+            <button className="btn" onClick={() => void withData((data) => onPractice(bmsToChart(data, source)))}>この曲を練習で開く（区間の繰り返し・小節のグラフ）</button>
+          </div>
           {playError && <div className="error-text" role="alert">{playError}</div>}
           <BmsRadar radar={shown.result.radar} />
           <div>
@@ -136,6 +124,7 @@ export function BmsDetailPanel({ song, history, runs, onPlay, onOpenRun, practic
           {shown.result.warnings.map((w) => (
             <span key={w} className="panel-sub">{w}</span>
           ))}
+          {practiceData && <SongPractice data={practiceData} source={source} onPlay={onPlay} />}
         </>
       )}
     </div>

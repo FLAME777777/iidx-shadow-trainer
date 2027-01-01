@@ -22,6 +22,9 @@ export const LEAD_MS = 6000;
 export const RESULT_WAIT_MS = 15_000;
 export const MAX_MEASURES = 256;
 /** 所持譜面の照合に使う、md5 の先頭の文字数。7万譜面でも偶然の一致はまず起きず、通信量は 1MB に収まる */
+/** 部屋番号に使う文字。読み間違えやすい I・L・O・0・1 は除く */
+export const ROOM_CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export const ROOM_CODE_LENGTH = 6;
 export const HASH_PREFIX = 12;
 export const MAX_HASHES = 200_000;
 export const MAX_SHARED = 500;

@@ -37,6 +37,16 @@ export function locate(folder: string, name: string): string | null {
   return parts.join('/').replace(/\.[^./]*$/, '');
 }
 
+/** 画像と、画面で再生できる映像。BMS には .bmp や .mpg と書かれていても、配布されるのは別の形式のことがある */
+const IMAGES = ['bmp', 'png', 'jpg', 'jpeg', 'gif', 'webp'];
+const VIDEOS = ['mp4', 'webm', 'm4v', 'ogv'];
+const extOf = (name: string): string => name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+export const isImageName = (name: string): boolean => IMAGES.includes(extOf(name));
+export const isVideoName = (name: string): boolean => VIDEOS.includes(extOf(name));
+export const isMediaName = (name: string): boolean => isImageName(name) || isVideoName(name);
+/** アプリの中にしまうファイル */
+export const isSongFileName = (name: string): boolean => isSoundName(name) || isMediaName(name);
+
 const splitName = (name: string): [string, string] => {
   const dot = name.lastIndexOf('.');
   return [name.slice(0, dot).toLowerCase(), name.slice(dot + 1).toLowerCase()];
@@ -52,7 +62,7 @@ export function findSounds(files: ReadonlyMap<string, string>, folder: string, s
   const indexOf = (dir: string) => {
     let index = byFolder.get(dir);
     if (!index) {
-      index = groupFiles(sounds.get(dir) ?? [], (f) => splitName(f.name)[0]);
+      index = groupFiles((sounds.get(dir) ?? []).filter((f) => isSoundName(f.name)), (f) => splitName(f.name)[0]);
       byFolder.set(dir, index);
     }
     return index;

@@ -6,6 +6,7 @@ import { findWork } from './engine/bms/bmsSearch';
 import { md5 as md5Of } from './engine/bms/md5';
 import { chartsIn, innerPages, isDrive, isOneSong, joinDiff, mustOpenByHand, nextPages, pageLinks, rankLinks, songTitle } from './engine/bms/songLink';
 import type { PageLink } from './engine/bms/songLink';
+import { isSoundName } from './engine/bms/soundFiles';
 import { readStored } from './engine/bms/songStore';
 import type { StoredFile } from './engine/bms/songStore';
 import { isBmsFileName } from './engine/bms/bmsFile';
@@ -313,7 +314,7 @@ async function obtain(entry: TableEntry, tables: Tables, show: (next: Partial<Ta
   if (chosen?.whole) return keep(chosen.files, base[0] ?? null);
   // 差分の書庫に、曲の音まで入っていることがある
   const only = await wantedDiff();
-  if (only && only.length > 1 && base.length === 0) return keep(only, diff[0]);
+  if (only?.some((f) => isSoundName(f.path)) && base.length === 0) return keep(only, diff[0]);
   if (nearly) {
     const { files, url } = nearly as { files: StoredFile[]; url: string };
     await addSong(files, url, base);

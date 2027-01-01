@@ -1,6 +1,6 @@
 import { md5 as md5Of } from './engine/bms/md5';
 import type { BmsSong } from './engine/bms/bmsFile';
-import { folderOf } from './engine/bms/soundFiles';
+import { folderOf, isSoundName } from './engine/bms/soundFiles';
 import { chartsIn, directUrl, driveQuestion, isDrive, joinDiff, mustOpenByHand, openArchive, pageLinks } from './engine/bms/songLink';
 import type { PageLink } from './engine/bms/songLink';
 import { captureList, captureOf, isArchived, isGone, originalOf } from './engine/bms/webArchive';
@@ -173,7 +173,7 @@ export async function addSong(files: StoredFile[], from: string | null, sources:
   const found = await chartsIn(files);
   const charts = await Promise.all(found.map(async (c) => ({ ...c, sha256: await sha256Of(files.find((f) => f.path === c.path)!.bytes) })));
   if (charts.length === 0) throw new Error('7鍵の BMS 譜面が見つかりませんでした');
-  const sounds = files.filter((f) => !charts.some((c) => c.path === f.path)).length;
+  const sounds = files.filter((f) => isSoundName(f.path)).length;
   const now = Date.now();
   const id = `link-${md5Of(new TextEncoder().encode(charts.map((c) => c.md5).sort().join()))}`;
   const bytes = files.reduce((n, f) => n + f.bytes.length, 0);
@@ -191,7 +191,7 @@ export async function addSong(files: StoredFile[], from: string | null, sources:
 /** 差分だけのときは、前にリンクから読み込んだ曲の中から、音の合うものを探す */
 async function settle(files: StoredFile[], from: string | null, base: StoredFile[] | null): Promise<LinkResult> {
   const charts = await chartsIn(files);
-  const alone = charts.length > 0 && files.every((f) => charts.some((c) => c.path === f.path));
+  const alone = charts.length > 0 && !files.some((f) => isSoundName(f.path));
   if (base) {
     const joined = joinDiff(base, files);
     if (!joined) throw new Error('差分の譜面と、元の曲の音が合いません。別の曲かもしれません');

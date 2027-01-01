@@ -46,6 +46,8 @@ export interface TournamentAttempt {
 }
 
 interface TournamentViewProps {
+  /** play は挑戦する人、host は開いて集計する人の画面 */
+  part: 'play' | 'host';
   settings: PlaySettings;
   runs: readonly RunRecord[];
   onPlayBms: (chart: ChartData) => void;
@@ -130,7 +132,7 @@ function CreateForm({ settings, run, onCreated }: { settings: PlaySettings; run:
   );
 }
 
-function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, onPlayBms, onUpdateSettings, onAttempt, onBorrowSetup }: TournamentViewProps & {
+function TournamentCard({ part, stored, now, run, onChange, onRemove, runs, settings, onPlayBms, onUpdateSettings, onAttempt, onBorrowSetup }: TournamentViewProps & {
   stored: StoredTournament;
   now: number;
   run: Run;
@@ -152,7 +154,7 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
 
   const play = (song: TournamentSong) => run(async () => {
     const base = await baseOf(song);
-    if (!base) throw new Error('この譜面が手元にありません。課題曲の横の「取得する」か、「BMS 選曲」でのフォルダの読み込みで用意してください');
+    if (!base) throw new Error('この譜面が手元にありません。課題曲の横の「取得する」か、「曲と難易度表」でのフォルダの読み込みで用意してください');
     const placement = t.rules.placements.includes(settings.placement) ? settings.placement : t.rules.placements[0];
     const draw = needsDraw(t, placement) ? () => nextDraw(t.id, song.chartHash, me.id) : null;
     const seed = draw?.();
@@ -188,12 +190,12 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
         ゲージ {fixedGauge ? `${GAUGE_LABELS[fixedGauge]}（主催者が決める、前の版の大会。なくなっても最後まで反応する）` : '参加者が選ぶ'} ／ {clearRates && `倍率 ${ratesText(clearRates)} ／ `}{gaugeRates && `倍率（前の版の決まり。終わったときのゲージで掛ける） ${GAUGE_LADDER.map((g) => `${GAUGE_LABELS[g]} ×${(gaugeRates[g] / 100).toFixed(2)}`).join('・')} ／ `} 判定幅 {TIMING_LABELS[t.rules.judgeTiming]} ／ 等倍 ／ 配置 {t.rules.placements.map((p) => PLACEMENT_LABELS[p]).join('・')}
         {t.rules.freeOrder === undefined ? '（並びの指定を制限しない、前の版の大会）' : t.rules.freeOrder ? '（並びの指定を認める）' : '（並びは挑戦ごとに自動で決まる）'}
       </div>
-      {!fixedGauge && <MatchGauge value={gauge} disabled={!open} onChange={setGauge} />}
+      {part === 'play' && !fixedGauge && <MatchGauge value={gauge} disabled={!open} onChange={setGauge} />}
       <ol className="weak-retry">
         {t.songs.map((s, i) => (
           <li key={s.chartHash}>
             {songName(s.source)} <span className="panel-sub">{best[i] ? `自己ベスト EX ${best[i].digest.exScore}（${best[i].entry.clearLamp}）` : '未プレイ'}</span>{' '}
-            <button className="btn btn-sm btn-primary" disabled={!open} onClick={() => void play(s)}>挑戦する</button>
+            {part === 'play' && <button className="btn btn-sm btn-primary" disabled={!open} onClick={() => void play(s)}>挑戦する</button>}
             {s.source.kind === 'bms' && !owned.has(s.source.md5) && entryOf(s.source.md5) && <TableSongFetch entry={entryOf(s.source.md5)!} label="持っていないので、難易度表から取得する" />}
           </li>
         ))}
@@ -221,9 +223,14 @@ function TournamentCard({ stored, now, run, onChange, onRemove, runs, settings, 
         </div>
       )}
       <div className="bms-tools">
-        <button className="btn btn-sm btn-primary" disabled={best.every((r) => r === null)} onClick={() => void exportEntry()}>参加ファイルを書き出す</button>
-        <FilePick label="参加ファイルを読み込む" accept=".json,application/json" onPick={([f]) => void receive(f)} />
-        <button className="btn btn-sm" onClick={() => saveJson(serializeTournament(t), `tournament-${t.id}.json`)}>大会ファイルを書き出す</button>
+        {part === 'play'
+          ? <button className="btn btn-sm btn-primary" disabled={best.every((r) => r === null)} onClick={() => void exportEntry()}>参加ファイルを書き出す</button>
+          : (
+            <>
+              <FilePick label="参加ファイルを読み込む" accept=".json,application/json" onPick={([f]) => void receive(f)} />
+              <button className="btn btn-sm" onClick={() => saveJson(serializeTournament(t), `tournament-${t.id}.json`)}>大会ファイルを書き出す</button>
+            </>
+          )}
         <button className="btn btn-sm" onClick={onRemove}>一覧から外す</button>
       </div>
     </section>
@@ -285,7 +292,7 @@ export function TournamentView(props: TournamentViewProps) {
   return (
     <div className="panel">
       <div className="panel-header">
-        <span>カジュアル大会</span>
+        <span>{props.part === 'play' ? '大会に挑戦' : '大会をひらく・集計する'}</span>
         <span className="panel-sub">ファイルを渡し合って開きます。どこにも送信しません</span>
       </div>
       <p className="panel-sub">
@@ -304,11 +311,11 @@ export function TournamentView(props: TournamentViewProps) {
             }}
           />
         </label>
-        <FilePick look="btn-sm btn-primary" label="大会ファイルを読み込んで参加する" accept=".json,application/json" onPick={([f]) => void join(f)} />
+        {props.part === 'play' && <FilePick look="btn-sm btn-primary" label="大会ファイルを読み込んで参加する" accept=".json,application/json" onPick={([f]) => void join(f)} />}
       </div>
       {error && <div className="error-text" role="alert">{error}</div>}
       {message && <div className="panel-sub" role="status">{message}</div>}
-      <CreateForm settings={props.settings} run={run} onCreated={store} />
+      {props.part === 'host' && <CreateForm settings={props.settings} run={run} onCreated={store} />}
       {stored.length === 0 && <p className="panel-sub">参加している大会はありません。</p>}
       {stored.map((s) => {
         const remove = () => void removeTournament(s.id).then(refresh);

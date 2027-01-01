@@ -27,7 +27,7 @@ export function GaugeBox({ judgeStore }: { judgeStore: LiveStore<JudgeLiveSnapsh
         </div>
         <div className="gauge-row">
           <span className="hud-label">EX <b>{j.exScore}</b> ({(j.scoreRate * 100).toFixed(1)}%)</span>
-          <strong style={{ color: '#38bdf8' }}>{j.djLevel}</strong>
+          <strong>{j.djLevel}</strong>
         </div>
       </>
     )}</Live>

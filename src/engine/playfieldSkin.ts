@@ -17,7 +17,7 @@ export const LANE_SKIN = {
   beat: '#1b1e25',
 } as const;
 
-const JUDGE_FONT = '"Lato Black", Lato, "Noto Sans JP Black", "Segoe UI Black", "Arial Black", "Hiragino Sans", sans-serif';
+const JUDGE_FONT = 'Lato, "Lato Black", "Noto Sans JP Black", "Segoe UI Black", "Arial Black", "Hiragino Sans", sans-serif';
 
 export function hexToRgba(hex: string, alpha: number): string {
   const n = parseInt(hex.replace('#', '').slice(0, 6), 16);
