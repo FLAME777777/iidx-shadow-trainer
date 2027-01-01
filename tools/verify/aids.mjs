@@ -318,7 +318,7 @@ try {
     check('404 は理由と「ブラウザで開く」が出る。配布ページなら、中の書庫が候補になる', page[0].includes('HTTP 404') && page[0].includes('ブラウザで開く') && page[1].includes('本体') && page[1].includes('これを読み込む') && page[1].includes('予備') && page[1].includes('ブラウザで開いて保存する') && !page[1].includes('説明 '), page);
     const seven = await b(`${open}[...box().querySelectorAll('button')].find(x=>x.innerText==='これを読み込む').click();const row=await until(()=>box().innerText.includes('LINK SONG')&&box());const first=row.innerText;const diff=await load('${at}/diff.bms');const zip=await load('${at}/song.zip');click('← 選曲へ戻る');await sleep(200);await enter('手元の譜面');return [first,diff,zip,bars()]`);
     await shotB('リンクから読み込んだ曲');
-    check('7z と zip を開いて選曲の一覧に入る。差分だけのリンクは、前に読んだ曲の音と合わせる', seven[0].includes('LINK SONG') && seven[1].includes('1 譜面') === false && seven[1].includes('LINK SONG [ANOTHER]') && seven[2].includes('LINK SONG') && seven[3].length === 2, seven);
+    check('7z と zip を開いて選曲の一覧に入る。差分だけのリンクは、前に読んだ曲の音と合わせる', seven[0].includes('LINK SONG') && seven[1].includes('1 譜面') === false && seven[1].includes('LINK SONG [ANOTHER]') && seven[2].includes('LINK SONG') && seven[3].filter((t) => t.includes('LINK SONG')).length === 2, seven);
     const listen = await b(`loaded.length=0;await enter('ANOTHER');await until(()=>loaded.filter(n=>n>1e6&&n<2e6).length===1);return loaded.slice(-2)`);
     check('リンクから読み込んだ差分が、曲の音つきで遊べる', listen.length === 2, listen);
     check('受け取る側でも、エラーが出ない', second.errors.length === 0, second.errors);
@@ -345,6 +345,7 @@ try {
   const one = pack('one', 'TABLE SONG', '18', 3);
   const slow = pack('slow', 'SLOW SONG', '12', 40);
   const cup = pack('cup', 'CUP SONG', '13', 3);
+  const edit = pack('edit', 'EDIT SONG', '14', 3);
   const diff = chart('TABLE SONG [ANOTHER]', '13').replace('#00219', '#00218');
   const md5 = (t) => createHash('md5').update(t).digest('hex');
   const hits = [];
@@ -355,10 +356,11 @@ try {
     const send = (type, body) => a.writeHead(200, { 'content-type': type, 'access-control-allow-origin': '*', 'content-length': body.length }).end(body);
     const json = (v) => send('application/json', Buffer.from(JSON.stringify(v)));
     if (q.url === '/header.json') return json({ name: '検証の表', symbol: 'v', data_url: 'data.json' });
-    if (q.url === '/data.json') return json([row('TABLE SONG', chart('TABLE SONG', '18'), '/page'), row('TABLE SONG [ANOTHER]', diff, '/page', '/diff.bms'), row('DEAD SONG', 'x', '/none'), row('BARE SONG', 'y', ''), row('SLOW SONG', chart('SLOW SONG', '12'), '/slow.7z'), row('CUP SONG', chart('CUP SONG', '13'), '/cup.7z')]);
+    if (q.url === '/data.json') return json([row('TABLE SONG', chart('TABLE SONG', '18'), '/page'), row('TABLE SONG [ANOTHER]', diff, '/page', '/diff.bms'), row('DEAD SONG', 'x', '/none'), row('BARE SONG', 'y', ''), row('SLOW SONG', chart('SLOW SONG', '12'), '/slow.7z'), row('CUP SONG', chart('CUP SONG', '13'), '/cup.7z'), row('EDIT SONG', chart('EDIT SONG', '14'), '/edit.7z')]);
     if (q.url === '/page') return send('text/html', Buffer.from('<html><body>TABLE SONG <a href="/bga.7z">BGA</a> <a href="/one.7z">本体</a></body></html>'));
     if (q.url === '/one.7z') return send('application/octet-stream', one);
     if (q.url === '/cup.7z') return send('application/octet-stream', cup);
+    if (q.url === '/edit.7z') return send('application/octet-stream', edit);
     if (q.url === '/diff.bms') return send('text/plain', Buffer.from(diff));
     if (q.url === '/slow.7z') {
       a.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': slow.length });
@@ -383,7 +385,7 @@ try {
     const L = `const type=(e,v)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);e.dispatchEvent(new Event('input',{bubbles:true}))};const one=t=>all('button').find(x=>x.innerText===t&&!x.disabled);const rowOf=t=>all('.bms-row').find(b=>b.innerText.includes(t));const pickTable=async()=>{const s=await until(()=>all('.mode-pills .pill').find(b=>b.innerText.includes('検証の表'))??all('select').find(s=>s.offsetParent&&[...s.options].some(o=>o.text.includes('検証の表'))));if(s.tagName==='BUTTON'){s.click();return sleep(200)}const o=[...s.options].find(o=>o.text.includes('検証の表'));Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,o.value);s.dispatchEvent(new Event('change',{bubbles:true}));await sleep(200)};`;
     const listed = await run(`${L}await openBms();await enter('曲と難易度表を追加する');const box=await until(()=>document.querySelector('input[aria-label="難易度表のページの URL"]'));box.closest('details').open=true;await sleep(80);type(box,'${at}/header.json');await sleep(80);click('URL から追加');await until(()=>document.querySelector('.home-container').innerText.includes('検証の表'));click('← 選曲へ戻る');await sleep(200);await enter('検証の表');await enter('すべてのレベル');return bars()`);
     await shot('表の一覧');
-    check('持っていない表の曲も一覧に並び、未取得・入手先なしが見分けられる', listed.length === 6 && listed.filter((t) => t.includes('未取得')).length === 5 && listed.find((t) => t.includes('BARE')).includes('入手先なし'), listed);
+    check('持っていない表の曲も一覧に並び、未取得・入手先なしが見分けられる', listed.length === 7 && listed.filter((t) => t.includes('未取得')).length === 6 && listed.find((t) => t.includes('BARE')).includes('入手先なし'), listed);
     const dead = await run(`${L}await enter('DEAD SONG');await until(()=>bar('やり直す'));return [document.querySelector('.song-fetch').innerText,bars().join()]`);
     await shot('取得できない');
     check('取得できないときは、理由が出て、やり直す・ブラウザで開く先・検索を、輪の中から選べる', ['リンクが切れています', 'やり直す', '配布元のページ', '検索する'].every((t) => dead[0].includes(t)) && ['やり直す', 'ブラウザで開く', '検索する', '閉じる'].every((t) => dead[1].includes(t)), dead);
@@ -395,8 +397,12 @@ try {
     const again = await run(`${L}await openBms();await enter('検証の表');await enter('すべてのレベル');const have=(await until(()=>all('.wheel-item').find(b=>b.innerText.includes('TABLE SONG')&&!b.innerText.includes('ANOTHER')))).innerText;await enter('ANOTHER');await until(()=>canvas()&&!document.querySelector('.song-wheel'));return have`);
     check('取得済みの曲は印が消え、同じ曲の差分は、差分だけを読んで音つきになる', !again.includes('未取得') && hits.join() === '/diff.bms', [again, hits]);
 
+    hits.length = 0;
+    const edited = await run(`click('← ホーム');await sleep(400);all('button').find(b=>b.innerText.trim()==='譜面創作').click();await until(()=>document.querySelector('.song-wheel'));await enter('検証の表');await enter('すべてのレベル');await enter('EDIT SONG');await until(()=>document.querySelector('.editor'));const t=document.querySelector('.editor-side').innerText;click('← 曲を選び直す');await sleep(200);return t`);
+    check('譜面創作モードは、持っていない表の曲も取得して、そのまま作り始められる', edited.includes('元の曲: EDIT SONG') && hits.join() === '/edit.7z', [edited.slice(0, 80), hits]);
+
     // アリーナ。持っていない曲を選ぶと、取得の進み具合が相手にも見え、終わると部屋の譜面になる
-    const code = await run(`${L}click('← ホーム');await sleep(400);all('.hub-card').find(c=>c.innerText.includes('アリーナを開く')).click();const boxes=await until(()=>{const b=all('.bms-tools input[type=text]');return b.length>=3&&b});type(boxes[0],'A');type(boxes[1],'127.0.0.1:${server.port}');await sleep(100);click('部屋を作る');click('あとで決める');return (await until(()=>document.querySelector('.arena-code'))).innerText`);
+    const code = await run(`${L}click('ホーム');await sleep(400);all('.hub-card').find(c=>c.innerText.includes('アリーナを開く')).click();const boxes=await until(()=>{const b=all('.bms-tools input[type=text]');return b.length>=3&&b});type(boxes[0],'A');type(boxes[1],'127.0.0.1:${server.port}');await sleep(100);click('部屋を作る');click('あとで決める');return (await until(()=>document.querySelector('.arena-code'))).innerText`);
     rival.connect(`127.0.0.1:${server.port}`, code, 'B');
     await until(() => rival.getState().room?.players.length === 2);
     check('部屋の人数は、初めは4人', rival.getState().room.size === 4, rival.getState().room.size);

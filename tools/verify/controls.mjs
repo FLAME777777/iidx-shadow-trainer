@@ -97,6 +97,8 @@ try {
     check('途中でやめてリザルトを閉じると、選曲の同じ譜面へ戻る', back?.includes('CHARLIE'), back);
     const quit = await run(`await key(1);await until(waiting);await sleep(300);await pad(8,9);await until(()=>document.querySelector('.song-wheel'),3000);await pad();return at()`);
     check('始まる前の空白でも、START＋SELECT の長押しで選曲へ戻る', quit?.includes('CHARLIE'), quit);
+    const random = await run(`await key(2);await key(2);await find('手元の譜面');await key(1);await find('ランダムに選ぶ');await key(1);await sleep(300);const a=at();const b=waiting()||playing();await key(2);await find('検証表');await key(1);await find('▼2');await key(1);await find('CHARLIE');return [a,b]`);
+    check('輪の最後の「ランダムに選ぶ」で、手元の1曲が選ばれて止まる', /ALPHA|BRAVO|CHARLIE|DELTA/.test(random[0]) && !random[1], random);
     const practice = await run(`await key(3);await until(()=>document.querySelector('[data-pad-scope]'));await turn(2);const f=document.querySelector('.pad-focus')?.innerText;await key(2);await sleep(200);return [f,at(),!!document.querySelector('[data-pad-scope]')]`);
     check('3鍵の難所の練習も皿で選べ、2鍵で選曲へ戻る', practice[0] && practice[1].includes('CHARLIE') && !practice[2], practice);
     const up = await run(`await key(2);await sleep(200);const a=at();await key(2);await sleep(200);const b=at();await find('追加する');await key(1);await sleep(200);const m=!!document.querySelector('[data-pad-scope]');await turn(3);const f=document.querySelector('.pad-focus')?.tagName;await key(2);return [a,b,m,f,at()]`);

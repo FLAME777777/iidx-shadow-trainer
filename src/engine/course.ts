@@ -153,3 +153,20 @@ export function addCourseResult(known: CourseRecord | undefined, r: CourseResult
     lastAt: r.at,
   };
 }
+
+export const isCourseRecord = (v: unknown): v is CourseRecord =>
+  isObject(v) && typeof v.passed === 'boolean' && ['bestEx', 'maxEx', 'minBp', 'plays', 'lastAt'].every((k) => Number.isFinite(v[k])) && Array.isArray(v.trophies) && v.trophies.every((t) => typeof t === 'string');
+/** 2つの端末の成績を合わせる。同じ挑戦が両方に入っていることがあるので、回数は多いほうにする */
+export function mergeCourseRecords(a: CourseRecord, b: CourseRecord): CourseRecord {
+  const passedAt = [a.passedAt, b.passedAt].filter((t) => typeof t === 'number');
+  return {
+    passed: a.passed || b.passed,
+    passedAt: passedAt.length > 0 ? Math.min(...passedAt) : null,
+    bestEx: Math.max(a.bestEx, b.bestEx),
+    maxEx: a.lastAt >= b.lastAt ? a.maxEx : b.maxEx,
+    minBp: Math.min(a.minBp, b.minBp),
+    trophies: [...new Set([...a.trophies, ...b.trophies])],
+    plays: Math.max(a.plays, b.plays),
+    lastAt: Math.max(a.lastAt, b.lastAt),
+  };
+}

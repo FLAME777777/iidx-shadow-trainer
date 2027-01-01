@@ -167,7 +167,9 @@ export function BmsSelectView({ top = 'root', onPlay, onPick, onCourse, runs, on
 
   const inCourses = courses !== null;
   const showsRows = !inCourses && (folders === null || searching);
-  const keys = showsRows ? rows.map((r) => r.key) : inCourses ? courses.map(courseKey) : [...folders!.map((n) => n.key), 'manage'];
+  /** 輪の最後に「ランダムに選ぶ」を置く。手元の譜面が2つ以上あるとき */
+  const playable = showsRows ? rows.filter((r) => r.song) : [];
+  const keys = showsRows ? [...rows.map((r) => r.key), ...(playable.length > 1 ? ['random'] : [])] : inCourses ? courses.map(courseKey) : [...folders!.map((n) => n.key), 'manage'];
   const at = Math.max(0, keys.indexOf(selected ?? ''));
   const pick = (key: string) => {
     memory.at.set(placeKey(place), key);
@@ -268,6 +270,8 @@ export function BmsSelectView({ top = 'root', onPlay, onPick, onCourse, runs, on
   const onKey = (lane: number) => {
     if (answers.length > 0) return lane % 2 === 1 ? answers[answerAt]?.run() : cancelFetch(keyOf(asked!.entry));
     if (lane === 2) return back();
+    // すぐには始めず、選んだところで止まる
+    if (here === 'random' && lane % 2 === 1) return pick(playable[Math.floor(Math.random() * playable.length)].key);
     if (lane === 4) return showsRows ? changeSort(SORT_IDS[(SORT_IDS.indexOf(sort) + 1) % SORT_IDS.length]) : back();
     if (lane === 6) return row && favorite(row);
     if (course) {
@@ -289,13 +293,13 @@ export function BmsSelectView({ top = 'root', onPlay, onPick, onCourse, runs, on
 
   const bars = ((): Bar[] => {
     if (answers.length > 0) return answers.map((a) => ({ key: a.key, className: 'folder smart', body: <span className="wheel-title">{a.text}</span> }));
-    if (showsRows) return rows.map((r) => {
+    if (showsRows) return [...rows.map((r): Bar => {
       const mark = r.entry && !r.song ? fetchMark(fetches.get(keyOf(r.entry))) || (r.entry.url || r.entry.urlDiff ? '未取得' : '入手先なし') : '';
       return {
         key: r.key, className: r.song ? '' : 'missing', color: LAMP_COLORS[r.record.lamp],
         body: <><span className="bms-level">{r.level || '-'}</span><span className="wheel-title">{r.favorite && '★ '}{r.title}</span>{mark && <span className="wheel-badge">{mark}</span>}<span className="wheel-badge">{r.record.lamp}</span></>,
       };
-    });
+    }), ...(playable.length > 1 ? [{ key: 'random', className: 'folder smart', body: <span className="wheel-title">ランダムに選ぶ（{playable.length}）</span> }] : [])];
     if (courses) return courses.map((c) => {
       const record = records.get(courseKey(c));
       const has = courseEntries(c, tables).filter((e) => ownedEntry(e, owned)).length;

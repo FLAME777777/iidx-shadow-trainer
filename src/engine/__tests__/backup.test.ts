@@ -1,3 +1,5 @@
+import { storageKey } from '../identity';
+import { deleteEdit, listEdits, putEdit } from '../editStore';
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createNativeStore } from '../../desktop/nativeStore';
@@ -102,6 +104,21 @@ describe('Web版からPC版への引き継ぎ', () => {
     expect(await loadMediaRows('covers')).toEqual([]);
   });
 
+  it('作った譜面は後に直したほうを残し、段位の成績は両方のよいほうを残す', async () => {
+    const edit = { id: 'e1', base: 'b'.repeat(32), baseTitle: '元', title: '自作', artist: '', level: '5', text: '#TITLE 自作', updatedAt: 10 };
+    const record = { passed: true, passedAt: 5, bestEx: 100, maxEx: 200, minBp: 9, trophies: [], plays: 3, lastAt: 5 };
+    const key = storageKey('course-records-v1');
+    await putEdit(edit);
+    await putEdit({ ...edit, id: 'e2', title: '古いほう' });
+    storage.setItem(key, JSON.stringify({ c: record }));
+    const text = await (await exportBackup()).text();
+    storage.setItem(key, JSON.stringify({ c: { ...record, passed: false, passedAt: null, bestEx: 150, plays: 1, lastAt: 9 }, d: record }));
+    await deleteEdit('e1');
+    await putEdit({ ...edit, id: 'e2', title: '新しいほう', updatedAt: 20 });
+    expect((await importBackup(text)).rejected).toBe(0);
+    expect((await listEdits()).map((e) => e.title)).toEqual(['自作', '新しいほう']);
+    expect(JSON.parse(storage.getItem(key)!)).toEqual({ c: { ...record, bestEx: 150, lastAt: 9 }, d: record });
+  });
   it('壊れた行は飛ばして数え、残りを入れる', async () => {
     await fillWeb();
     const lines = (await (await exportBackup()).text()).split('\n');

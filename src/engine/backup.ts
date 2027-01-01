@@ -4,6 +4,9 @@ import type { BmsStoreName } from './bms/bmsDb';
 import type { BmsPlay } from './bms/bmsPlay';
 import { savePlays } from './bms/playStore';
 import { loadAutoUpdate, loadChoice, saveAutoUpdate, saveChoice } from './bms/tableStore';
+import { isCourseRecord, mergeCourseRecords } from './course';
+import { isEdit, listEdits, putEdit } from './editStore';
+import type { EditedChart } from './editStore';
 import { STORAGE_NAMESPACE, storageKey } from './identity';
 import { loadMediaRows, putMediaRows } from './mediaStore';
 import type { MediaRow, MediaStoreName } from './mediaStore';
@@ -20,7 +23,7 @@ const SETTINGS = [
   'arena-server', 'arena-opponent-lane', 'recommend-domain',
 ] as const;
 /** 置き換えずに、今あるものへ足す */
-const MERGED = ['bms-favorites', 'saved-charts-v1', 'tournament-draws'] as const;
+const MERGED = ['bms-favorites', 'saved-charts-v1', 'tournament-draws', 'course-records-v1'] as const;
 type SettingName = (typeof SETTINGS)[number] | (typeof MERGED)[number];
 
 type Kind = 'string' | 'number' | 'object' | 'array';
@@ -57,6 +60,7 @@ export async function exportBackup(): Promise<Blob> {
     const value = storage.getItem(storageKey(name));
     if (value !== null) lines.push({ type: 'setting', name, value });
   }
+  for (const row of await listEdits()) lines.push({ type: 'edit', row });
   const urls = await loadChoice();
   if (urls) lines.push({ type: 'tableChoice', urls, autoUpdate: await loadAutoUpdate() });
   for (const store of MEDIA) {
@@ -105,6 +109,12 @@ function mergeSetting(name: (typeof MERGED)[number], value: string): void {
     for (const [k, v] of Object.entries(next)) if (typeof v === 'number') counts[k] = Math.max(v, Number(counts[k]) || 0);
     return storage.setItem(key, JSON.stringify(counts));
   }
+  if (name === 'course-records-v1') {
+    if (!isObject(next)) return;
+    const own = isObject(now) ? now : {};
+    const both = Object.entries(next).flatMap(([k, v]) => (isCourseRecord(v) ? [[k, isCourseRecord(own[k]) ? mergeCourseRecords(own[k], v) : v]] : []));
+    return storage.setItem(key, JSON.stringify({ ...own, ...Object.fromEntries(both) }));
+  }
   if (!Array.isArray(next)) return;
   const idOf = (item: unknown) => (isObject(item) ? item.id : item);
   const all = new Map([...next, ...(Array.isArray(now) ? now : [])].map((item) => [idOf(item), item]));
@@ -139,6 +149,7 @@ export async function importBackup(text: string): Promise<BackupReport> {
   let rejected = broken;
   const settings = new Map<SettingName, string>();
   const media: { store: MediaStoreName; row: MediaRow }[] = [];
+  const edits: EditedChart[] = [];
   const byStore = new Map(STORES.map((store) => [store, [] as Record<string, unknown>[]]));
   let choice: { urls: string[]; autoUpdate: boolean } | null = null;
   const names: readonly string[] = [...SETTINGS, ...MERGED];
@@ -146,6 +157,7 @@ export async function importBackup(text: string): Promise<BackupReport> {
     const store = line.store as BmsStoreName & MediaStoreName;
     if (line.type === 'setting' && typeof line.value === 'string' && names.includes(line.name as string)) settings.set(line.name as SettingName, line.value);
     else if (line.type === 'tableChoice' && Array.isArray(line.urls)) choice = { urls: line.urls.filter((u) => typeof u === 'string'), autoUpdate: line.autoUpdate !== false };
+    else if (line.type === 'edit' && isEdit(line.row)) edits.push(line.row);
     else if (line.type === 'row' && STORES.includes(store) && isRow(store, line.row)) byStore.get(store)!.push(line.row);
     else if (line.type === 'media' && MEDIA.includes(store) && isObject(line.row) && typeof line.row.name === 'string' && typeof line.data === 'string') {
       try {
@@ -157,6 +169,9 @@ export async function importBackup(text: string): Promise<BackupReport> {
   }
 
   for (const [store, list] of byStore) if (list.length > 0) await (store === 'plays' ? savePlays(list as unknown as BmsPlay[]) : addRows(store, list));
+  const ownEdits = new Map((edits.length > 0 ? await listEdits() : []).map((e) => [e.id, e]));
+  // 両方にあれば、後に直したほうを残す
+  for (const e of edits) if (e.updatedAt > (ownEdits.get(e.id)?.updatedAt ?? -1)) await putEdit(e);
   for (const name of MERGED) if (settings.has(name)) mergeSetting(name, settings.get(name)!);
   const report = await importRunLines(lines.filter(isRun));
   const replaced = SETTINGS.filter((name) => settings.has(name));
