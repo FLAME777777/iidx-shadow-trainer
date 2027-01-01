@@ -8,6 +8,8 @@ export interface MenuHandler {
   turn: (by: 1 | -1) => void;
   /** 1〜7鍵 */
   key: (lane: number) => void;
+  /** E3・E4。使う画面だけが持つ */
+  extra?: (button: 'e3' | 'e4') => void;
 }
 
 const handlers: MenuHandler[] = [];

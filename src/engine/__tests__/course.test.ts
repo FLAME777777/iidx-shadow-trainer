@@ -139,9 +139,9 @@ describe('選曲の階層（SEL-001）', () => {
   const entry = (level: string, c: string) => ({ level, title: `曲${c}`, artist: '', md5: md5(c), sha256: '', url: 'http://example.com/', urlDiff: '' });
   const table = { source: 's', name: '表', symbol: '▼', levels: ['1', '2'], entries: [entry('1', 'a'), entry('2', 'b'), entry('2', 'c')], courses: coursesOf({ course: [{ name: '初段', md5: four }] }) };
   it('表の中は、段位コース → レベル → すべて の順に並ぶ', () => {
-    expect(foldersAt({ kind: 'table', source: 's' }, [table], 0, () => 0)!.map((n) => [n.label, n.count])).toEqual([['表 段位コース', 1], ['▼1', 1], ['▼2', 2], ['すべてのレベル', 3]]);
-    expect(foldersAt({ kind: 'dan' }, [table, { ...table, courses: [] }], 0, () => 0)).toHaveLength(1);
-    expect(foldersAt({ kind: 'owned' }, [table], 0, () => 0)).toBeNull();
+    expect(foldersAt({ kind: 'table', source: 's' }, [table], 0, 0, () => 0)!.map((n) => [n.label, n.count])).toEqual([['表 段位コース', 1], ['▼1', 1], ['▼2', 2], ['すべてのレベル', 3]]);
+    expect(foldersAt({ kind: 'dan' }, [table, { ...table, courses: [] }], 0, 0, () => 0)).toHaveLength(1);
+    expect(foldersAt({ kind: 'owned' }, [table], 0, 0, () => 0)).toBeNull();
   });
   it('戻ると1つ上へ。いちばん上では動かない', () => {
     const root = { kind: 'root' } as const;

@@ -33,6 +33,7 @@ import { buildPlayChart } from './engine/playChart';
 import { APP_NAME } from './engine/identity';
 import { startSeedingTables } from './engine/bms/tableLoader';
 import { loadStoredSongs } from './storedSongs';
+import { loadEdits } from './editedSongs';
 import { keepStorage } from './platform/database';
 import { configBandLabel, getLevelMeta } from './engine/levels';
 import { GENERATOR_VERSION } from './engine/limits';
@@ -234,6 +235,7 @@ export default function App() {
   // 選んである難易度表の足りないものを読み、古い表を更新する。選ぶ前は何も読まない
   useEffect(startSeedingTables, []);
   useEffect(() => void loadStoredSongs(), []);
+  useEffect(() => void loadEdits(), []);
   useEffect(() => void keepStorage(), []);
 
   const { judgeSkins, suddenMediaRef, liftMediaRef, judgeSkinsRef, suddenMedia, liftMedia, mediaError, handleUploadCoverMedia, handleClearCoverMedia, handleUploadJudgeSkin, handleClearJudgeSkin, customKeyFileName, handleImportAudio, handleDeleteCustomAudio, customScratchFileName, audioError } = useSkins({ audioRef, setSettings });
@@ -413,6 +415,8 @@ export default function App() {
 
   /** 配置を引き直したあと、新しい譜面ができたらすぐに始める */
   const quickStartRef = useRef(false);
+  /** 譜面創作モードから、途中の小節を試すときの時刻 */
+  const testFromRef = useRef(0);
   const retrySame = () => {
     if (drawPlacement) return retryShuffled();
     setPlayResult(null);
@@ -429,6 +433,11 @@ export default function App() {
   useEffect(() => {
     if (!quickStartRef.current) return;
     quickStartRef.current = false;
+    if (testFromRef.current > 0) {
+      audioRef.current?.seek(testFromRef.current, chart.notes);
+      session.restart('seek', testFromRef.current);
+      testFromRef.current = 0;
+    }
     actionsRef.current.togglePlay();
   }, [chart]);
 
@@ -898,6 +907,10 @@ export default function App() {
           onOpenRun={setSavedRun}
           onPlayBms={handlePlayBms}
           onCourse={handleCourse}
+          onTestChart={(next, startMs) => {
+            testFromRef.current = startMs;
+            handlePlayBms(next, 'editor');
+          }}
           connectedGamepad={connectedGamepad}
           suddenMedia={suddenMedia}
           liftMedia={liftMedia}

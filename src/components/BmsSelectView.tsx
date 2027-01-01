@@ -1,6 +1,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { turnFocus, pressFocus } from '../app/focusNav';
 import { addBmsFiles, bmsScan, bmsSongs, sourceOfSong } from '../bmsSongs';
+import { editedCharts } from '../editedSongs';
 import { courseRecords } from '../courseRecords';
 import { bmsToChart, readBmsChart } from '../engine/bms/bmsChart';
 import type { BmsSong } from '../engine/bms/bmsFile';
@@ -70,6 +71,8 @@ interface BmsSelectViewProps {
   /** dan なら、段位のコースだけを並べる */
   top?: 'root' | 'dan';
   onPlay: (chart: ChartData) => void;
+  /** 渡すと、遊ぶ代わりに、選んだ譜面を渡す（譜面創作モード） */
+  onPick?: (song: BmsSong) => Promise<void>;
   onCourse: (course: Course, charts: ChartData[]) => void;
   /** このアプリで通しで遊んだ BMS */
   runs: readonly RunRecord[];
@@ -77,11 +80,11 @@ interface BmsSelectViewProps {
 }
 
 /** BMS の選曲画面。輪のバー列と階層で選ぶ（docs/specs/controls.md の SEL）。譜面は端末の中だけで読み、どこにも送らない */
-export function BmsSelectView({ top = 'root', onPlay, onCourse, runs, onOpenRun }: BmsSelectViewProps) {
+export function BmsSelectView({ top = 'root', onPlay, onPick, onCourse, runs, onOpenRun }: BmsSelectViewProps) {
   const root = useMemo((): Place => ({ kind: top }), [top]);
   const [memory] = useState((): Memory => {
-    const known = memories.get(top) ?? { place: root, at: new Map(), sort: 'default', filter: 'all' };
-    memories.set(top, known);
+    const known = memories.get(onPick ? 'edit' : top) ?? { place: root, at: new Map(), sort: 'default', filter: 'all' };
+    memories.set(onPick ? 'edit' : top, known);
     return known;
   });
   const [place, setPlace] = useState(memory.place);
@@ -130,10 +133,15 @@ export function BmsSelectView({ top = 'root', onPlay, onCourse, runs, onOpenRun 
   }), [library, appRecords, from, favorites]);
   const mine = useMemo(() => withRecords(ownedRows(owned.values())), [owned, withRecords]);
 
+  const edited = useSyncExternalStore(editedCharts.subscribe, editedCharts.get);
+  const edits = useMemo(() => {
+    const ids = new Set(edited.map((e) => `${e.id}.bms`));
+    return mine.filter((r) => ids.has(r.song!.file.name));
+  }, [edited, mine]);
   const folders = useMemo(() => {
     const now = Date.now();
-    return foldersAt(place, tables, mine.length, (id) => inFolder(mine, id, now).length);
-  }, [place, tables, mine]);
+    return foldersAt(place, tables, mine.length, edits.length, (id) => inFolder(mine, id, now).length);
+  }, [place, tables, mine, edits]);
   const searching = words !== '' && folders !== null && place.kind !== 'dan';
   const courses = place.kind === 'courses' ? (tables.find((t) => t.source === place.source)?.courses ?? []) : null;
 
@@ -147,13 +155,14 @@ export function BmsSelectView({ top = 'root', onPlay, onCourse, runs, onOpenRun 
     };
     if (place.kind === 'level') return of(place.source, place.level);
     if (place.kind === 'owned') return mine.filter(fits);
+    if (place.kind === 'edits') return edits.filter(fits);
     if (place.kind === 'folder') return inFolder(mine, place.id, Date.now()).filter(fits);
     if (!searching) return [];
     if (place.kind === 'table') return of(place.source, '');
     const seen = new Set(mine.map((r) => r.md5));
     const others = tables.flatMap((t) => of(t.source, '')).filter((r) => r.md5 === '' || (!seen.has(r.md5) && seen.add(r.md5)));
     return [...mine.filter(fits), ...others];
-  }, [place, tables, owned, mine, ownedOnly, words, searching, withRecords]);
+  }, [place, tables, owned, mine, edits, ownedOnly, words, searching, withRecords]);
   const rows = useMemo(() => sortItems(inFolder(listed, filter, Date.now()), sort), [listed, filter, sort]);
 
   const inCourses = courses !== null;
@@ -183,6 +192,7 @@ export function BmsSelectView({ top = 'root', onPlay, onCourse, runs, onOpenRun 
       const song = r.song ?? (await fetchEntry(r.entry!).catch(() => null));
       // 取得できなかった理由は、取得の欄に出ている
       if (!song || wantedRef.current !== r.key) return;
+      if (onPick) return await onPick(song);
       const chart = await chartOfSong(song);
       if (wantedRef.current === r.key) onPlay(chart);
     } catch (e) {
@@ -333,7 +343,7 @@ export function BmsSelectView({ top = 'root', onPlay, onCourse, runs, onOpenRun 
     <div className="panel bms-select">
       <section className="bms-left">
         <div className="bms-tools">
-          <input type="search" value={query} placeholder="曲名・アーティストで検索" aria-label="曲名・アーティストで検索" onChange={(e) => setQuery(e.target.value)} />
+          <input type="search" className="text-input" value={query} placeholder="曲名・アーティストで検索" aria-label="曲名・アーティストで検索" onChange={(e) => setQuery(e.target.value)} />
           {showsRows && (
             <>
               <select className="select-input" aria-label="並び" value={sort} onChange={(e) => changeSort(e.target.value as SortId)}>
@@ -355,8 +365,9 @@ export function BmsSelectView({ top = 'root', onPlay, onCourse, runs, onOpenRun 
           setFilter(id);
         }} />}
         {problem && <div className="error-text" role="alert">{problem}</div>}
+        {onPick && <p className="panel-sub">譜面を作る曲を選んでください。1鍵か Enter で、選んだ譜面から作り始めます。難易度表の曲は、持っていなくても取得して使えます。</p>}
         {row && (row.song ? (
-          settled === row.key || mode === 'practice' ? <BmsDetailPanel key={row.song.md5} song={row.song} history={historyOf(row.song.md5, '')} runs={runs.filter((r) => r.source?.md5 === row.md5)} onPlay={onPlay} onOpenRun={onOpenRun} practice={mode === 'practice'} onPractice={(open) => setMode(open ? 'practice' : 'list')} /> : <div className="bms-detail"><h2 className="bms-title">{row.title}</h2><span className="panel-sub">{row.artist}</span></div>
+          settled === row.key || mode === 'practice' ? <BmsDetailPanel key={row.song.md5} song={row.song} history={historyOf(row.song.md5, '')} runs={runs.filter((r) => r.source?.md5 === row.md5)} onPlay={onPick ? () => void start(row) : onPlay} playLabel={onPick ? 'この譜面から作り始める（1鍵）' : undefined} onOpenRun={onOpenRun} practice={mode === 'practice'} onPractice={(open) => setMode(open ? 'practice' : 'list')} /> : <div className="bms-detail"><h2 className="bms-title">{row.title}</h2><span className="panel-sub">{row.artist}</span></div>
         ) : <MissingPanel entry={row.entry!} history={historyOf(row.entry!.md5, row.entry!.sha256)} onFetch={() => void start(row)} />)}
         {row && <button className="btn btn-sm" aria-pressed={row.favorite} onClick={() => favorite(row)}>{row.favorite ? '★ お気に入りから外す' : '☆ お気に入りに入れる'}（6鍵）</button>}
         {course && <CoursePanel course={course} entries={entries} owned={(e) => ownedEntry(e, owned) !== undefined} record={records.get(courseKey(course))} onStart={() => void startCourse(course)} />}

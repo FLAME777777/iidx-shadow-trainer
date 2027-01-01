@@ -42,6 +42,9 @@ export function padActions(c: PadContext, engine: HandclapEngine): ControllerAct
   const onPlay = (): boolean => playView() && !c.overlayRef.current;
   /** 始める操作をしてから、譜面が流れ始めるまで */
   const waiting = (): boolean => onPlay() && c.cancelStartRef.current !== null;
+  const homeExtra = (button: 'e3' | 'e4'): void => {
+    if (c.viewRef.current === 'home' && !c.overlayRef.current && !c.showControllerModalRef.current) menuHandler()?.extra?.(button);
+  };
   /** 皿を右へ回したときに正 */
   const outward = (): number => (c.settingsRef.current.side === '1P' ? -1 : 1);
 
@@ -58,6 +61,7 @@ export function padActions(c: PadContext, engine: HandclapEngine): ControllerAct
     isWaiting: waiting,
     onTogglePlay: () => {
       if (onPlay()) actions.togglePlay();
+      else homeExtra('e3');
     },
     isOver: () => c.matchRef.current === null && c.session.isOver,
     onStopSong: (chord) => {
@@ -89,6 +93,7 @@ export function padActions(c: PadContext, engine: HandclapEngine): ControllerAct
     },
     onRerollChart: () => {
       if (onPlay()) actions.rerollChart();
+      else homeExtra('e4');
     },
     onConnectionChange: (name) => {
       c.setConnectedGamepad(name);

@@ -50,6 +50,10 @@ const LIB = `const all=q=>[...document.querySelectorAll(q)];const click=t=>all('
 const playing=()=>all('button').some(b=>b.innerText.startsWith('一時停止'));window.held??={};const blank=()=>all('button').some(b=>b.innerText.startsWith('開始を取りやめる'));
 const pad=async(...on)=>{const {nowSec}=await invoke('clock');for(let button=0;button<12;button++)if(on.includes(button)!==!!held[button]){held[button]=on.includes(button);NATIVE({kind:'button',button,down:held[button],atSec:nowSec})}await sleep(120)};
 const canvas=()=>document.querySelector('.playfield-canvas');
+/* BMS 選曲。いちばん上まで戻ってから、帯を名前で選んで開く */
+const bar=t=>all('.wheel-item').find(e=>e.innerText.includes(t));const bars=()=>all('.wheel-item').map(e=>e.innerText.replace(/\\s+/g,' '));
+const select=async t=>{const b=await until(()=>bar(t));if(!b.classList.contains('current')){b.click();await until(()=>bar(t)?.classList.contains('current'));await sleep(350)}};const enter=async t=>{await select(t);bar(t).click();await sleep(300)};
+const openBms=async()=>{click('← ホーム');await sleep(400);(await until(()=>all('button').find(b=>/^BMS 選曲$/.test(b.innerText.trim())&&b.offsetParent))).click();await until(()=>document.querySelector('.song-wheel'));await sleep(200);click('あとで決める');for(let b;(b=all('button').find(x=>x.innerText==='← 戻る'));){b.click();await sleep(200)}};
 const count=(test,box)=>{const c=canvas(),x=Math.round(c.width*box[0]),y=Math.round(c.height*box[1]);const d=c.getContext('2d').getImageData(x,y,Math.round(c.width*box[2])-x,Math.round(c.height*box[3])-y).data;let n=0;for(let i=0;i<d.length;i+=4)if(test(d[i],d[i+1],d[i+2]))n++;return n};
 const green=(r,g,b)=>g>180&&r<120&&b<170;const gold=(r,g,b)=>r>200&&g>150&&g<215&&b<120;
 /* SUDDEN+ のすぐ下の、矢印が出る高さ */const ARROW=[0,0.215,1,0.25];const list=()=>{const e=document.querySelector('.hs-list');if(!e)return null;const a=e.getBoundingClientRect(),m=e.querySelector('i').getBoundingClientRect(),t=e.querySelector('.hs-list-bar > div').getBoundingClientRect(),c=canvas().getBoundingClientRect();return {gap:Math.round(Math.min(Math.abs(a.left-c.right),Math.abs(a.right-c.left))),width:a.width/innerHeight*1080,height:a.height/innerHeight*1080,inside:a.left>=0&&a.right<=innerWidth&&a.top>=0&&a.bottom<=innerHeight,at:(t.bottom-(m.top+m.bottom)/2)/t.height,now:e.querySelector('.hs-list-now b').innerText,numbers:!!e.querySelector('.hs-list-numbers')}};`;
@@ -111,7 +115,7 @@ try {
   check('終わらせるための長押しでは、FHS が変わらない', shown[3] === before[1], [before[1], shown[3]]);
   const still = await run(`await sleep(700);for(const b of [8,9]){await pad(b);await pad()}await sleep(400);return [!!document.querySelector('.result-page'),blank()]`);
   check('リザルトでは、E1・E2 でやり直さない', still[0] && !still[1], still);
-  const again = await run(`all('button').find(b=>b.innerText.startsWith('始める前の画面へ')).click();await sleep(400);const bar=document.querySelector('.hud-column').innerText.match(/MEASURE\\s+(\\d+)/)?.[1];if(document.querySelector('.settings-overlay')){await pad(8);await pad()}await pad(10);await pad();const waits=!!(await until(blank));await until(playing);return [bar,waits]`);
+  const again = await run(`all('button').find(b=>b.innerText.startsWith('始める前の画面へ')).click();await sleep(400);const from=document.querySelector('.hud-column').innerText.match(/MEASURE\\s+(\\d+)/)?.[1];if(document.querySelector('.settings-overlay')){await pad(8);await pad()}await pad(10);await pad();const waits=!!(await until(blank));await until(playing);return [from,waits]`);
   check('閉じて始めると、続きからではなく先頭から', again[0] === '0' && again[1], again);
   } else if (part === 'retry') {
   // STAGE FAILED の間は、E1 が違う配置、E2 が同じ配置。どちらも押したときに始まる
@@ -128,8 +132,8 @@ try {
   check('緑数字を引き継ぐ', after === before, [before, after]);
   const other = await run(`${stop}await sleep(200);const t=performance.now();await pad(8);await pad();await until(blank);const ms=performance.now()-t;await sleep(500);return [Math.round(ms),await ${seed}]`);
   check('E1 は、押したときに違う配置で始まる', other[0] < 600 && other[1] !== 4242, other);
-  const held = await run(`await pad(8);const open=!!(await until(()=>document.querySelector('.settings-overlay')));await sleep(3500);const waits=blank()&&!playing();await pad();return [open,waits]`);
-  check('やり直しの空白でも、E1 で設定が開き、その間は進まない', held[0] && held[1], held);
+  const held = await run(`await pad(8);const open=!!(await until(()=>document.querySelector('.hs-list')))&&!document.querySelector('.option-menu');await sleep(3500);const waits=blank()&&!playing();await pad();return [open,waits]`);
+  check('やり直しの空白で E1 を押している間は、ハイスピードの目盛りが出て、進まない', held[0] && held[1], held);
   const both = await run(`await until(playing);await sleep(300);${stop}await sleep(200);await pad(8,9);await sleep(600);return [${failed},blank()]`);
   check('STAGE FAILED の間に E1 と E2 を両方押しても、何も起きない', both[0] && !both[1], both);
   await run(`await pad();await until(()=>document.querySelector('.result-page')||blank())`);
@@ -143,7 +147,7 @@ try {
   const gone = await run(`await pad(10);await pad();await until(blank);${away}await sleep(400);const wait=[blank(),playing(),${failed}];await pad(10);await pad();await until(playing);await sleep(3500);${away}await until(()=>${failed});await until(()=>document.querySelector('.result-page'));return [...wait,document.querySelector('.result-lamp').innerText]`);
   check('空白の間に窓を切り替えると、始まりを取りやめる', !gone[0] && !gone[1] && !gone[2], gone);
   check('再生中に窓を切り替えると、曲が終わって FAILED', gone[3] === 'FAILED', gone[3]);
-  const unplugged = await run(`await sleep(700);all('button').find(b=>b.innerText.startsWith('始める前の画面へ')).click();await sleep(400);if(document.querySelector('.settings-overlay')){await pad(8);await pad()}await pad(10);await pad();await until(playing);await sleep(4500);${plug(null)}await sleep(400);const bar=()=>Number(document.querySelector('.hud-column').innerText.match(/MEASURE\\s+(\\d+)/)?.[1]);const s=[playing(),${failed},bar()];${plug('PHOENIXWAN 検証')}await sleep(200);await pad(10);await pad();const wait=blank();await until(playing);await sleep(3600);return [...s,wait,bar()]`);
+  const unplugged = await run(`await sleep(700);all('button').find(b=>b.innerText.startsWith('始める前の画面へ')).click();await sleep(400);if(document.querySelector('.settings-overlay')){await pad(8);await pad()}await pad(10);await pad();await until(playing);await sleep(4500);${plug(null)}await sleep(400);const measure=()=>Number(document.querySelector('.hud-column').innerText.match(/MEASURE\\s+(\\d+)/)?.[1]);const s=[playing(),${failed},measure()];${plug('PHOENIXWAN 検証')}await sleep(200);await pad(10);await pad();const wait=blank();await until(playing);await sleep(3600);return [...s,wait,measure()]`);
   check('コントローラーが外れたときは止まるだけで、続きから始められる', !unplugged[0] && !unplugged[1] && unplugged[2] >= 1 && !unplugged[3] && unplugged[4] >= unplugged[2], unplugged);
   // 大会。前の版で作った、生成した譜面の大会も入れておく
   const cup = await run(`await pad(8,9);await until(()=>${failed});await pad();await new Promise((ok,no)=>{const q=indexedDB.open('iidx-shadow-trainer-bms-v1');q.onerror=no;q.onsuccess=()=>{const t=q.result.transaction('tournaments','readwrite');const host={id:'1'.repeat(32),name:'主催'};t.objectStore('tournaments').put({id:'OLD',entries:[],tournament:{id:'OLD',title:'前の大会',host,startsAt:1,endsAt:4e12,generator:'1',rules:{gaugeType:'normal',judgeTiming:'normal',placements:['regular']},songs:[{source:{kind:'generated',config:{}},chartHash:'0'.repeat(16)}]}});t.oncomplete=()=>{q.result.close();ok()}}});await until(()=>document.querySelector('.result-page'));await sleep(1100);all('button').find(b=>b.innerText.startsWith('始める前の画面へ')).click();await sleep(300);click('← ホーム');await sleep(400);all('.hub-card').find(c=>c.innerText.includes('カジュアル大会')).click();await until(()=>all('.weak-card').some(c=>c.innerText.includes('前の大会')));all('summary').find(x=>x.innerText.includes('大会を開く')).click();await until(()=>all('.bms-row').some(b=>b.innerText.includes('VERIFY SONG')));const card=all('.weak-card').find(c=>c.innerText.includes('前の大会'));return [all('button').some(b=>b.innerText.includes('今のトレーニング設定の譜面')),card.innerText.includes('BMS だけ'),[...card.querySelectorAll('button')].map(b=>b.innerText).join()]`);
@@ -173,7 +177,7 @@ try {
   check('「下のゲージへ」なら、EX-HARD → HARD → ASSIST EASY（NORMAL と EASY は80%に届いていない）と移って曲が続く', under[0].join() === 'EX-HARD,HARD,ASSIST EASY' && under[1], under);
   // 最後のノーツの後
   await run(`await pad(8,9);await until(()=>${failed});await pad();await until(()=>document.querySelector('.result-page'));await sleep(1100);await pad(0);await pad();await sleep(400);`);
-  const skip = await run(`click('← ホーム');await sleep(400);(await until(()=>all('button').find(b=>/^BMS 選曲$/.test(b.innerText.trim())&&b.offsetParent))).click();(await until(()=>all('.bms-row').find(b=>b.innerText.includes('VERIFY SONG')))).click();(await until(()=>all('button').find(b=>b.innerText.startsWith('この譜面を練習する')))).click();await sleep(500);if(document.querySelector('.settings-overlay')){await pad(8);await pad()}await pad(10);await pad();await until(()=>all('button').some(b=>b.innerText.startsWith('曲を終わらせる')));const poor=()=>Number(document.querySelector('.hud-column').innerText.match(/BP:(\\d+)/)[1]);await until(()=>poor()===16,15000);const on=!document.querySelector('.result-page');await pad(8);const seen=${failed};await until(()=>document.querySelector('.result-page'),1000);await pad();return [on,seen,document.querySelector('.result-page').innerText.includes('完走リザルト')]`);
+  const skip = await run(`await openBms();await enter('手元の譜面');await enter('VERIFY SONG');await until(()=>all('button').some(b=>b.innerText.startsWith('曲を終わらせる')));const poor=()=>Number(document.querySelector('.hud-column').innerText.match(/BP:(\\d+)/)[1]);await until(()=>poor()===16,15000);const on=!document.querySelector('.result-page');await pad(8);const seen=${failed};await until(()=>document.querySelector('.result-page'),1000);await pad();return [on,seen,document.querySelector('.result-page').innerText.includes('完走リザルト')]`);
   check('最後のノーツの後は、E1 を1回押すとリザルトへ進み、完走になる', skip[0] && !skip[1] && skip[2], skip);
   } else if (part === 'match') {
   const { runnerImport } = await import('vite');
@@ -191,7 +195,7 @@ try {
   await settings({ suddenEnabled: false, lift: 0, gaugeType: 'normal', gaugeShift: 'end' });
   await run(`await new Promise((ok,no)=>{const q=indexedDB.open('iidx-shadow-trainer-bms-v1');q.onerror=no;q.onsuccess=()=>{const t=q.result.transaction('tournaments','readwrite');for(const c of ${JSON.stringify(cups)})t.objectStore('tournaments').put(c);t.oncomplete=()=>{q.result.close();ok()}}})`);
   const cardOf = (title) => `all('.weak-card').find(c=>c.querySelector('strong').innerText==='${title}')`;
-  const openCup = `click('← ホーム');await sleep(400);all('.hub-card').find(c=>c.innerText.includes('カジュアル大会')).click();await until(()=>${cardOf('今の大会')});click('あとで決める');await sleep(100);`;
+  const openCup = `click('← ホーム');await sleep(400);click('ホーム');await sleep(200);all('.hub-card').find(c=>c.innerText.includes('カジュアル大会')).click();await until(()=>${cardOf('今の大会')});click('あとで決める');await sleep(100);`;
   const press = (title, text) => `[...${cardOf(title)}.querySelectorAll('button')].find(b=>b.innerText===${JSON.stringify(text)}).click();await sleep(150);`;
   const pills = (title) => `[...${cardOf(title)}.querySelectorAll('.pill')].map(b=>[b.innerText,b.getAttribute('aria-pressed')==='true',b.disabled])`;
   const hits = `[...document.querySelector('.hud-column').innerText.matchAll(/(?:PG|GR|GD):(\\d+)/g)].reduce((n,m)=>n+Number(m[1]),0)`;
@@ -220,7 +224,7 @@ try {
   const server = await arena.startArenaServer(0, '127.0.0.1');
   const rival = new ArenaClient();
   try {
-    const code = await run(`await pad(0);await pad();await sleep(400);click('← ホーム');await sleep(400);all('.hub-card').find(c=>c.innerText.includes('アリーナを開く')).click();await sleep(300);const type=(e,v)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);e.dispatchEvent(new Event('input',{bubbles:true}))};const boxes=await until(()=>{const b=all('.bms-tools input[type=text]');return b.length>=3&&b});type(boxes[0],'A');type(boxes[1],'127.0.0.1:${server.port}');await sleep(100);click('部屋を作る');const code=(await until(()=>document.querySelector('.arena-code'))).innerText;(await until(()=>all('.bms-row').find(b=>b.innerText.includes('VERIFY SONG')))).click();type(document.querySelector('[aria-label="部屋の人数"] input'),'5');await sleep(200);all('[aria-label="1曲ごとの得点"] button')[1].click();await until(()=>all('[aria-label="1曲ごとの得点"] label').length===5);type(document.querySelector('[aria-label="1曲ごとの得点"] input'),'5');await sleep(200);[...document.querySelectorAll('[aria-label="倍率"] button')][0].click();await until(()=>document.querySelector('[aria-label="倍率"] label'));type(all('[aria-label="倍率"] label').find(l=>l.innerText.startsWith('EX-HARD')).querySelector('input'),'1.1');await until(()=>all('button').find(b=>b.innerText==='準備完了'&&!b.disabled));return code`);
+    const code = await run(`await pad(0);await pad();await sleep(400);click('← ホーム');await sleep(400);click('ホーム');await sleep(200);all('.hub-card').find(c=>c.innerText.includes('アリーナを開く')).click();await sleep(300);const type=(e,v)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);e.dispatchEvent(new Event('input',{bubbles:true}))};const boxes=await until(()=>{const b=all('.bms-tools input[type=text]');return b.length>=3&&b});type(boxes[0],'A');type(boxes[1],'127.0.0.1:${server.port}');await sleep(100);click('部屋を作る');const code=(await until(()=>document.querySelector('.arena-code'))).innerText;(await until(()=>all('.bms-row').find(b=>b.innerText.includes('VERIFY SONG')))).click();type(document.querySelector('[aria-label="部屋の人数"] input'),'5');await sleep(200);all('[aria-label="1曲ごとの得点"] button')[1].click();await until(()=>all('[aria-label="1曲ごとの得点"] label').length===5);type(document.querySelector('[aria-label="1曲ごとの得点"] input'),'5');await sleep(200);[...document.querySelectorAll('[aria-label="倍率"] button')][0].click();await until(()=>document.querySelector('[aria-label="倍率"] label'));type(all('[aria-label="倍率"] label').find(l=>l.innerText.startsWith('EX-HARD')).querySelector('input'),'1.1');await until(()=>all('button').find(b=>b.innerText==='準備完了'&&!b.disabled));return code`);
     rival.connect(`127.0.0.1:${server.port}`, code, 'B');
     const until = async (test) => { for (let i = 0; i < 100; i++) { const v = test(); if (v) return v; await sleep(100); } throw new Error(`こない: ${test}`); };
     await until(() => rival.baseChart());
@@ -303,19 +307,19 @@ try {
     const tables = await Promise.all([run(play), b(play)]);
     await shotB('曲を受け取った対戦の結果');
     check('持っていなかった人も、曲の音つきで遊べ、2人とも成績が認められる', tables.every((t) => /\+1/.test(t) && !t.includes('確認できず')), [sound, tables[1]]);
-    const kept = await b(`${type}one('部屋を出る').click();await sleep(300);click('← ホーム');await sleep(400);(await until(()=>all('button').find(b=>/^BMS 選曲$/.test(b.innerText.trim())&&b.offsetParent))).click();await sleep(300);click('あとで決める');const d=await until(()=>all('details').find(d=>d.innerText.includes('アプリの中に置いた曲')));d.open=true;await sleep(150);return [d.innerText,all('.bms-row').length]`);
+    const kept = await b(`${type}one('部屋を出る').click();await sleep(300);await openBms();const top=bars();await enter('曲と難易度表を追加する');const d=await until(()=>all('details').find(d=>d.innerText.includes('アプリの中に置いた曲')));d.open=true;await sleep(150);return [d.innerText,top]`);
     await shotB('受け取った曲の一覧');
-    check('受け取った曲は、初めの設定では部屋を出ると残らない。選曲の一覧にも出ない', !kept[0].includes('SHARE SONG') && kept[1] === 0, kept);
+    check('受け取った曲は、初めの設定では部屋を出ると残らない。選曲の一覧にも出ない', !kept[0].includes('SHARE SONG') && !kept[1].some((t) => t.includes('手元の譜面 1')), kept);
 
     // 配布元から読み込む
     const open = `${type}const box=()=>all('.song-link').at(-1);const load=async(u)=>{const p=box();type(p.querySelector('input[type=url]'),u);await sleep(80);[...p.querySelectorAll('button')].find(x=>x.innerText==='リンクから読み込む').click();await sleep(80);await until(()=>!p.innerText.includes('読み込んでいます'));await sleep(80);return p.innerText};`;
-    const page = await b(`${open}const d=all('details').find(d=>d.innerText.includes('保存した書庫から曲を読み込む'));d.open=true;const none=await load('${at}/none');const page=await load('${at}/page');return [none,page]`);
+    const page = await b(`${open}const none=await load('${at}/none');const page=await load('${at}/page');return [none,page]`);
     await shotB('配布ページの候補');
     check('404 は理由と「ブラウザで開く」が出る。配布ページなら、中の書庫が候補になる', page[0].includes('HTTP 404') && page[0].includes('ブラウザで開く') && page[1].includes('本体') && page[1].includes('これを読み込む') && page[1].includes('予備') && page[1].includes('ブラウザで開いて保存する') && !page[1].includes('説明 '), page);
-    const seven = await b(`${open}[...box().querySelectorAll('button')].find(x=>x.innerText==='これを読み込む').click();const row=await until(()=>all('.bms-row').find(b=>b.innerText.includes('LINK SONG')));const diff=await load('${at}/diff.bms');const zip=await load('${at}/song.zip');return [row.innerText,diff,zip,all('.bms-row').map(x=>x.innerText)]`);
+    const seven = await b(`${open}[...box().querySelectorAll('button')].find(x=>x.innerText==='これを読み込む').click();const row=await until(()=>box().innerText.includes('LINK SONG')&&box());const first=row.innerText;const diff=await load('${at}/diff.bms');const zip=await load('${at}/song.zip');click('← 選曲へ戻る');await sleep(200);await enter('手元の譜面');return [first,diff,zip,bars()]`);
     await shotB('リンクから読み込んだ曲');
     check('7z と zip を開いて選曲の一覧に入る。差分だけのリンクは、前に読んだ曲の音と合わせる', seven[0].includes('LINK SONG') && seven[1].includes('1 譜面') === false && seven[1].includes('LINK SONG [ANOTHER]') && seven[2].includes('LINK SONG') && seven[3].length === 2, seven);
-    const listen = await b(`loaded.length=0;all('.bms-row').find(x=>x.innerText.includes('ANOTHER')).click();(await until(()=>all('button').find(b=>b.innerText.startsWith('この譜面を練習する')))).click();await until(()=>loaded.filter(n=>n>1e6&&n<2e6).length===1);return loaded.slice(-2)`);
+    const listen = await b(`loaded.length=0;await enter('ANOTHER');await until(()=>loaded.filter(n=>n>1e6&&n<2e6).length===1);return loaded.slice(-2)`);
     check('リンクから読み込んだ差分が、曲の音つきで遊べる', listen.length === 2, listen);
     check('受け取る側でも、エラーが出ない', second.errors.length === 0, second.errors);
   } finally {
@@ -377,18 +381,18 @@ try {
   try {
     await settings({ suddenEnabled: false, lift: 0 });
     const L = `const type=(e,v)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);e.dispatchEvent(new Event('input',{bubbles:true}))};const one=t=>all('button').find(x=>x.innerText===t&&!x.disabled);const rowOf=t=>all('.bms-row').find(b=>b.innerText.includes(t));const pickTable=async()=>{const s=await until(()=>all('.mode-pills .pill').find(b=>b.innerText.includes('検証の表'))??all('select').find(s=>s.offsetParent&&[...s.options].some(o=>o.text.includes('検証の表'))));if(s.tagName==='BUTTON'){s.click();return sleep(200)}const o=[...s.options].find(o=>o.text.includes('検証の表'));Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,o.value);s.dispatchEvent(new Event('change',{bubbles:true}));await sleep(200)};`;
-    const listed = await run(`${L}click('← ホーム');await sleep(400);(await until(()=>all('button').find(b=>/^BMS 選曲$/.test(b.innerText.trim())&&b.offsetParent))).click();await sleep(300);click('あとで決める');const box=await until(()=>document.querySelector('input[aria-label="難易度表のページの URL"]'));box.closest('details').open=true;await sleep(80);type(box,'${at}/header.json');await sleep(80);click('URL から追加');await pickTable();await until(()=>rowOf('BARE SONG'));return all('.bms-row').map(r=>r.innerText.replace(/\\s+/g,' '))`);
+    const listed = await run(`${L}await openBms();await enter('曲と難易度表を追加する');const box=await until(()=>document.querySelector('input[aria-label="難易度表のページの URL"]'));box.closest('details').open=true;await sleep(80);type(box,'${at}/header.json');await sleep(80);click('URL から追加');await until(()=>document.querySelector('.home-container').innerText.includes('検証の表'));click('← 選曲へ戻る');await sleep(200);await enter('検証の表');await enter('すべてのレベル');return bars()`);
     await shot('表の一覧');
     check('持っていない表の曲も一覧に並び、未取得・入手先なしが見分けられる', listed.length === 6 && listed.filter((t) => t.includes('未取得')).length === 5 && listed.find((t) => t.includes('BARE')).includes('入手先なし'), listed);
-    const dead = await run(`${L}rowOf('DEAD SONG').click();(await until(()=>one('取得して練習する'))).click();await until(()=>one('やり直す'));return [document.querySelector('.song-fetch').innerText,rowOf('DEAD SONG').innerText]`);
+    const dead = await run(`${L}await enter('DEAD SONG');await until(()=>bar('やり直す'));return [document.querySelector('.song-fetch').innerText,bars().join()]`);
     await shot('取得できない');
-    check('取得できないときは、理由・やり直す・ブラウザで開く先・検索が出て、一覧にも印が付く', ['リンクが切れています', 'やり直す', '配布元のページ', '検索する'].every((t) => dead[0].includes(t)) && dead[1].includes('取得できず'), dead);
+    check('取得できないときは、理由が出て、やり直す・ブラウザで開く先・検索を、輪の中から選べる', ['リンクが切れています', 'やり直す', '配布元のページ', '検索する'].every((t) => dead[0].includes(t)) && ['やり直す', 'ブラウザで開く', '検索する', '閉じる'].every((t) => dead[1].includes(t)), dead);
     hits.length = 0;
-    await run(`${L}window.loaded=[];const f=window.fetch;window.fetch=(u,i)=>{if(String(u?.url??u).endsWith('/sound_load'))loaded.push(i.body.byteLength??i.body.length);return f(u,i)};rowOf('TABLE SONG').click();await sleep(100);(await until(()=>one('取得して練習する'))).click();await until(()=>canvas()&&!document.querySelector('.bms-row'));await until(()=>loaded.some(n=>n>1e6))`);
+    await run(`${L}window.loaded=[];const f=window.fetch;window.fetch=(u,i)=>{if(String(u?.url??u).endsWith('/sound_load'))loaded.push(i.body.byteLength??i.body.length);return f(u,i)};await enter('閉じる');await select('ANOTHER');const own=all('.wheel-item').find(e=>e.innerText.includes('TABLE SONG')&&!e.innerText.includes('ANOTHER'));own.click();await sleep(500);own.click();await until(()=>canvas()&&!document.querySelector('.song-wheel'));await until(()=>loaded.some(n=>n>1e6))`);
     await shot('取得してそのまま練習');
     check('選んで取得すると、ページから曲の書庫を見分けて読み、そのまま音つきで練習画面になる。BGA は落とさない', hits.join() === '/page,/one.7z', hits);
     hits.length = 0;
-    const again = await run(`${L}click('← ホーム');await sleep(400);(await until(()=>all('button').find(b=>/^BMS 選曲$/.test(b.innerText.trim())&&b.offsetParent))).click();await sleep(300);await pickTable();const r=await until(()=>all('.bms-row').find(b=>b.innerText.includes('TABLE SONG')&&!b.innerText.includes('ANOTHER')));const have=r.innerText;rowOf('ANOTHER').click();(await until(()=>one('取得して練習する'))).click();await until(()=>canvas()&&!document.querySelector('.bms-row'));return have`);
+    const again = await run(`${L}await openBms();await enter('検証の表');await enter('すべてのレベル');const have=(await until(()=>all('.wheel-item').find(b=>b.innerText.includes('TABLE SONG')&&!b.innerText.includes('ANOTHER')))).innerText;await enter('ANOTHER');await until(()=>canvas()&&!document.querySelector('.song-wheel'));return have`);
     check('取得済みの曲は印が消え、同じ曲の差分は、差分だけを読んで音つきになる', !again.includes('未取得') && hits.join() === '/diff.bms', [again, hits]);
 
     // アリーナ。持っていない曲を選ぶと、取得の進み具合が相手にも見え、終わると部屋の譜面になる
@@ -418,8 +422,7 @@ try {
   }
   } else if (part === 'bms') {
   await settings({ suddenEnabled: false, lift: 0 });
-  const open = `click('← ホーム');await sleep(400);const go=await until(()=>all('button').find(b=>/^BMS 選曲$/.test(b.innerText.trim())&&b.offsetParent));go.click();(await until(()=>all('.bms-row').find(b=>b.innerText.includes('VERIFY SONG')))).click();`;
-  await run(`${open}(await until(()=>all('button').find(b=>b.innerText.startsWith('この譜面を練習する')))).click();await sleep(500);if(document.querySelector('.settings-overlay')){await pad(8);await pad()}await pad(10);await pad();await until(()=>all('button').some(b=>b.innerText.startsWith('曲を終わらせる')));await sleep(3500)`);
+  await run(`await openBms();await enter('手元の譜面');await enter('VERIFY SONG');await until(()=>all('button').some(b=>b.innerText.startsWith('曲を終わらせる')));await sleep(3500)`);
   const ending = `all('button').some(b=>b.innerText.startsWith('曲を終わらせる'))`;
   const space = await run(`const key=t=>{NATIVE({kind:'key',scan:0x39,down:t==='keydown',atSec:performance.now()/1000});window.dispatchEvent(new KeyboardEvent(t,{code:'Space',bubbles:true,cancelable:true}))};key('keydown');key('keyup');await sleep(400);return [${ending},playing(),all('button').some(b=>b.innerText.startsWith('リザルト表示')),all('button').find(b=>b.innerText.startsWith('オフセット校正')).disabled]`);
   await shot('BMS');
@@ -463,6 +466,9 @@ try {
   check('「いつも出す」なら、押さなくても出る', always[0] > 20 && always[1] > 20 && always[2], always);
   }
   check('エラーが出ない', app.errors.length === 0, app.errors);
+} catch (e) {
+  await shot(`失敗-${part}`);
+  throw e;
 } finally {
   await app.close();
   fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

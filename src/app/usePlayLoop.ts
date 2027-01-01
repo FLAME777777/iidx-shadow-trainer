@@ -200,7 +200,8 @@ export function usePlayLoop({
           const pause = startPauseRef.current;
           if (menu.visible && engine.isPlaying() && engine.getCountdownMs() > 0) actionsRef.current.holdCountdown();
           if (pause.active) {
-            const held = menu.visible || showCalibrationModalRef.current || showControllerModalRef.current || pendingChangesRef.current > 0 || bmsSoundPendingRef.current;
+            // START を押している間は始まらない（beatoraja と同じ）。ハイスピードとカバーを決める時間になる
+            const held = enterHeldRef.current || controller?.isHeld('e1') === true || menu.visible || showCalibrationModalRef.current || showControllerModalRef.current || pendingChangesRef.current > 0 || bmsSoundPendingRef.current;
             if (pause.tick(perfNow, held)) {
               actionsRef.current.endStartPause();
               nowPlayMs = getAudibleChartMs(performance.now());

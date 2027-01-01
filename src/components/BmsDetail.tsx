@@ -76,11 +76,12 @@ interface BmsDetailProps {
   /** 難所の練習を開いているか */
   practice: boolean;
   onPractice: (open: boolean) => void;
+  playLabel?: string;
   song: BmsSong;
   history?: ChartHistory;
 }
 
-export function BmsDetailPanel({ song, history, runs, onPlay, onOpenRun, practice, onPractice }: BmsDetailProps) {
+export function BmsDetailPanel({ song, history, runs, onPlay, onOpenRun, practice, onPractice, playLabel = 'この譜面で遊ぶ（1鍵）' }: BmsDetailProps) {
   const [playError, setPlayError] = useState<string | null>(null);
   const [practiceData, setPracticeData] = useState<BmsChartData | null>(null);
   const source = useMemo((): ChartSource => ({ kind: 'bms', md5: song.md5, title: song.title, artist: song.artist, level: song.level }), [song]);
@@ -116,7 +117,7 @@ export function BmsDetailPanel({ song, history, runs, onPlay, onOpenRun, practic
       {shown?.error && <div className="error-text">この譜面は読めません: {shown.error}</div>}
       {shown?.result && (
         <>
-          <button className="btn btn-primary" onClick={() => void withData((data) => onPlay(bmsToChart(data, source)))}>この譜面で遊ぶ（1鍵）</button>
+          <button className="btn btn-primary" onClick={() => void withData((data) => onPlay(bmsToChart(data, source)))}>{playLabel}</button>
           {practice ? (
             <div data-pad-scope>
               <button className="btn btn-sm" onClick={() => onPractice(false)}>← 選曲へ戻る（2鍵）</button>

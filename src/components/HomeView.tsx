@@ -34,9 +34,10 @@ import type { TournamentAttempt } from './TournamentView';
 import { NoteDesignPanel } from './NoteDesignPanel';
 import { SongListView } from './SongListView';
 import { copyText } from '../platform/files';
+import { EditorView, beginEdit, hasDraft } from './EditorView';
 import { FilePick } from './FilePick';
 
-export type HomeTab = 'hub' | 'songs' | 'bms' | 'dan' | 'recommend' | 'rival' | 'arena' | 'tournament' | 'analytics' | 'saved' | 'config';
+export type HomeTab = 'hub' | 'songs' | 'bms' | 'dan' | 'editor' | 'recommend' | 'rival' | 'arena' | 'tournament' | 'analytics' | 'saved' | 'config';
 
 interface HomeViewProps {
   initialTab: HomeTab;
@@ -49,6 +50,7 @@ interface HomeViewProps {
   /** 保存してある記録のリザルトを開く */
   onOpenRun: (record: RunRecord) => void;
   onPlayBms: (chart: ChartData, from?: HomeTab) => void;
+  onTestChart: (chart: ChartData, startMs: number) => void;
   onCourse: (course: Course, charts: ChartData[], from: HomeTab) => void;
   connectedGamepad: string | null;
   suddenMedia: CoverMediaAsset | null;
@@ -82,6 +84,7 @@ export function HomeView({
   onOpenRun,
   onPlayBms,
   onCourse,
+  onTestChart,
   connectedGamepad,
   suddenMedia,
   liftMedia,
@@ -106,6 +109,7 @@ export function HomeView({
   const [tab, setTab] = useState<HomeTab>(initialTab);
   const { completeRuns, bmsRuns } = runHistory;
   const allRuns = useMemo(() => [...completeRuns, ...bmsRuns], [completeRuns, bmsRuns]);
+  const [editing, setEditing] = useState(hasDraft);
   const [importCode, setImportCode] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -145,7 +149,7 @@ export function HomeView({
   };
 
   return (
-    <div className={`home-container ${tab === 'songs' || tab === 'bms' || tab === 'dan' ? 'wide' : ''}`}>
+    <div className={`home-container ${tab === 'songs' || tab === 'bms' || tab === 'dan' || tab === 'editor' ? 'wide' : ''}`}>
       <FirstTableChoice />
       <div className="home-hero">
         <div>
@@ -178,6 +182,12 @@ export function HomeView({
             onClick={() => setTab('dan')}
           >
             段位認定
+          </button>
+          <button
+            className={`pill ${tab === 'editor' ? 'active' : ''}`}
+            onClick={() => setTab('editor')}
+          >
+            譜面創作
           </button>
           <button
             className={`pill ${tab === 'recommend' ? 'active' : ''}`}
@@ -266,7 +276,7 @@ export function HomeView({
             <div className="hub-badge">NEW</div>
             <h2>5. BMSモード</h2>
             <p>
-              手元の BMS フォルダを読み込んで、難易度表やノーツレーダーを見ながら選び、そのまま練習できます（曲は鳴りません）。
+              手元の BMS フォルダを読み込んで、難易度表やノーツレーダーを見ながら選び、難易度表の曲は、持っていなくても取得してそのまま遊べます。
             </p>
             <div className="hub-cta">BMS 選曲を開く →</div>
           </div>
@@ -316,13 +326,13 @@ export function HomeView({
             <div className="hub-cta">ライバルを開く →</div>
           </div>
 
-          <div className="hub-card upcoming">
-            <div className="hub-badge muted">Phase 3 予定</div>
+          <div className="hub-card" role="button" tabIndex={0} onClick={() => setTab('editor')}>
+            <div className="hub-badge">NEW</div>
             <h2>11. 譜面創作モード</h2>
             <p>
-              ノーツをドラッグ＆ドロップで直感配置。手元音声ファイルからの自動譜面候補生成にも対応予定です。
+              持っている BMS の曲や、難易度表の曲に、自分の譜面を作ります。元の曲の音がそのまま鳴り、作った途中でも、好きな小節から試しに遊べます。
             </p>
-            <div className="hub-cta muted">次期フェーズ（Phase 3）で実装予定</div>
+            <div className="hub-cta">曲を選んで作る →</div>
           </div>
 
         </div>
@@ -330,6 +340,12 @@ export function HomeView({
 
       {tab === 'songs' && <SongListView runs={runHistory.bmsRuns} practiceRuns={completeRuns} onPlay={(chart) => onPlayBms(chart, 'songs')} onLaunchSpec={onLaunchSpec} />}
       {(tab === 'bms' || tab === 'dan') && <BmsSelectView key={tab} top={tab === 'dan' ? 'dan' : 'root'} onPlay={(chart) => onPlayBms(chart, tab)} onCourse={(course, charts) => onCourse(course, charts, tab)} runs={runHistory.bmsRuns} onOpenRun={onOpenRun} />}
+      {tab === 'editor' && (editing
+        ? <EditorView onTest={onTestChart} onClose={() => setEditing(false)} />
+        : <BmsSelectView key="editor" onPick={async (song) => {
+            await beginEdit(song);
+            setEditing(true);
+          }} onPlay={onPlayBms} onCourse={(course, charts) => onCourse(course, charts, 'dan')} runs={runHistory.bmsRuns} onOpenRun={onOpenRun} />)}
       {tab === 'arena' && <ArenaView arena={arena} current={arenaSpec} savedCharts={savedCharts} settings={settings} />}
       {tab === 'rival' && (
         <RivalView runs={runHistory.completeRuns} onLoadSavedChart={onLoadSavedChart} onUpdateSettings={onUpdateSettings} />
@@ -338,7 +354,7 @@ export function HomeView({
         <TournamentView
           settings={settings}
           runs={allRuns}
-          onPlayBms={onPlayBms}
+          onPlayBms={(chart) => onPlayBms(chart, 'tournament')}
           onUpdateSettings={onUpdateSettings}
           onAttempt={onTournamentAttempt}
           onBorrowSetup={onBorrowSetup}

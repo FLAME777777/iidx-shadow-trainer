@@ -7,6 +7,8 @@ import { FOLDERS } from './selectList';
 export type Place =
   | { kind: 'root' }
   | { kind: 'owned' }
+  /** 譜面創作モードで作った譜面 */
+  | { kind: 'edits' }
   | { kind: 'folders' }
   | { kind: 'folder'; id: string }
   | { kind: 'table'; source: string }
@@ -30,12 +32,13 @@ type Table = Pick<DifficultyTable, 'source' | 'name' | 'symbol' | 'levels' | 'en
 const levelName = (t: Pick<Table, 'symbol'>, level: string): string => `${t.symbol}${level}`;
 
 /** その場所にあるフォルダ。譜面やコースが並ぶ場所では null */
-export function foldersAt(place: Place, tables: readonly Table[], ownedCount: number, countIn: (folder: string) => number): Node[] | null {
+export function foldersAt(place: Place, tables: readonly Table[], ownedCount: number, editCount: number, countIn: (folder: string) => number): Node[] | null {
   const courseNode = (t: Table): Node[] => (t.courses?.length ? [{ key: `courses:${t.source}`, label: `${t.name} 段位コース`, count: t.courses.length, to: { kind: 'courses', source: t.source }, smart: true }] : []);
   switch (place.kind) {
     case 'root':
       return [
         { key: 'owned', label: '手元の譜面', count: ownedCount, to: { kind: 'owned' } },
+        ...(editCount > 0 ? [{ key: 'edits', label: '自分で作った譜面', count: editCount, to: { kind: 'edits' as const } }] : []),
         { key: 'folders', label: '自動フォルダ', count: FOLDERS.length - 1, to: { kind: 'folders' }, smart: true },
         ...tables.map((t): Node => ({ key: `table:${t.source}`, label: `${t.symbol} ${t.name}`.trim(), count: t.entries.length, to: { kind: 'table', source: t.source } })),
       ];
@@ -64,6 +67,7 @@ export function labelOf(place: Place, tables: readonly Table[]): string {
   switch (place.kind) {
     case 'root': return 'フォルダ';
     case 'owned': return '手元の譜面';
+    case 'edits': return '自分で作った譜面';
     case 'folders': return '自動フォルダ';
     case 'folder': return FOLDERS.find((f) => f.id === place.id)?.label ?? '';
     case 'dan': return '段位認定';
