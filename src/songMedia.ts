@@ -4,7 +4,7 @@ import { decodeBms, parseBms } from './engine/bms/parseBms';
 import type { BmsMediaMap } from './engine/bms/parseBms';
 import { folderOf, isImageName, isMediaName, isOldMovieName, isSoundName, isVideoName, locate } from './engine/bms/soundFiles';
 import type { SongFile } from './platform/files';
-import { movies } from './platform/movies';
+import { convertsMovies, movies } from './platform/movies';
 
 /** 曲に付いている画像・映像・試し聞き（docs/specs/media.md） */
 export interface SongMedia {
@@ -14,7 +14,7 @@ export interface SongMedia {
   /** 映像の番号ごとの、見つかったファイル */
   files: ReadonlyMap<string, SongFile>;
   events: BmsMediaMap['events'];
-  /** 変換の済んでいない映像がある。次に開いたときに、読み直す */
+  /** 変換を待っている映像がある。次に開いたときに、読み直す */
   waiting: boolean;
 }
 
@@ -51,7 +51,7 @@ async function read(song: BmsSong): Promise<SongMedia> {
   return { art, preview, files: new Map([...media.files].flatMap(([id, name]) => {
     const file = find(name, isMediaName);
     return file ? [[id, file] as const] : [];
-  })), events: media.events, waiting: movies() !== null && [...media.files.values()].some((n) => !find(n, isVideoName) && find(n, isOldMovieName) !== null) };
+  })), events: media.events, waiting: convertsMovies() && [...media.files.values()].some((n) => !find(n, isVideoName) && find(n, isOldMovieName) !== null) };
 }
 
 const LAST = 30;
@@ -67,6 +67,34 @@ export function mediaOf(md5: string): Promise<SongMedia | null> {
   void mine.then((m) => m?.waiting && known.get(md5) === mine && known.delete(md5));
   if (known.size > LAST) known.delete(known.keys().next().value!);
   return mine;
+}
+
+const LOOK_MS = 300;
+/** 曲の絵と映像。変換を待っている映像があれば、済んだときに、もう一度知らせる。返すのは、やめる手続き */
+export function watchMedia(md5: string, tell: (media: SongMedia | null) => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let alive = true;
+  let told: SongMedia | null = null;
+  const look = async (): Promise<void> => {
+    // 読んでいる間に済んだものを、見落とさない
+    const before = await movies()?.state().catch(() => null);
+    const media = await mediaOf(md5);
+    if (!alive) return;
+    if (!told || !media || told.waiting !== media.waiting || told.files.size !== media.files.size) tell((told = media));
+    if (!media?.waiting || !before) return;
+    const again = async (): Promise<void> => {
+      const now = await movies()?.state().catch(() => null);
+      if (!alive || !now) return;
+      if (now.done !== before.done) return look();
+      timer = setTimeout(() => void again(), LOOK_MS);
+    };
+    timer = setTimeout(() => void again(), LOOK_MS);
+  };
+  void look();
+  return () => {
+    alive = false;
+    clearTimeout(timer);
+  };
 }
 
 /** 画面に置ける場所。作ったものは、使い終わったら返す。途中から流すもの（映像）は、全体を手元に置く（whole） */

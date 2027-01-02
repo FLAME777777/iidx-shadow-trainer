@@ -49,8 +49,8 @@ export function ReplayView({ bundle, settings, suddenMedia, liftMedia, judgeSkin
   useBmsSound(engineRef, soundOf(record.source), settings, soundStatus);
   const [playing, setPlaying] = useState(false);
   useEffect(() => {
-    holdMovies('replay', playing);
-    return () => holdMovies('replay', false);
+    holdMovies('replay', playing ? 'playing' : 'free');
+    return () => holdMovies('replay', 'free');
   }, [playing]);
   const [rate, setRate] = useState(record.initialRate);
   const [recording, setRecording] = useState(false);

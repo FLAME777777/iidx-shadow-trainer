@@ -2,8 +2,8 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bmsSongs, loadBmsSound } from '../../bmsSongs';
 import { createSongFolders } from '../songFolders';
-import { mediaOf } from '../../songMedia';
-import { setMovies } from '../../platform/movies';
+import { mediaOf, watchMedia } from '../../songMedia';
+import { holdMovies, setMovies } from '../../platform/movies';
 import type { FolderHost, Found } from '../songFolders';
 
 const chart = (title: string, sound = 'a.wav') => `#TITLE ${title}\r\n#WAV01 ${sound}\r\n#00111:01\r\n#00118:01\r\n`;
@@ -129,7 +129,7 @@ describe('覚えている曲フォルダ', () => {
     const body = `${chart('M')}#BMP01 bga.mpg\n#00104:01\n`;
     disk.set(1, new Map([['M/m.bms', { text: body, modifiedMs: 1 }], ['M/bga.mpg', { text: 'old', modifiedMs: 1 }]]));
     const folders = await boot();
-    setMovies({ set: async () => undefined, convert: async (b) => b, state: async () => ({ left: 0, bytes: 0 }) });
+    setMovies({ set: async () => undefined, convert: async (b) => b, state: async () => ({ left: 0, bytes: 0, done: 0 }) });
     try {
       const [md5] = [...bmsSongs.get().keys()];
       const seen = async () => [...(await mediaOf(md5))!.files.values()].map((f) => f.name);
@@ -140,5 +140,41 @@ describe('覚えている曲フォルダ', () => {
       setMovies(null);
     }
     expect(folders.list()).toHaveLength(1);
+  });
+
+  it('開いている間に変換が済めば、もう一度知らせる。ほかの曲が済んだだけでは、知らせない（MED-005）', async () => {
+    const body = `${chart('N')}#BMP01 bga.mpg\n#00104:01\n`;
+    disk.set(1, new Map([['M/m.bms', { text: body, modifiedMs: 1 }], ['M/bga.mpg', { text: 'old', modifiedMs: 1 }]]));
+    await boot();
+    let done = 0;
+    setMovies({ set: async () => undefined, convert: async (b) => b, state: async () => ({ left: 0, bytes: 0, done }) });
+    const told: string[][] = [];
+    const stop = watchMedia([...bmsSongs.get().keys()][0], (m) => told.push([...m!.files.values()].map((f) => f.name)));
+    try {
+      await vi.waitFor(() => expect(told).toEqual([[]]));
+      done = 1;
+      await new Promise((r) => setTimeout(r, 700));
+      expect(told).toEqual([[]]);
+      disk.get(1)!.set('M/bga.mp4', { text: 'new', modifiedMs: 1 });
+      done = 2;
+      await vi.waitFor(() => expect(told).toEqual([[], ['bga.mp4']]), 2000);
+    } finally {
+      stop();
+      setMovies(null);
+    }
+  });
+
+  it('流れている場所が1つでもあれば、変換を止める。同じことは2度伝えない（MED-005）', () => {
+    const set = vi.fn(async () => undefined);
+    setMovies({ set, convert: async (b) => b, state: async () => ({ left: 0, bytes: 0, done: 0 }) });
+    try {
+      for (const phase of ['starting', 'starting', 'playing'] as const) holdMovies('play', phase);
+      holdMovies('replay', 'playing');
+      holdMovies('play', 'free');
+      holdMovies('replay', 'free');
+      expect((set.mock.calls as unknown as [{ phase: string }][]).map(([s]) => s.phase)).toEqual(['free', 'starting', 'playing', 'free']);
+    } finally {
+      setMovies(null);
+    }
   });
 });

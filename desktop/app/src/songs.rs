@@ -98,13 +98,15 @@ impl Songs {
         Some(found)
     }
 
-    /// 1つの場所にあるファイルの名前。変換の済んだ旧い映像は、mp4 の名前でも渡す。まだなら、先に変換させる
+    /// 1つの場所にあるファイルの名前。変換の済んだ旧い映像は、mp4 の名前でも渡す。まだなら、先に変換させる。
+    /// 待っても変わらない旧い映像は、渡さない。残っていれば、画面は変換を待てばよいと分かる
     fn names(&self, id: u32, folder: &str) -> Vec<String> {
         let Some(at) = self.locate(id, folder) else { return Vec::new() };
         let files = fs::read_dir(&at).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file()));
         let mut names: Vec<String> = files.filter_map(|e| e.file_name().into_string().ok()).collect();
         let (ready, waiting): (Vec<_>, Vec<_>) = old_movies(&names).cloned().partition(|n| self.movies.ready(&at.join(n)).is_some());
         self.movies.ask(waiting.iter().map(|n| at.join(n)).collect(), true);
+        names.retain(|n| !waiting.contains(n) || !self.movies.hopeless(&at.join(n)));
         names.extend(ready.iter().filter_map(|n| Some(format!("{}.mp4", n.rsplit_once('.')?.0))));
         names
     }
@@ -167,6 +169,7 @@ pub fn song_names(songs: State<Songs>, id: u32, folder: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::movies::Room;
 
     #[test]
     fn folders_are_remembered_and_only_their_inside_is_readable() {
@@ -176,11 +179,11 @@ mod tests {
         fs::write(root.join("A 100%").join("譜面 #1.BMS"), b"x").unwrap();
         fs::write(root.join("A 100%").join("a.wav"), b"wav").unwrap();
         fs::write(base.join("外.bms"), b"secret").unwrap();
-        let songs = Songs::open(&base.join("data"), Movies::open(&base.join("data"), base.join("ない.exe")));
+        let songs = Songs::open(&base.join("data"), Movies::open(&base.join("data"), base.join("ない.exe"), Room::from_env()));
         let folder = songs.add(root.clone()).unwrap();
         assert_eq!(songs.add(root.clone()).unwrap(), folder);
         let gone = songs.add(base.join("ない")).unwrap();
-        let songs = Songs::open(&base.join("data"), Movies::open(&base.join("data"), base.join("ない.exe")));
+        let songs = Songs::open(&base.join("data"), Movies::open(&base.join("data"), base.join("ない.exe"), Room::from_env()));
         assert_eq!(*songs.folders.lock().unwrap(), [folder, gone]);
 
         let found = songs.scan(1).unwrap();
@@ -199,10 +202,11 @@ mod tests {
         let song = base.join("曲").join("A");
         fs::create_dir_all(&song).unwrap();
         fs::write(song.join("Bga.MPG"), b"old").unwrap();
-        let movies = Movies::open(&base, base.join("ない.exe"));
+        let movies = Movies::open(&base, base.join("ない.exe"), Room::from_env());
         let songs = Songs::open(&base, movies.clone());
         songs.add(base.join("曲")).unwrap();
-        assert_eq!(songs.names(1, "A/"), ["Bga.MPG"]);
+        // 変える部品がないので、待たせない
+        assert!(songs.names(1, "A/").is_empty());
         assert_eq!(songs.serve("/1/A/Bga.mp4").status(), StatusCode::NOT_FOUND);
         movies.pretend(&song.join("Bga.MPG"), b"new");
         assert_eq!(songs.names(1, "A/"), ["Bga.MPG", "Bga.mp4"]);

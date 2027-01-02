@@ -6,7 +6,7 @@ import type { StageScore } from '../../engine/course';
 import type { ChartData } from '../../engine/types';
 import { Live } from '../../liveStore';
 import type { LiveStore } from '../../liveStore';
-import { TraitTagList } from '../ChartTraits';
+import { NotesRadar, TraitTagList } from '../ChartTraits';
 import { KeyGuide } from '../game/GameFrame';
 
 export interface CourseNow {
@@ -60,6 +60,19 @@ export function PlaySide({ parts, chart, band, traits, density, measureStore, co
       {!quiet && (
         <div className="play-stage">
           {parts.media && <div className="play-screen"><div className="play-plate"><span>{source?.level ?? ''}</span><strong>{name}</strong></div>{media}</div>}
+          {!parts.media && !parts.standings && traits && density && (
+            <div className="play-chart">
+              <div>
+                <TraitTagList traits={traits} />
+                <dl>
+                  <div><dt>平均密度</dt><dd>{density.avgDensity}<small>/秒</small></dd></div>
+                  <div><dt>最大密度</dt><dd>{density.peakDensity}<small>/秒</small></dd></div>
+                  <div><dt>ノーツ</dt><dd>{chart.config.infinite ? '∞' : chart.notes.length}</dd></div>
+                </dl>
+              </div>
+              <NotesRadar radar={traits.radar} limits={null} />
+            </div>
+          )}
           {lanes}
         </div>
       )}
@@ -67,12 +80,6 @@ export function PlaySide({ parts, chart, band, traits, density, measureStore, co
       <div className="play-song">
         <div className="play-name"><strong>{name}</strong>{source?.artist && <span>{source.artist}</span>}</div>
         <span className="play-level">{source ? source.level : band}</span>
-        {!parts.media && !quiet && traits && density && (
-          <div className="play-facts">
-            <TraitTagList traits={traits} />
-            <span>毎秒 平均 {density.avgDensity}・最大 {density.peakDensity}</span>
-          </div>
-        )}
         <div className="play-progress">
           <div><Live store={measureStore}>{(m) => <i style={{ width: chart.config.infinite ? 0 : `${Math.min(100, (m / Math.max(1, chart.totalMeasures)) * 100)}%` }} />}</Live></div>
           <span><Live store={measureStore}>{(m) => `${m} / ${chart.config.infinite ? '∞' : chart.totalMeasures}`}</Live></span>

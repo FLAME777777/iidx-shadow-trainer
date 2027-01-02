@@ -271,7 +271,7 @@ describe('難易度表の曲を、持っていなくても選べる', () => {
       if (new TextDecoder().decode(bytes) === 'broken') throw new Error('だめ');
       return text('mp4');
     });
-    setMovies({ set: async () => undefined, convert, state: async () => ({ left: 0, bytes: 0 }) });
+    setMovies({ set: async () => undefined, convert, state: async () => ({ left: 0, bytes: 0, done: 0 }) });
     try {
       await fetchEntry(e);
     } finally {

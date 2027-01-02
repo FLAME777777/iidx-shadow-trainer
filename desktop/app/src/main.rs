@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use key_sounds::{KeySounds, Lanes, Plan, PlanClock, Presses};
-use movies::Movies;
+use movies::{Movies, Room};
 use pads::Pads;
 use serde::{Deserialize, Serialize};
 use settings::Settings;
@@ -358,7 +358,7 @@ fn main() {
             let keeper = Keeper::new(&data);
             app.manage(Settings::open(&data));
             watch_front(live.clone());
-            let movies = Movies::open(&data, app.path().resource_dir()?.join("ffmpeg").join("ffmpeg.exe"));
+            let movies = Movies::open(&data, app.path().resource_dir()?.join("ffmpeg").join("ffmpeg.exe"), Room::from_env());
             movies.start();
             app.manage(movies.clone());
             app.manage(Songs::open(&data, movies));

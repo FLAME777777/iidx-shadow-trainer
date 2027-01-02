@@ -800,6 +800,14 @@ h1, h2, h3, p, dl, dd, ul, ol {
 .play-plate { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; padding: 2em; }
 .play-plate span { color: var(--dim); font: 600 1.6em/1.2 var(--latin); }
 .play-plate strong { font-size: 2.2em; line-height: 1.3; overflow-wrap: anywhere; }
+.play-chart { flex: 1; min-width: 0; display: flex; align-items: center; gap: 1em; padding: 2em; overflow: hidden; background: var(--deck); }
+.play-chart > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1em; }
+.play-chart dl { display: flex; flex-wrap: wrap; gap: 0.6em 2em; margin: 0; }
+.play-chart dt { color: var(--dim); font-size: 0.8em; }
+.play-chart dd { margin: 0; font: 600 1.6em/1.2 var(--latin); }
+.play-chart dd small { color: var(--dim); font-size: 0.6em; }
+.play-chart .trait-tag { font-size: 1em; }
+.play-chart .notes-radar { flex: 1.2; align-self: stretch; width: auto; min-width: 0; height: auto; }
 .play-media { position: absolute; inset: 0; }
 .play-media.moving { background: #000; }
 .play-media :is(canvas, video, img) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
@@ -814,7 +822,6 @@ h1, h2, h3, p, dl, dd, ul, ol {
 .play-name strong { display: block; overflow: hidden; font-size: 1.4em; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
 .play-name span { color: var(--dim); }
 .play-level { align-self: center; font: 700 1.8em/1 var(--latin); }
-.play-facts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0.3em 1em; color: var(--dim); }
 .play-progress { grid-column: 1 / -1; display: flex; align-items: center; gap: 0.8em; color: var(--dim); font-family: var(--latin); }
 .play-progress div { flex: 1; height: 0.3em; background: var(--edge); }
 .play-progress i { display: block; height: 100%; background: var(--text); }
