@@ -512,13 +512,13 @@ mod tests {
     }
 
     #[test]
-    fn a_movie_inside_a_zip_is_left_behind() {
-        let whole = zip(&[("a/1.ogg", vec![1; 900_000]), ("a/movie.mpg", vec![2; 5_000_000]), ("a/x.bms", vec![3; 50_000]), ("a/2.ogg", vec![4; 700_000])]);
+    fn an_unused_file_inside_a_zip_is_left_behind() {
+        let whole = zip(&[("a/1.ogg", vec![1; 900_000]), ("a/making.psd", vec![2; 5_000_000]), ("a/x.bms", vec![3; 50_000]), ("a/2.ogg", vec![4; 700_000])]);
         let (port, sent) = server(whole.clone(), true, true);
         let got = read(port, "a", None).unwrap().bytes;
         assert_eq!(got.len(), whole.len());
-        let movie = whole.windows(4).position(|w| w == [2; 4]).unwrap()..whole.windows(4).rposition(|w| w == [2; 4]).unwrap() + 4;
-        assert!(got[movie.end..] == whole[movie.end..] && got[..900_000] == whole[..900_000]);
+        let unused = whole.windows(4).position(|w| w == [2; 4]).unwrap()..whole.windows(4).rposition(|w| w == [2; 4]).unwrap() + 4;
+        assert!(got[unused.end..] == whole[unused.end..] && got[..900_000] == whole[..900_000]);
         assert!(sent.load(Ordering::SeqCst) < 4_000_000, "{}", sent.load(Ordering::SeqCst));
     }
 }

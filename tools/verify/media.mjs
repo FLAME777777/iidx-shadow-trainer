@@ -1,4 +1,5 @@
 /** MED の自動検証。絵の続く曲と映像のある曲を、その場で作って流し、映像なしの曲と、画面の間隔・判定のずれを比べる。測るので、ほかの検証と同時に流さない。`node tools/verify/media.mjs [画面写しの保存先]` */
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,6 +7,7 @@ import { openApp, sleep } from './app.mjs';
 import { STEPS } from './steps.mjs';
 
 const shots = process.argv[2] ?? '';
+const FFMPEG = path.resolve(import.meta.dirname, '../../desktop/app/ffmpeg/ffmpeg.exe');
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'shadow-media-'));
 const songs = path.join(data, 'songs');
 fs.mkdirSync(songs);
@@ -29,6 +31,9 @@ fs.writeFileSync(path.join(songs, 'bga.webm'), Buffer.from(made.video, 'base64')
 song('PLAIN', [], []);
 song('IMAGES', made.images.map((_, i) => `#BMP${id(i)} img${i}.png`), Array.from({ length: MEASURES }, (_, m) => `#00${m + 1}04:${Array.from({ length: 32 }, (_, k) => id((m * 32 + k) % IMAGES)).join('')}`));
 song('VIDEO', ['#BMP01 bga.webm'], ['#00104:01']);
+// 旧い映像。アプリが mp4 に変えたものを流す（MED-005）
+execFileSync(FFMPEG, ['-v', 'error', '-i', path.join(songs, 'bga.webm'), '-c:v', 'mpeg1video', '-b:v', '4M', '-r', '30', path.join(songs, 'old.mpg')]);
+song('OLD', ['#BMP01 old.mpg'], ['#00104:01']);
 
 const app = await openApp(data);
 await app.ready();
@@ -37,9 +42,10 @@ try {
   await app.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
   await run(`await plug();await open('BMSプレイ');await until(()=>document.querySelector('.song-wheel'));for(let i=0;i<4&&!all('.wheel-item').some(e=>e.innerText.includes('手元の譜面'));i++)await key(2);await find('手元の譜面');await key(1);await sleep(400)`);
   const seen = {};
+  for (let i = 0; i < 100 && !fs.readdirSync(path.join(data, 'movies')).some((n) => n.endsWith('.mp4')); i++) await sleep(100);
   for (const slow of [1, 4]) {
     await app.send('Emulation.setCPUThrottlingRate', { rate: slow });
-    for (const title of ['PLAIN', 'IMAGES', 'VIDEO']) {
+    for (const title of ['PLAIN', 'IMAGES', 'VIDEO', 'OLD']) {
       await run(`await find('${title}');await key(1);await until(playing)`);
       const halfway = sleep(4500).then(() => shots && slow === 1 && app.send('Page.captureScreenshot', { format: 'png' }).then((r) => fs.writeFileSync(path.join(shots, `映像-${title}.png`), Buffer.from(r.data, 'base64'))));
       await halfway;
@@ -50,9 +56,9 @@ try {
     }
   }
   await app.send('Emulation.setCPUThrottlingRate', { rate: 1 });
-  check('絵の続く曲と、映像のある曲が、映像の場所に出る', seen['IMAGES×1'].shown && seen['VIDEO×1'].shown && !seen['PLAIN×1'].shown);
+  check('絵の続く曲と、映像のある曲が、映像の場所に出る', seen['IMAGES×1'].shown && seen['VIDEO×1'].shown && seen['OLD×1'].shown && !seen['PLAIN×1'].shown);
   check('映像は、曲と同じ速さで進む', Math.abs(seen['VIDEO×1'].rate - 1) < 0.05 && Math.abs(seen['VIDEO×4'].rate - 1) < 0.1, [seen['VIDEO×1'].rate, seen['VIDEO×4'].rate]);
-  for (const slow of [1, 4]) for (const title of ['IMAGES', 'VIDEO']) check(`${title}（CPU 1/${slow}）: コマ落ちが、映像なしより3秒で3コマを超えて増えない`, seen[`${title}×${slow}`].late <= seen[`PLAIN×${slow}`].late + 3, [seen[`PLAIN×${slow}`].late, seen[`${title}×${slow}`].late]);
+  for (const slow of [1, 4]) for (const title of ['IMAGES', 'VIDEO', 'OLD']) check(`${title}（CPU 1/${slow}）: コマ落ちが、映像なしより3秒で3コマを超えて増えない`, seen[`${title}×${slow}`].late <= seen[`PLAIN×${slow}`].late + 3, [seen[`PLAIN×${slow}`].late, seen[`${title}×${slow}`].late]);
   check('エラーが出ない', app.errors.length === 0, app.errors.slice(0, 2));
 } catch (e) {
   if (shots) fs.writeFileSync(path.join(shots, '失敗-media.png'), Buffer.from((await app.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));

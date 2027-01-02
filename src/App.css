@@ -2559,6 +2559,13 @@
   color: #ffcf75;
 }
 
+.license-text {
+  max-height: 24em;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 0.85rem;
+}
+
 .hint-text {
   color: #a3a1b5;
   font-size: 0.85rem;

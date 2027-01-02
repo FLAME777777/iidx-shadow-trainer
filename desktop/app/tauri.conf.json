@@ -18,6 +18,9 @@
     "icon": [
       "icons/icon.ico"
     ],
+    "resources": [
+      "ffmpeg/*"
+    ],
     "publisher": "Shadow Trainer",
     "shortDescription": "7鍵の練習ソフト",
     "windows": {

@@ -32,6 +32,7 @@ import { ArenaStandings } from './components/ArenaStandings';
 import { useArena } from './useArena';
 import { input } from './platform/input';
 import { onClosing } from './platform/closing';
+import { holdMovies, wantMovies } from './platform/movies';
 import { soundDevice } from './platform/sound';
 import { FrameLog } from './engine/frameLog';
 import { SettingsMenu } from './engine/settingsMenu';
@@ -244,6 +245,7 @@ export default function App() {
   useEffect(() => void loadStoredSongs(), []);
   useEffect(() => void loadEdits(), []);
   useEffect(() => void keepStorage(), []);
+  useEffect(() => wantMovies(settings.bga === 'all'), [settings.bga]);
 
   const { judgeSkins, suddenMediaRef, liftMediaRef, judgeSkinsRef, suddenMedia, liftMedia, mediaError, handleUploadCoverMedia, handleClearCoverMedia, handleUploadJudgeSkin, handleClearJudgeSkin, customKeyFileName, handleImportAudio, handleDeleteCustomAudio, customScratchFileName, audioError } = useSkins({ audioRef, setSettings });
 
@@ -413,6 +415,9 @@ export default function App() {
   };
 
   const { pausable, endSong, pausePlayback, startPlayback, cancelStartRef, togglePlay, holdCountdown, endStartPause, startPoint, startPauseRef, cancelWaitingStart, isPreparing, isPausing } = usePlayback({ retireMatch, audioRef, session, setIsPlaying, menu, matchRef, chartRef, pendingChangesRef, bmsSoundPendingRef, loopRangeRef, setLiveJudge, settingsRef, liveRateRef, clockMapRef, lastRunRef, frameLog });
+
+  const busy = isPlaying || isPausing || isPreparing;
+  useEffect(() => holdMovies('play', busy), [busy]);
 
   // 開始の合図が届いたら、部屋の譜面と設定に切り替える。実際に始めるのは、譜面ができてから
   const { room, myId } = arenaState;

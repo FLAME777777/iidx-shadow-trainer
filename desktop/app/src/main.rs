@@ -3,6 +3,7 @@
 mod archives;
 mod key_sounds;
 mod links;
+mod movies;
 mod pads;
 mod settings;
 mod songs;
@@ -14,11 +15,12 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use key_sounds::{KeySounds, Lanes, Plan, PlanClock, Presses};
+use movies::Movies;
 use pads::Pads;
 use serde::{Deserialize, Serialize};
 use settings::Settings;
 use shadow_core::clock::now_sec;
-use shadow_core::input::{Change, Input, InputEvent, is_in_front};
+use shadow_core::input::{Change, Input, InputEvent, is_in_front, is_seen_in_front};
 use shadow_core::mixer::{Clip, Command, Play};
 use shadow_core::single::claim;
 use shadow_core::sound::{Mode, Player, Sound, default_device_id};
@@ -334,7 +336,7 @@ fn watch_front(live: Arc<RwLock<Live>>) {
         let mut front = Front(3);
         loop {
             std::thread::sleep(Duration::from_millis(100));
-            if front.left(is_in_front())
+            if front.left(is_seen_in_front())
                 && let Ok(live) = live.read()
                 && let Some(channel) = &live.channel
             {
@@ -356,7 +358,10 @@ fn main() {
             let keeper = Keeper::new(&data);
             app.manage(Settings::open(&data));
             watch_front(live.clone());
-            app.manage(Songs::open(&data));
+            let movies = Movies::open(&data, app.path().resource_dir()?.join("ffmpeg").join("ffmpeg.exe"));
+            movies.start();
+            app.manage(movies.clone());
+            app.manage(Songs::open(&data, movies));
             app.manage(links::Links::default());
             // 窓の部品もキーボードの Raw Input を登録する。1つのアプリに登録先は1つだけで、後から登録したほうが残る
             app.manage(Input::start(handler(live, pads))?);
@@ -416,6 +421,9 @@ fn main() {
             links::link_cancel,
             links::link_open,
             links::archive_unpack,
+            movies::movies_set,
+            movies::movies_state,
+            movies::movie_convert,
             window::window_fullscreen,
             window::window_quit
         ])

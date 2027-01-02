@@ -1,0 +1,27 @@
+FFmpeg
+======
+
+Shadow Trainer (the Windows application) includes an unmodified build of
+FFmpeg (https://ffmpeg.org/) as a separate program, ffmpeg\ffmpeg.exe and the
+DLL files next to it. It is used only to convert old movie files (mpg, wmv,
+avi) that belong to songs into mp4. It is started as its own process and is
+not linked into Shadow Trainer.
+
+FFmpeg is Copyright (c) the FFmpeg developers and is licensed under the GNU
+Lesser General Public License, version 3 or later (this build was configured
+with --enable-version3 and without --enable-gpl and --enable-nonfree). The
+license texts are LGPL-3.0.txt and GPL-3.0.txt, next to this file.
+
+Version  : n9.1-70-g8012bd6348 (win64, lgpl, shared)
+Binary   : https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-12-31-12-43
+           ffmpeg-n9.1-70-g8012bd6348-win64-lgpl-shared-9.1.zip
+Source   : https://github.com/FFmpeg/FFmpeg/tree/8012bd6348
+Build    : https://github.com/BtbN/FFmpeg-Builds (scripts, and the versions of
+           the other libraries built into the DLL files)
+
+You may replace the files in the ffmpeg folder with your own build of the same
+version. The configuration is shown by "ffmpeg.exe -buildconf".
+
+日本語の要約: PC版には、FFmpeg を、手を加えずに、別のプログラムとして同梱して
+います。旧い映像（mpg・wmv・avi）を mp4 に変えるためだけに使います。ライセンスは
+LGPL 3.0 以降です。ソースとビルドの手順は、上の場所にあります。

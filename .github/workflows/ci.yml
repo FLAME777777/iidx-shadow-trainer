@@ -31,6 +31,12 @@ jobs:
           node-version: 22
           cache: 'npm'
       - run: npm ci
+      # 同梱する ffmpeg。版と中身は tools/ffmpeg.mjs で決まる
+      - uses: actions/cache@v4
+        with:
+          path: desktop/app/ffmpeg
+          key: ffmpeg-${{ hashFiles('tools/ffmpeg.mjs') }}
+      - run: npm run fetch:ffmpeg
       # 組み立てには、画面のファイルが先に要る
       - run: npx vite build -c vite.desktop.config.ts
       - run: cargo clippy --all-targets --locked -- -D warnings
@@ -48,5 +54,11 @@ jobs:
           node-version: 22
           cache: 'npm'
       - run: npm ci
+      # 同梱する ffmpeg。版と中身は tools/ffmpeg.mjs で決まる
+      - uses: actions/cache@v4
+        with:
+          path: desktop/app/ffmpeg
+          key: ffmpeg-${{ hashFiles('tools/ffmpeg.mjs') }}
+      - run: npm run fetch:ffmpeg
       - run: npm run build:installer
       - run: ./tools/verify/installer.ps1

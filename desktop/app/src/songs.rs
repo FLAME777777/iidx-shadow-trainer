@@ -1,6 +1,6 @@
 //! 曲フォルダ。読むだけで、書き込みはしない
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 use std::{fs, io};
 
@@ -10,6 +10,7 @@ use shadow_core::files::write_whole;
 use tauri::http::{Response, StatusCode};
 use tauri::{State, WebviewWindow};
 
+use crate::movies::{Movies, mark_used, old_movies};
 use crate::{Done, text};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -21,6 +22,7 @@ pub struct Folder {
 pub struct Songs {
     file: PathBuf,
     folders: Mutex<Vec<Folder>>,
+    movies: Arc<Movies>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -36,29 +38,31 @@ fn is_chart(name: &str) -> bool {
 }
 
 /// 中のフォルダで読めないものがあっても、ほかは続ける。リンクの先へは行かない（輪になっていることがある）
-fn walk(at: &Path, inside: &str, found: &mut Vec<Found>) -> io::Result<()> {
+fn walk(at: &Path, inside: &str, found: &mut Vec<Found>, movies: &mut Vec<PathBuf>) -> io::Result<()> {
+    let mut names = Vec::new();
     for entry in fs::read_dir(at)?.flatten() {
         let Ok(kind) = entry.file_type() else { continue };
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
         if kind.is_dir() {
-            let _ = walk(&entry.path(), &format!("{inside}{name}/"), found);
-        } else if kind.is_file()
-            && is_chart(name)
-            && let Ok(meta) = entry.metadata()
-        {
+            let _ = walk(&entry.path(), &format!("{inside}{name}/"), found, movies);
+        } else if !kind.is_file() {
+        } else if !is_chart(name) {
+            names.push(name.to_string());
+        } else if let Ok(meta) = entry.metadata() {
             let modified = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
             found.push(Found { path: format!("{inside}{name}"), size: meta.len(), modified_ms: modified.map_or(0, |d| d.as_millis() as u64) });
         }
     }
+    movies.extend(old_movies(&names).map(|n| at.join(n)));
     Ok(())
 }
 
 impl Songs {
-    pub fn open(data: &Path) -> Self {
+    pub fn open(data: &Path, movies: Arc<Movies>) -> Self {
         let file = data.join("song-folders.json");
         let folders = fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Self { file, folders: Mutex::new(folders) }
+        Self { file, folders: Mutex::new(folders), movies }
     }
 
     fn change<T>(&self, run: impl FnOnce(&mut Vec<Folder>) -> T) -> Done<T> {
@@ -88,9 +92,32 @@ impl Songs {
     }
 
     fn scan(&self, id: u32) -> Option<Vec<Found>> {
-        let mut found = Vec::new();
-        walk(&self.locate(id, "")?, "", &mut found).ok()?;
+        let (mut found, mut old) = (Vec::new(), Vec::new());
+        walk(&self.locate(id, "")?, "", &mut found, &mut old).ok()?;
+        self.movies.ask(old, false);
         Some(found)
+    }
+
+    /// 1つの場所にあるファイルの名前。変換の済んだ旧い映像は、mp4 の名前でも渡す。まだなら、先に変換させる
+    fn names(&self, id: u32, folder: &str) -> Vec<String> {
+        let Some(at) = self.locate(id, folder) else { return Vec::new() };
+        let files = fs::read_dir(&at).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file()));
+        let mut names: Vec<String> = files.filter_map(|e| e.file_name().into_string().ok()).collect();
+        let (ready, waiting): (Vec<_>, Vec<_>) = old_movies(&names).cloned().partition(|n| self.movies.ready(&at.join(n)).is_some());
+        self.movies.ask(waiting.iter().map(|n| at.join(n)).collect(), true);
+        names.extend(ready.iter().filter_map(|n| Some(format!("{}.mp4", n.rsplit_once('.')?.0))));
+        names
+    }
+
+    /// `<名前>.mp4` がなく、同じ名前の旧い映像があれば、変換したものを読む
+    fn converted(&self, at: &Path) -> Option<Vec<u8>> {
+        let stem = at.file_name()?.to_str()?.strip_suffix(".mp4")?;
+        let names: Vec<String> = fs::read_dir(at.parent()?).ok()?.flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
+        let kept = old_movies(&names)
+            .filter(|n| n.rsplit_once('.').is_some_and(|(s, _)| s == stem))
+            .find_map(|n| self.movies.ready(&at.with_file_name(n)))?;
+        mark_used(&kept);
+        fs::read(kept).ok()
     }
 
     /// `http://songs.localhost/<番号>/<場所>` の中身
@@ -98,7 +125,8 @@ impl Songs {
         let bytes = || {
             let path = percent_decode_str(path.trim_start_matches('/')).decode_utf8().ok()?;
             let (id, inside) = path.split_once('/')?;
-            fs::read(self.locate(id.parse().ok()?, inside)?).ok()
+            let at = self.locate(id.parse().ok()?, inside)?;
+            fs::read(&at).ok().or_else(|| self.converted(&at))
         };
         let mut response = Response::new(Vec::new());
         response.headers_mut().insert("access-control-allow-origin", "*".parse().expect("決まった文字"));
@@ -133,9 +161,7 @@ pub fn song_scan(songs: State<Songs>, id: u32) -> Option<Vec<Found>> {
 
 #[tauri::command(async)]
 pub fn song_names(songs: State<Songs>, id: u32, folder: &str) -> Vec<String> {
-    let Some(entries) = songs.locate(id, folder).and_then(|at| fs::read_dir(at).ok()) else { return Vec::new() };
-    let files = entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file()));
-    files.filter_map(|e| e.file_name().into_string().ok()).collect()
+    songs.names(id, folder)
 }
 
 #[cfg(test)]
@@ -150,11 +176,11 @@ mod tests {
         fs::write(root.join("A 100%").join("譜面 #1.BMS"), b"x").unwrap();
         fs::write(root.join("A 100%").join("a.wav"), b"wav").unwrap();
         fs::write(base.join("外.bms"), b"secret").unwrap();
-        let songs = Songs::open(&base.join("data"));
+        let songs = Songs::open(&base.join("data"), Movies::open(&base.join("data"), base.join("ない.exe")));
         let folder = songs.add(root.clone()).unwrap();
         assert_eq!(songs.add(root.clone()).unwrap(), folder);
         let gone = songs.add(base.join("ない")).unwrap();
-        let songs = Songs::open(&base.join("data"));
+        let songs = Songs::open(&base.join("data"), Movies::open(&base.join("data"), base.join("ない.exe")));
         assert_eq!(*songs.folders.lock().unwrap(), [folder, gone]);
 
         let found = songs.scan(1).unwrap();
@@ -164,6 +190,24 @@ mod tests {
         for bad in ["/1/../外.bms", "/1/%2e%2e/%E5%A4%96.bms", "/1/A%5c..%5c..%5cb", "/1/C:/x", "/2/a", "/x"] {
             assert_eq!(songs.serve(bad).status(), StatusCode::NOT_FOUND, "{bad}");
         }
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_converted_movie_looks_like_an_mp4_next_to_the_old_one() {
+        let base = std::env::temp_dir().join(format!("shadow-songs-movie-{}", std::process::id()));
+        let song = base.join("曲").join("A");
+        fs::create_dir_all(&song).unwrap();
+        fs::write(song.join("Bga.MPG"), b"old").unwrap();
+        let movies = Movies::open(&base, base.join("ない.exe"));
+        let songs = Songs::open(&base, movies.clone());
+        songs.add(base.join("曲")).unwrap();
+        assert_eq!(songs.names(1, "A/"), ["Bga.MPG"]);
+        assert_eq!(songs.serve("/1/A/Bga.mp4").status(), StatusCode::NOT_FOUND);
+        movies.pretend(&song.join("Bga.MPG"), b"new");
+        assert_eq!(songs.names(1, "A/"), ["Bga.MPG", "Bga.mp4"]);
+        assert_eq!(songs.serve("/1/A/Bga.mp4").body(), b"new");
+        assert_eq!(songs.serve("/1/A/other.mp4").status(), StatusCode::NOT_FOUND);
         fs::remove_dir_all(base).unwrap();
     }
 }

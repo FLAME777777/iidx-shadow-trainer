@@ -2,6 +2,8 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bmsSongs, loadBmsSound } from '../../bmsSongs';
 import { createSongFolders } from '../songFolders';
+import { mediaOf } from '../../songMedia';
+import { setMovies } from '../../platform/movies';
 import type { FolderHost, Found } from '../songFolders';
 
 const chart = (title: string, sound = 'a.wav') => `#TITLE ${title}\r\n#WAV01 ${sound}\r\n#00111:01\r\n#00118:01\r\n`;
@@ -121,5 +123,22 @@ describe('覚えている曲フォルダ', () => {
     const song = [...bmsSongs.get().values()].find((s) => s.title === 'A')!;
     const got = await loadBmsSound(song.md5, { decode: async (b) => ({ duration: b.byteLength, length: 1, numberOfChannels: 1 }) }, () => false, () => undefined);
     expect(got?.sound?.buffers.size).toBe(1);
+  });
+
+  it('変換の済んでいない映像があれば、次に開いたときに読み直す（MED-005）', async () => {
+    const body = `${chart('M')}#BMP01 bga.mpg\n#00104:01\n`;
+    disk.set(1, new Map([['M/m.bms', { text: body, modifiedMs: 1 }], ['M/bga.mpg', { text: 'old', modifiedMs: 1 }]]));
+    const folders = await boot();
+    setMovies({ set: async () => undefined, convert: async (b) => b, state: async () => ({ left: 0, bytes: 0 }) });
+    try {
+      const [md5] = [...bmsSongs.get().keys()];
+      const seen = async () => [...(await mediaOf(md5))!.files.values()].map((f) => f.name);
+      expect(await seen()).toEqual([]);
+      disk.get(1)!.set('M/bga.mp4', { text: 'new', modifiedMs: 1 });
+      expect(await seen()).toEqual(['bga.mp4']);
+    } finally {
+      setMovies(null);
+    }
+    expect(folders.list()).toHaveLength(1);
   });
 });

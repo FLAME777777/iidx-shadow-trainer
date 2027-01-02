@@ -17,9 +17,9 @@ use windows::Win32::UI::Input::{
     RIDEV_INPUTSINK, RIDI_DEVICEINFO, RIDI_DEVICENAME, RIDI_PREPARSEDDATA, RIM_TYPEHID, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GIDC_ARRIVAL, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE, MSG,
-    PostThreadMessageW, RI_KEY_BREAK, RI_KEY_E0, RegisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_INPUT, WM_INPUT_DEVICE_CHANGE, WM_QUIT,
-    WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GIDC_ARRIVAL, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE,
+    IsIconic, MSG, PostThreadMessageW, RI_KEY_BREAK, RI_KEY_E0, RegisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_INPUT,
+    WM_INPUT_DEVICE_CHANGE, WM_QUIT, WNDCLASSW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -82,6 +82,11 @@ pub fn is_in_front() -> bool {
     let mut owner = 0;
     unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut owner)) };
     owner == std::process::id()
+}
+
+/// 前面にあって、見えているか。ほかのプログラムが最小化した窓は、見えなくなっても「いちばん前」のままのことがある
+pub fn is_seen_in_front() -> bool {
+    is_in_front() && !unsafe { IsIconic(GetForegroundWindow()) }.as_bool()
 }
 
 impl Input {

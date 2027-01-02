@@ -1,7 +1,7 @@
 import { kindOf, readZip, safePath } from './archive';
 import { isBmsFileName, readBmsSong } from './bmsFile';
 import { decodeBms, parseBms } from './parseBms';
-import { isSongFileName, isSoundName, locate } from './soundFiles';
+import { isOldMovieName, isSongFileName, isSoundName, locate } from './soundFiles';
 import type { StoredChart, StoredFile } from './songStore';
 
 /** ページの中で見つけた、曲の書庫らしいリンク */
@@ -212,7 +212,8 @@ export function decodePage(bytes: Uint8Array): string {
   return decodeBms(bytes);
 }
 
-const isWanted = (path: string): boolean => isBmsFileName(path) || isSongFileName(path);
+/** 旧い映像は、しまうときに変換するか、捨てる（storedSongs の addSong） */
+const isWanted = (path: string): boolean => isBmsFileName(path) || isSongFileName(path) || isOldMovieName(path);
 
 export type Opened = { kind: 'page'; html: string } | { kind: 'files'; files: StoredFile[] };
 

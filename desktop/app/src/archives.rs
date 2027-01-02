@@ -13,9 +13,10 @@ use crate::Done;
 const MAX_UNPACKED: usize = 1024 * 1024 * 1024;
 const MAX_ENTRIES: usize = 20_000;
 const LIMIT: Duration = Duration::from_secs(120);
-/// 取り出すファイル。画面で再生できない映像と、プログラムは渡さない。並びは `soundFiles.ts` と同じ
-const WANTED: [&str; 19] = [
-    "bms", "bme", "bml", "wav", "ogg", "mp3", "flac", "opus", "m4a", "bmp", "png", "jpg", "jpeg", "gif", "webp", "mp4", "webm", "m4v", "ogv",
+/// 取り出すファイル。プログラムなどは渡さない。mpg・mpeg・wmv・avi は、しまう前に変換する（movies.rs）。並びは `soundFiles.ts` と同じ
+const WANTED: [&str; 23] = [
+    "bms", "bme", "bml", "wav", "ogg", "mp3", "flac", "opus", "m4a", "bmp", "png", "jpg", "jpeg", "gif", "webp", "mp4", "webm", "m4v", "ogv", "mpg",
+    "mpeg", "wmv", "avi",
 ];
 
 const EOF: c_int = 1;
@@ -278,9 +279,9 @@ mod tests {
     }
 
     #[test]
-    fn programs_and_unplayable_movies_are_left_out() {
-        assert!(["a.bme", "K.OGG", "bg.png", "bga.mp4"].iter().all(|n| wanted(n)));
-        assert!(!["setup.exe", "run.bat", "lib.dll", "bga.mpg", "bga.wmv", "bga.avi", "readme.txt", "png"].iter().any(|n| wanted(n)));
+    fn programs_are_left_out() {
+        assert!(["a.bme", "K.OGG", "bg.png", "bga.mp4", "bga.MPG", "bga.wmv", "bga.avi"].iter().all(|n| wanted(n)));
+        assert!(!["setup.exe", "run.bat", "lib.dll", "readme.txt", "png"].iter().any(|n| wanted(n)));
     }
 
     #[test]
