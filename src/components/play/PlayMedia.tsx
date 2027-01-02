@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { clearBlack, neededIds, shownAt } from '../../engine/bms/mediaPlan';
 import { isVideoName } from '../../engine/bms/soundFiles';
 import type { PlaySettings } from '../../engine/types';
-import { mediaOf, urlOf } from '../../songMedia';
+import { urlOf, watchMedia } from '../../songMedia';
 import type { SongMedia } from '../../songMedia';
 import { SongArt } from '../SongArt';
 
@@ -24,7 +24,7 @@ interface PlayMediaProps {
   children?: ReactNode;
 }
 
-/** 曲に付いている映像（docs/specs/media.md）。動くものがなければ絵、絵もなければ中身を出す */
+/** 曲に付いている映像（docs/specs/media.md）。動くものがなければ絵、絵もなければ中身を出す。変換が後から済めば、曲の途中でも映像に替える */
 export function PlayMedia({ md5, bga, nowMs, isPlaying, children }: PlayMediaProps) {
   const [media, setMedia] = useState<SongMedia | null>(null);
   const [moving, setMoving] = useState(false);
@@ -36,11 +36,7 @@ export function PlayMedia({ md5, bga, nowMs, isPlaying, children }: PlayMediaPro
   });
   useEffect(() => {
     if (!md5 || bga === 'off') return;
-    let alive = true;
-    void mediaOf(md5).then((m) => alive && setMedia(m));
-    return () => {
-      alive = false;
-    };
+    return watchMedia(md5, setMedia);
   }, [md5, bga]);
 
   useEffect(() => {

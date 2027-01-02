@@ -131,6 +131,9 @@ interface CourseRun {
 /** リザルトが出てから、鍵盤での移動を受け付けるまでの時間。打ち終わりの連打で閉じてしまうのを防ぐ */
 const RESULT_GUARD_MS = 1000;
 
+/** 曲が鳴り始める何ミリ秒前に、映像の変換を止めるか */
+const MOVIE_STOP_MS = 300;
+
 export default function App() {
   const [view, setView] = useState<'home' | 'play'>('home');
   const [screen, setScreen] = useState<Screen>('title');
@@ -415,9 +418,6 @@ export default function App() {
   };
 
   const { pausable, endSong, pausePlayback, startPlayback, cancelStartRef, togglePlay, holdCountdown, endStartPause, startPoint, startPauseRef, cancelWaitingStart, isPreparing, isPausing } = usePlayback({ retireMatch, audioRef, session, setIsPlaying, menu, matchRef, chartRef, pendingChangesRef, bmsSoundPendingRef, loopRangeRef, setLiveJudge, settingsRef, liveRateRef, clockMapRef, lastRunRef, frameLog });
-
-  const busy = isPlaying || isPausing || isPreparing;
-  useEffect(() => holdMovies('play', busy), [busy]);
 
   // 開始の合図が届いたら、部屋の譜面と設定に切り替える。実際に始めるのは、譜面ができてから
   const { room, myId } = arenaState;
@@ -861,6 +861,17 @@ export default function App() {
 
   const kind = playKindOf({ arena: room !== null && room.phase !== 'lobby', course: courseRun !== null, tournament: attempt !== null || pickedFrom === 'tournament', bms: bmsChart !== null, practice: practice || bmsChart?.source?.practiceOf !== undefined });
   const parts = PLAY_PARTS[kind];
+  // 曲が鳴り始める手前までは、この曲の映像の変換を続ける（MED-005）
+  const showsMovie = parts.media && chart.source !== undefined;
+  useEffect(() => {
+    const waiting = showsMovie && (isPreparing || isPausing);
+    holdMovies('play', waiting ? 'starting' : isPlaying || isPausing || isPreparing ? 'playing' : 'free');
+    if (!showsMovie || !isPlaying) return;
+    const look = () => holdMovies('play', (audioRef.current?.getCountdownMs() ?? 0) > MOVIE_STOP_MS ? 'starting' : 'playing');
+    look();
+    const timer = window.setInterval(look, 50);
+    return () => window.clearInterval(timer);
+  }, [showsMovie, isPreparing, isPausing, isPlaying]);
   const nowMs = () => audioRef.current?.getCurrentTimeMs() ?? 0;
   const isSounding = () => ({ playing: (audioRef.current?.isPlaying() ?? false) && audioRef.current!.getCountdownMs() <= 0, rate: audioRef.current?.getPlaybackRate() ?? 1 });
   const shownLanes = (

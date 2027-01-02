@@ -7,6 +7,7 @@ import { djOf } from '../engine/bms/selectList';
 import type { ChartRecord } from '../engine/bms/selectList';
 import type { Row } from '../engine/bms/selectTree';
 import { LAMP_COLORS } from './LampBar';
+import { watchMedia } from '../songMedia';
 import { SongArt } from './SongArt';
 import { SongPreview } from './SongPreview';
 
@@ -24,6 +25,13 @@ interface SongCardProps {
   rivals: readonly RivalBest[];
   note?: ReactNode;
   preview: boolean;
+}
+
+/** 映像の変換を待っていることを知らせる（MED-005） */
+function MovieNote({ md5 }: { md5: string }) {
+  const [waiting, setWaiting] = useState(false);
+  useEffect(() => watchMedia(md5, (m) => setWaiting(m?.waiting ?? false)), [md5]);
+  return waiting ? <p className="song-note" role="status">映像を変換しています。曲が始まるまでに終わらなければ、絵を出します</p> : null;
 }
 
 /** 選んでいる曲。名前と難しさ、譜面の数字、自分の成績を、いちばん大きく出す（SCR-004） */
@@ -64,6 +72,7 @@ export function SongCard({ row, settled, rivals, note, preview }: SongCardProps)
       {rivals.length > 0 && <ul className="song-rivals">{rivals.map((r) => <li key={r.name}><i style={{ background: LAMP_COLORS[r.lamp] }} /><b>{r.name}</b>{r.lamp}　EX {r.exScore ?? '-'}　BP {r.bp ?? '-'}</li>)}</ul>}
       {note && <p className="song-note">{note}</p>}
       {problem && <p className="error-text">この譜面は読めません: {problem}</p>}
+      {song && settled && <MovieNote key={song.md5} md5={song.md5} />}
       {song && settled && preview && <SongPreview md5={song.md5} />}
     </div>
   );
